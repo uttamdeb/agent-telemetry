@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.3 (pre-release)
+
+- The bundled AgentTelemetry 2.3.3 backend: the pricing note ("How these numbers are computed, and what to distrust") shows on the Cost tab only.
+
 ## 2.3.2 (pre-release)
 
 - The bundled AgentTelemetry 2.3.2 backend: prices for GPT-6.2 Astra and Sol, MAI Code 2 and MAI Code 2 Flash, and Gemini 4 Neon, which showed $0 before. Every spelling of the Microsoft models is recognized.
