@@ -1,0 +1,116 @@
+# Field conventions that differ by source
+
+Counting rules that look like bugs and are not. Read before "fixing" a total.
+
+- **Haiku 5.5 has per-request pricing tiers.** Verified against Anthropic's
+  [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on 2026-10-12:
+  input/output are $0.10/$0.50 per Mtok up to 100K prompt tokens, $0.50/$2.50 above
+  100K. Input includes cache reads and writes, excludes output/reasoning. `lc_in`,
+  `lc_out`, `lc_cc5`, `lc_cc1`, `lc_cr` and `lc_asst` are subsets used for pricing,
+  never additional usage. The existing eight-response dedup window also bounds
+  `state.haiku_context`; a streamed threshold correction reprices the request's earlier
+  date/turn/skill contributions without changing counts. Old archives/peers and other
+  tools lacking this metadata use the short-prompt rate.
+
+- **Claude compactions are durable session events, not inferred model usage.**
+  `agg.compactions` maps boundary UUID → timestamp, local date, manual/auto/unknown
+  trigger, before/after context sizes and duration in milliseconds. An id-less older
+  boundary uses its UTC completion timestamp as a stable fallback. Record only
+  completed `system/compact_boundary` events; the summary and `/compact` command
+  add no event, prompt, reply or token. Inline sidechains are not the parent's events;
+  child transcripts keep their own. Never store summary text or price context sizes.
+  Missing numeric fields are `None`, including malformed/negative/bool values; zero
+  remains zero and context increases remain visible. An absent map on an old archive
+  means unknown, while an empty map on a parsed log means zero observed events.
+  Session summaries/export carry the events. Date/tool/project/device filtering applies;
+  model/provider filters cannot attribute an event with no recorded model. Such events
+  only make a compaction-only day visible when no model/provider filter is selected.
+  The drawer states the events' date-only scope when billed model filters are active.
+  Completion can extend session start/end but never advances billed active time or
+  creates a record/hourly usage row. Keep cumulative cost-state reconciliation separate.
+
+- **Codex compactions use the same durable event view.** Record only top-level
+  `type:"compacted"` checkpoints, keyed by `compaction_response_id`, then `window_id`,
+  then UTC completion timestamp. Lifecycle `ContextCompaction` completions and
+  `context_compacted` notices are twins, not extra events; starts/failed attempts
+  add nothing. The existing fork replay guard excludes inherited checkpoints.
+  Copied `replacement_history` can contain the large-line skip strings: checkpoints
+  bypass that shortcut for event metadata only. Formerly skipped checkpoints must
+  not advance/reset the old usage parser's replay clock. Never import copied messages,
+  tools or `latest_token_usage_record` (a resume snapshot, not a new model request).
+  Type and context sizes are not recorded by Codex and remain unknown. Some
+  ContextCompaction completion records carry started_at_ms/completed_at_ms.
+  Duration uses their difference only with an explicit top-level response_id ->
+  turn_id/thread_id chain and a one-to-one match within that recorded interval.
+  Missing/invalid timing, mismatched scopes and overlapping candidates stay unknown.
+  The drawer labels missing trigger/context fields "Not recorded" and unmatched
+  duration "Unavailable"; never present a known completed event as unknown or infer
+  manual/auto from adjacent prompts. Timing conflicts remain sticky while retained;
+  replayed checkpoints whose correlation state was evicted cannot be rebound.
+  An ambiguous interval clears prior durations even for evicted checkpoints.
+  Lifecycle records enrich existing checkpoints only; never count them again.
+  The bounded private parser state compaction_timing.version backfills available
+  Codex logs once, transactionally, without changing event/aggregate shape or cache
+  version. Archived metadata stays unchanged. Never rebuild to recover durations.
+  Real compaction `token_usage_record` usage stays in the existing token/cost totals;
+  events add no usage. Old archived/mirrored entries missing metadata stay unknown.
+
+- **One Claude response is several records, and a resume can replay them all.** Claude
+  Code writes one `type:"assistant"` record per content block (thinking, text, each
+  tool_use), each repeating the WHOLE response's `usage` — so tokens, cost and "assistant
+  msgs" count once per `(message.id, requestId)`, and a later block adds only what grew
+  (`output_tokens` streams upward: 1 on the first block, 388 by the last). Tool calls
+  stay per record — each record carries its own block. Separately, resuming a session
+  can rewrite its whole history into the same file (same `uuid`s and timestamps, newer
+  `version`), so any record whose `uuid` was already seen in that file is skipped —
+  `state.seen_uuids`, 12 hex chars per record, persisted for incremental parsing.
+  Summing records instead inflated Claude usage ~2.3x (Sep 2026: 3.16B for 1.35B billed).
+- **A session's model is ranked on the whole file, never on what one parse saw.** A log
+  is parsed in pieces as it grows, so a tally kept inside `parse_claude` holds only the
+  newest piece: a session of 2.2M Opus tokens was labelled "Sonnet 5.5" after 15 records
+  of it, and listed first in `models`. `dom_model` comes from the file's own `records`,
+  as Codex's already does. A session nobody has appended to since keeps its
+  old label until it is.
+- **A Claude "prompt" is only what the user typed.** Newer builds stamp `origin.kind` on
+  a user turn (`human`, `task-notification`); anything not `human` is dropped. So is every
+  `isMeta` record — screenshot captions (older builds omit `turnCompanion`), skill bodies,
+  slash-command expansions, "Continue from where you left off." after a limit stop — plus
+  `isCompactSummary`, and records opening with a slash-command wrapper,
+  `<task-notification>` or "[Request interrupted by user". Slash commands never count, a
+  queued "/compact" included. Assistant records with model `<synthetic>` are Claude Code's
+  own notices (zero usage), not replies. Before this, ~14% of prompts were never typed.
+- **A prompt typed while Claude is working is not a `type:"user"` record.** Claude Code
+  queues it and writes `type:"attachment"` with `attachment.type == "queued_command"`,
+  so the user branch never sees it — that silently undercounted prompts by ~23%.
+  Count it, but only `commandMode == "prompt"` (`task-notification` is the harness
+  telling itself a background task finished), with non-empty text that isn't an
+  `<ide_opened_file>` / `<system-reminder>` injection riding the same channel. Do NOT
+  dedupe against `user` records by text: the same words seconds apart are usually the
+  user pressing enter twice, and `source_uuid` does not link the two. Codex needs none
+  of this — it logs a steer as an ordinary `UserMessage`.
+- **User turns** land in two different places: Claude/Claude Desktop/Codex write them
+  to a `(user)` marker row in `records`; Copilot/Cursor write them onto the model row.
+  Neither writes both, so summing `r.user` across all records is correct — but a check
+  that assumes one convention will report a phantom bug.
+- **`reason` is a SUBSET of `out`, never additive** — Claude's
+  `usage.output_tokens_details.thinking_tokens` and Codex's `reasoning_output_tokens`
+  are both already inside `output_tokens`. The UI shows it as "of which reasoning"
+  without stacking; anything that adds it to a token total is double-counting.
+- **`cc5 + cc1` can disagree with `cc` by a few hundred tokens.** Anthropic itself
+  occasionally logs `cache_creation_input_tokens: 0` alongside a non-zero
+  `cache_creation.ephemeral_1h_input_tokens`. Both are recorded as-is; cost uses the
+  tiered fields. Seen once in 813 rows, worth ~$0.003 — upstream, not ours.
+- **Claude request options become model rows.** `usage.speed == "fast"` appends
+  `FAST_SUFFIX` (" (fast)") and `usage.inference_geo == "us"` appends `US_SUFFIX` (" (US)").
+  `price_of()` strips them: fast mode reads `FAST_PRICING` (a model with no published fast
+  rate prices at zero, not at a guess) and US-only multiplies every rate by 1.1. Web
+  searches (`server_tool_use.web_search_requests`) land in `ws` and `_cost()` adds
+  $10 per 1,000. None of the three occur on this machine yet — they are for other users.
+- **Cache writes with no published write rate bill at the input rate**, never $0 — `_cost()`
+  falls back to it. Most OpenAI rows have cw5 = 0; GPT-5.6 and GPT-6 list 1.25x input.
+- **`req` is one billed model call**, `asst` one visible reply. Codex, Copilot and Hermes
+  fill `req`; for Codex both are non-zero and differ (a reply can take many calls), so the
+  Sessions drawer shows "Model calls" separately rather than through the `asst||req` fallback.
+- **`side` vs `subagents`**: Claude folds subagent tokens into the parent's stream
+  (`side`); Codex spawns wholly separate sessions and only the parent's spawn COUNT
+  (`subagents`) is knowable. Check both when asking "did this session delegate".

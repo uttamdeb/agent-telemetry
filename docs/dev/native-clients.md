@@ -1,0 +1,113 @@
+# Native clients and installation
+
+The macOS and Windows clients, title edits, packaging and release downloads (v2.0 onwards).
+
+`python3 install.py` (macOS) / `python install.py` (Windows) detects the OS and installs
+the corresponding native client for this user; `--no-launch` opts out of opening it.
+macOS requires Swift/macOS SDK for source building and bundles hash-pinned CPython.
+Windows uses Python `ctypes` and native Win32 APIs, with the installed `pythonw.exe`;
+no third-party GUI dependency. Linux stays on the existing browser workflow.
+
+- `native.py` owns the installed-client manifest, launch/quit requests and heartbeat
+  protocol in the separate **AgentTelemetryNative** application-support directory.
+  Do not put those files into the ledger directory: import requires an empty destination.
+  Original-title backups live here in `session-title-backups/` (private metadata only,
+  never token/prompt history). `session_names.py` implements confirmed source edits:
+  Claude appends its native `custom-title` record; Codex uses the official local
+  `thread/read` / `thread/name/set` API, never starts/resumes a thread or model turn;
+  OpenCode updates only the title columns of recognized SQLite session tables in one
+  transaction. Unknown/generated schemas or title triggers are refused. Remote,
+  missing and unverified source formats cannot be edited. Tools without a safe title
+  edit (Copilot, Cursor, Claude Desktop, Antigravity, Hermes, OpenClaw, OpenCode's JSON
+  storage) and Claude subagents get an AgentTelemetry-only display name instead
+  (`SN.display_scope`): private, in `session-display-names.json`, never in the ledger
+  or peer exports, and their files are never written. Codex's program comes from
+  `native.codex_executable()`, never a bare `shutil.which`: a service the Mac or Windows
+  app starts has no shell PATH, and Codex's own apps (ChatGPT.app's bundle, each editor
+  extension, the Windows desktop app) never put theirs on it, so every Codex session
+  read "CLI required" in the app. Accounts' Codex lookup uses it too. UI/POST targets use FULL
+  native ids (`rename_id`), never the eight-character ids shown in the table.
+  `POST /api/session-name` goes through `_csrf_ok()`: preview returns a one-use,
+  five-minute ticket; writing requires that ticket and explicit warning confirmation.
+  Re-check title/file state after confirmation; back up previous metadata before any
+  write. Never rewrite a usage transcript or rebuild the ledger for a title edit.
+  A Claude session that Claude Code is running is refused at preview and again before
+  the write (`claude_running`): it re-appends its in-memory name on its next turn.
+  It reads only `<config>/sessions/<pid>.json` beside the transcript's `projects/`,
+  for this computer's `pidDomain`, a live pid and a matching POSIX `procStart`.
+  Never `os.kill` a pid on Windows (it terminates); use `OpenProcess`.
+  Source-derived title edits/display capability fields do not change aggregate shape.
+- `windows/tray.py` owns the notification icon and serialized worker queue;
+  `windows/popover.py` renders the native counterpart of macOS `StatusMenu` using
+  standard button/combobox HWNDs, with theme/DPI support, clipped scrollable settings
+  and a fixed footer. `windows/presentation.py` holds portable layout/date/position logic;
+  `windows/win32.py` holds typed ctypes bindings. Bind each API overload independently
+  (`dll[name]`), because `getattr` caches a shared object whose argtypes can be overwritten.
+  The installer explicitly includes these modules and `windows/assets/*.ico` by name.
+  `windows/monitor.py` owns testable backend attachment, ownership, stale summaries and import.
+- `macos/AgentTelemetryMac` owns SwiftUI/AppKit UI, app-owned Python and WKWebView.
+  `NativeControl.swift` handles the same heartbeat/control-file protocol as Windows.
+  Icon display reuses the installed app's full-color icon (copied before resizing on
+  macOS, `AgentTelemetry.ico` on Windows), including both popover headers.
+  Keep the optional numeric display and monitoring status tooltip/accessibility labels.
+- Web Settings uses `GET/POST /api/native` to launch/quit the installed client. Its
+  running status requires a live matching heartbeat. A pending/failed launch is not running.
+  Both clients attach to port 7878. Closing a client never terminates an attached backend.
+- `GET/POST /api/sync` is the shared display clock/interval (0, 15, 60, 300, 900 seconds;
+  default 15). POST uses `_csrf_ok()`. Preferences live in AgentTelemetryNative;
+  ledger parsing still follows `--interval`. Clients sample the tiny clock once a second
+  and fetch figures only on changed ticks; Manual still listens for explicit refreshes.
+  HTTP data and summary share a serialized snapshot per tick, under the parser lock.
+  Manual refresh, cache actions and device actions invalidate it. Never save it in the ledger.
+  Retry failed payloads on the same tick and discard superseded async results. Changing
+  cadence must not restart a backend or reload a WebView. Older services use independent
+  polling until upgraded. Native figures represent unfiltered Today, including peers.
+- Windows gracefully shuts down only its owned backend using `POST /api/shutdown`,
+  JSON/same-origin CSRF validation **and** a random `AGENT_TELEMETRY_CONTROL_TOKEN`
+  supplied only in that child's environment. Never expose this token in health, data,
+  logs or release assets. Standalone services have no token and reject this endpoint.
+- Open at Login and automatic monitoring are optional and off by default. The
+  explicit installer/web launch starts monitoring for that launch without changing defaults.
+- Keep backend, parser and ledger schema identical across clients. No cache-version bump
+  for UI/installation-only changes; no `--rebuild` for routine upgrades.
+- Combine `@Published` emits in `willSet`: render the incoming summary/status, not an
+  immediate reread. Check lifecycle/cancellation **after** every readiness await.
+- Keep last successful figures but mark failures stale and retry. Preserve the WebView's
+  current query/hash across polling changes and app-owned backend restarts.
+- Windows visual changes require `python tests/run_windows_native.py --screenshots
+  windows-ui-fixtures` on Windows and inspection of its mock-data render artifacts.
+  An accepted Shell notification icon or successful HWND creation does not prove a
+  readable panel. Cover both themes, 100/150/200% scale, collapse/expand, keyboard,
+  outside dismissal, stale/retry and graceful-saving states. No real ledger in screenshots.
+- Keep retries alive when cadence changes during an outage. Windows queued work carries
+  a monotonically increasing UI intent; an older operation cannot undo a newer Start/Stop.
+  Keep the closing client's heartbeat alive until its owned backend has saved and exited,
+  so a web launch cannot race a slow shutdown. Never force-kill it to meet a timeout.
+- Packaging must traverse nested Mach-O files with NUL-delimited filenames, sign them
+  before their app container, verify signatures and never bundle user data. The Windows
+  install payload also uses an explicit allowlist. Local ad-hoc macOS builds are not
+  a notarized public installer; signed distribution has a separate credential gate.
+
+Checks: `python3 -m unittest discover -s tests`, `node tests/test_frontend.js`,
+`swift build --package-path macos/AgentTelemetryMac`, `python3 tests/run_mac_native.py`,
+and on Windows `python windows/tray.py --self-test` plus `python install.py --no-launch`.
+CI runs backend/frontend checks on Linux, macOS and Windows and native checks on their OS.
+
+Release downloads use `.github/workflows/release-downloads.yml`, dispatched against an
+existing tag. It builds architecture-specific macOS DMGs and a Windows x64 EXE. The EXE
+uses Inno Setup only at build time and bundles hash-pinned CPython with the unchanged
+release-tag backend/UI allowlist. The runtime is CPython 3.15.2 (`PYTHON_VERSION` in
+`windows/installer/build.py`; the macOS app pins the same version in `package-app.sh`, and CI runs the
+unit tests on 3.15 too). Its `python315._pth` (named for the version, or it is ignored) lists the app
+folder BEFORE `python315.zip`: a
+`._pth` stops Python adding the script's folder, and with the stdlib first `import antigravity` found
+the stdlib's xkcd module (it opens a browser), so the backend could not start. Keep it first, and keep
+`antigravity` the only top-level module named like a stdlib one (`test_release_packaging.py`). `windows/installer/register_install.py` registers app
+controls, preserves an existing owned login opt-in, and guards installation/uninstall
+against a live or closing client; it never deletes the ledger or preferences. Run
+`tests/run_windows_installer.py` on Windows to verify install, packaged Win32 UI, upgrade,
+running-client refusal and uninstall against mock archived data; supply the release
+version, source commit and cache version as expected values. CI reads all three from the
+release tag checkout so verification stays correct as releases advance. CI uploads artifacts only;
+release publication remains explicit. Label these unsigned/unnotarized downloads
+accurately. Keep the existing public tag intact when adding packaging metadata/assets.
