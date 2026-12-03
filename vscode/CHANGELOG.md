@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.4 (pre-release)
+
+- The bundled AgentTelemetry 2.3.4 backend, which reports version 2.3.4. Nothing else changed since 2.3.3: this pre-release keeps the extension's version in step with the app.
+
 ## 2.3.3 (pre-release)
 
 - The bundled AgentTelemetry 2.3.3 backend: the pricing note ("How these numbers are computed, and what to distrust") shows on the Cost tab only.
