@@ -505,6 +505,33 @@ class SessionNameTests(unittest.TestCase):
         self.assertTrue(all(not p.get("includeTurns") for m, p in calls if m == "thread/read"))
         self.assertEqual(path.read_text(), 'original rollout\n')
 
+    @unittest.skipIf(os.name == "nt", "the stand-in Codex is a POSIX script")
+    def test_codex_rpc_returns_when_a_helper_keeps_codex_stdout_open(self):
+        # The Store app's codex.exe left a helper holding its stdout after it exited; closing that pipe under the
+        # blocked reader thread then waited for the helper. The call must come back without waiting for it.
+        fake = self.root / "fake_codex.py"; pidfile = self.root / "helper.pid"
+        fake.write_text("\n".join([
+            "import json, subprocess, sys",
+            "helper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'])",
+            "open(sys.argv[-1], 'w').write(str(helper.pid))",
+            "for line in sys.stdin:",
+            "    message = json.loads(line)",
+            "    if message.get('id') in (1, 2):",
+            "        print(json.dumps({'id': message['id'], 'result': {'thread': {'name': 'x'}}}), flush=True)",
+        ]))
+        launcher = self.root / "codex"
+        launcher.write_text('#!/bin/sh\nexec "%s" "%s" "$@" "%s"\n' % (sys.executable, fake, pidfile))
+        launcher.chmod(0o755)
+        def stop_helper():
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(int(pidfile.read_text()), 9)
+        self.addCleanup(stop_helper)
+        started = SN.time.monotonic()
+        with patch.object(SN.N, "codex_executable", return_value=str(launcher)):
+            result = SN._codex_rpc("thread/read", {"threadId": str(uuid.uuid4()), "includeTurns": False})
+        self.assertEqual(result, {"thread": {"name": "x"}})
+        self.assertLess(SN.time.monotonic() - started, 6)
+
     @unittest.skipUnless(SN.N.codex_executable(), "Optional native Codex CLI is not installed")
     def test_actual_codex_api_isolated_profile_updates_native_index_without_rewriting_rollout(self):
         home = self.root / "isolated-codex"

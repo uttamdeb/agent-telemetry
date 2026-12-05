@@ -380,7 +380,8 @@ def _codex_rpc(method, params, home=None):
     if home: environment["CODEX_HOME"] = home
     process = subprocess.Popen([executable, "app-server", "--listen", "stdio://",
         "-c", "analytics.enabled=false"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=environment)
+        stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=environment,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     replies = queue.Queue()
     def read():
         try:
@@ -388,7 +389,12 @@ def _codex_rpc(method, params, home=None):
                 try: message = json.loads(line)
                 except ValueError: continue
                 if message.get("id") in (1, 2): replies.put(message)
-        finally: replies.put(None)
+        finally:
+            # The reader owns this stream, as in accounts._codex_read. A helper Codex starts can hold its stdout after
+            # Codex exits (the Store app's codex.exe on Windows did); closing the pipe on another thread then waits
+            # on the read lock until that helper ends.
+            process.stdout.close()
+            replies.put(None)
     threading.Thread(target=read, daemon=True).start()
     def send(message):
         process.stdin.write(json.dumps(message) + "\n"); process.stdin.flush()
@@ -416,7 +422,6 @@ def _codex_rpc(method, params, home=None):
             process.terminate()  # this metadata-only child, never an existing tool/backend
             try: process.wait(timeout=5)
             except subprocess.TimeoutExpired: pass  # leave it to finish; never force-kill
-        process.stdout.close()
 
 
 def _opencode_rows(connection, session_id):
