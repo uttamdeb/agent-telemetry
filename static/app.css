@@ -821,8 +821,7 @@ code.cmd{display:block;background:var(--surface-2);border:1px solid var(--border
 }
 
 /* ---------- native glass ----------
-   The Mac app draws a translucent material behind the page (the menu-bar popover's) and adds `native-glass` to
-   <html> (DashboardWebView). The page then has no background of its own; the sidebar and the cards are tinted
+   The native dashboard windows draw a translucent material behind the page and add native-glass to <html>. The page then has no background of its own; the sidebar and the cards are tinted
    panes over the material, and anything that floats over content (sticky headers, menus, drawers, dialogs,
    tooltips) is a frosted pane that blurs what it covers so it stays readable. A browser never gets the class. */
 :root.native-glass{
@@ -842,8 +841,10 @@ code.cmd{display:block;background:var(--surface-2);border:1px solid var(--border
 :root.native-glass,:root.native-glass body{background:transparent}
 :root.native-glass .side{background:var(--glass-side);border-right-color:var(--glass-line)}
 :root.native-glass :is(.card,.tile,.note,.prov,.ls-stat,.dev-card,.device){background:var(--glass-card);border-color:var(--glass-line)}
-:root.native-glass .page-head.stuck{background:var(--glass-head);border-bottom-color:var(--glass-line);
-  -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
+/* Frost a sibling layer so menus inside the sticky header can still blur the table beneath them. */
+:root.native-glass .page-head.stuck{background:transparent;border-bottom-color:var(--glass-line)}
+:root.native-glass .page-head.stuck::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:var(--glass-head);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
 :root.native-glass thead th{background:var(--glass-head);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
 :root.native-glass :is(.dd-panel,.dd-pin,.drawer,.modal,#tip){background:var(--glass-pop);
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
