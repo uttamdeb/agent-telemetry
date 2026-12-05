@@ -23,9 +23,15 @@ no third-party GUI dependency. Linux stays on the existing browser workflow.
   (`SN.display_scope`): private, in `session-display-names.json`, never in the ledger
   or peer exports, and their files are never written. Codex's program comes from
   `native.codex_executable()`, never a bare `shutil.which`: a service the Mac or Windows
-  app starts has no shell PATH, and Codex's own apps (ChatGPT.app's bundle, each editor
-  extension, the Windows desktop app) never put theirs on it, so every Codex session
-  read "CLI required" in the app. Accounts' Codex lookup uses it too. UI/POST targets use FULL
+  app starts has no shell PATH, and Codex's own installs rarely put theirs on it, so every
+  Codex session read "CLI required" in the app. `codex_candidates` follows the Pro
+  connector's order (`codex-bin.ts`): `CODEX_BIN`, PATH (npm's `codex.js` launcher link
+  swapped for its native program, which needs no node), the Windows Store app (its
+  `PackageRootFolder` in the per-user package registry, then its copies under
+  `%LOCALAPPDATA%\OpenAI\Codex\bin`), OpenAI's installer (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`,
+  `<CODEX_HOME>/packages/standalone/current` and its releases), editor extensions newest
+  first, then Windows npm, winget and Scoop, or ChatGPT.app, `~/.local/bin`, Homebrew and
+  npm under the usual prefixes and nvm, asdf, mise, fnm, Volta and Bun. Accounts' Codex lookup uses it too. UI/POST targets use FULL
   native ids (`rename_id`), never the eight-character ids shown in the table.
   `POST /api/session-name` goes through `_csrf_ok()`: preview returns a one-use,
   five-minute ticket; writing requires that ticket and explicit warning confirmation.

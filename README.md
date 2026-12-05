@@ -370,9 +370,9 @@ Previous title metadata is backed up privately in
 `AgentTelemetryNative/session-title-backups/`, separately from the usage ledger.
 This supports local Claude Code transcripts, Codex through its
 [official name API](https://learn.chatgpt.com/docs/app-server), and OpenCode’s SQLite
-session stores. Codex's program is found wherever its apps install it (the ChatGPT app,
-the Codex editor extension, the Codex desktop app on Windows, or a Codex CLI), with no
-need for it on your PATH. Remote sessions and deleted logs cannot be renamed.
+session stores. Codex's program is found wherever it is installed (the ChatGPT app,
+the Codex editor extension, the Codex desktop app from the Microsoft Store, OpenAI's
+install script, npm, Homebrew, winget or Scoop), with no need for it on your PATH. Remote sessions and deleted logs cannot be renamed.
 Recognized local Claude subagent transcripts, and sessions from tools whose own title
 can't be edited safely (Copilot, Cursor, Claude Desktop, Antigravity, Hermes, OpenClaw),
 instead offer **Name in AgentTelemetry**. This saves a private display name on this

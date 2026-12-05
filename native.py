@@ -20,13 +20,88 @@ _EDITOR_DIR = re.compile(r"\.(vscode|cursor|windsurf|antigravity)")
 _CODEX_EXTENSION = re.compile(r"openai\.chatgpt-(\d+(?:\.\d+)*)")
 
 
-def codex_candidates(env=None, home=None, system=None, machine=None):
+_STORE_PACKAGES = (r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion"
+                   r"\AppModel\Repository\Packages")
+_STORE_NAME = re.compile(r"OpenAI\.Codex_(\d+(?:\.\d+){1,3})_(x64|x86|arm64|neutral)__([a-z0-9]+)", re.IGNORECASE)
+_NPM_LAUNCHER = re.compile(r"[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js$")
+
+
+def _version_key(text):
+    match = re.match(r"v?(\d+(?:\.\d+)*)", text)
+    return tuple(int(part) for part in match.group(1).split(".")) if match else ()
+
+
+def _store_codex_root(arm=False):
+    """Windows: the install folder of the Codex desktop app from the Microsoft Store (package OpenAI.Codex), read
+    from the per-user package registry; None when it isn't installed. It is under WindowsApps, on no saved PATH."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    own = "arm64" if arm else "x64"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _STORE_PACKAGES) as packages:
+            names = []
+            for index in range(4096):
+                try:
+                    names.append(winreg.EnumKey(packages, index))
+                except OSError:
+                    break
+            rows = []
+            for name in names:
+                match = _STORE_NAME.fullmatch(name)
+                if match and match.group(2).lower() in (own, "neutral"):
+                    rows.append((match.group(2).lower() == own, _version_key(match.group(1)), name))
+            for _, _, name in sorted(rows, reverse=True):
+                with winreg.OpenKey(packages, name) as package:
+                    value, kind = winreg.QueryValueEx(package, "PackageRootFolder")
+                if kind in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) and isinstance(value, str) and ntpath.isabs(value):
+                    return value
+    except OSError:
+        return None
+    return None
+
+
+def _npm_native(root, system, arm, join):
+    """The native program in an npm install of @openai/codex (root is the package folder): npm puts only a launcher
+    on PATH (codex.cmd, or bin/codex -> codex.js, a Node script a service without node on its PATH cannot run)."""
+    if system == "win32":
+        package, triple, exe = ("codex-win32-arm64", "aarch64-pc-windows-msvc", "codex.exe") if arm else (
+            "codex-win32-x64", "x86_64-pc-windows-msvc", "codex.exe")
+    elif system == "darwin":
+        package, triple, exe = ("codex-darwin-arm64", "aarch64-apple-darwin", "codex") if arm else (
+            "codex-darwin-x64", "x86_64-apple-darwin", "codex")
+    elif system.startswith("linux"):
+        package, triple, exe = ("codex-linux-arm64", "aarch64-unknown-linux-musl", "codex") if arm else (
+            "codex-linux-x64", "x86_64-unknown-linux-musl", "codex")
+    else:
+        return []
+    parent = ntpath.dirname(root) if system == "win32" else posixpath.dirname(root)
+    return [join(root, "node_modules", "@openai", package, "vendor", triple, "bin", exe),
+            join(parent, package, "vendor", triple, "bin", exe),
+            join(root, "vendor", triple, "bin", exe),
+            join(root, "vendor", triple, "codex", exe)]
+
+
+def _children(folder):
+    """Sub-folder names, newest version first; none when the folder can't be listed."""
+    try:
+        names = [name for name in os.listdir(folder) if not name.startswith(".")]
+    except OSError:
+        return []
+    return sorted(names, key=lambda name: (_version_key(name), name), reverse=True)
+
+
+def codex_candidates(env=None, home=None, system=None, machine=None, store=None):
     """Where Codex's command-line program may be, in the Pro connector's order.
 
     A service started by the macOS or Windows app does not see the user's shell
-    PATH, and Codex's own apps never put their copy on it: the ChatGPT app keeps
-    one inside its bundle, each editor extension one per version, and the Codex
-    desktop app on Windows one per build. Paths only; nothing is started here.
+    PATH, and Codex's own installs rarely put their copy on it: the ChatGPT app
+    keeps one inside its bundle, the Windows Store app one in its package (and
+    copies under %LOCALAPPDATA%), OpenAI's installer one under ~/.codex, each
+    editor extension one per version, and npm only a launcher that needs node.
+    Paths only; nothing is started here. ``store`` is the Store app's folder
+    (looked up in the registry when None; "" for none).
     """
     env = os.environ if env is None else env
     home = str(Path.home()) if home is None else home
@@ -37,28 +112,51 @@ def codex_candidates(env=None, home=None, system=None, machine=None):
     machine = (platform.machine() if machine is None else machine).lower()
     arm = machine in ("arm64", "aarch64")
     found = []
+
+    def add(path):
+        # npm's launcher link: the native program it would start instead.
+        if not windows:
+            try:
+                real = os.path.realpath(path)
+            except (OSError, ValueError):
+                real = path
+            if _NPM_LAUNCHER.search(real):
+                found.extend(_npm_native(posixpath.dirname(posixpath.dirname(real)), system, arm, join))
+                return
+        found.append(path)
+
     override = env.get("CODEX_BIN")
     if override:
-        found.append(override)
+        add(override)
     path_key = next((k for k in env if k.lower() == "path"), None) if windows else "PATH"
     for folder in (env.get(path_key) or "").split(";" if windows else ":"):
         if folder:
-            found.append(join(folder, exe))
+            add(join(folder, exe))
+    local = env.get("LOCALAPPDATA") or join(home, "AppData", "Local")
     if windows:
-        # The Codex desktop app's own copy, newest build first; it is never on the saved PATH.
-        root = join(env.get("LOCALAPPDATA") or join(home, "AppData", "Local"), "OpenAI", "Codex", "bin")
+        root = _store_codex_root(arm) if store is None else store
+        if root:
+            found.append(join(root, "app", "resources", exe))
+        # The Store app's copies of its program (one folder per build hash), the newest first.
+        copies = join(local, "OpenAI", "Codex", "bin")
         builds = []
         try:
-            names = os.listdir(root)
+            names = os.listdir(copies)
         except OSError:
             names = []
         for name in names:
-            path = join(root, name, exe)
+            path = join(copies, name, exe)
             try:
                 builds.append((os.stat(path).st_mtime, path))
             except OSError:
                 continue
         found += [path for _, path in sorted(builds, reverse=True)]
+        found.append(join(local, "Programs", "OpenAI", "Codex", "bin", exe))
+    # OpenAI's installer (chatgpt.com/codex/install.sh, install.ps1): releases under CODEX_HOME, "current" linked.
+    standalone = join(env.get("CODEX_HOME") or join(home, ".codex"), "packages", "standalone")
+    found += [join(standalone, "current", "bin", exe), join(standalone, "current", exe)]
+    for name in _children(join(standalone, "releases")):
+        found += [join(standalone, "releases", name, "bin", exe), join(standalone, "releases", name, exe)]
     target = ("windows" if windows else "macos" if system == "darwin" else "linux") + (
         "-aarch64" if arm else "-x86_64")
     extensions = []
@@ -78,20 +176,43 @@ def codex_candidates(env=None, home=None, system=None, machine=None):
                 extensions.append((version, join(home, editor, "extensions", name, "bin", target, exe)))
     found += [path for _, path in sorted(extensions, key=lambda item: item[0], reverse=True)]
     if windows:
-        # An npm global install puts only codex.cmd on PATH; its real program is in a platform package.
-        package = "codex-win32-arm64" if arm else "codex-win32-x64"
-        binary = join("vendor", "aarch64-pc-windows-msvc" if arm else "x86_64-pc-windows-msvc", "bin", exe)
-        prefix = join(env.get("APPDATA") or join(home, "AppData", "Roaming"), "npm")
-        found += [join(prefix, "node_modules", "@openai", "codex", "node_modules", "@openai", package, binary),
-                  join(prefix, "node_modules", "@openai", package, binary)]
+        npm = join(env.get("APPDATA") or join(home, "AppData", "Roaming"), "npm", "node_modules", "@openai", "codex")
+        found += _npm_native(npm, system, arm, join)
+        # winget's portable package (alias, then its folder) and Scoop's app folder and shim.
+        found.append(join(local, "Microsoft", "WinGet", "Links", exe))
+        winget = join(local, "Microsoft", "WinGet", "Packages")
+        for name in sorted(n for n in _children(winget) if n.lower().startswith("openai.codex_")):
+            try:
+                files = sorted(os.listdir(join(winget, name)))
+            except OSError:
+                continue
+            found += [join(winget, name, f) for f in files
+                      if re.fullmatch(r"codex(?:-[a-z0-9_]+-pc-windows-msvc)?\.exe", f, re.IGNORECASE)]
+        scoop = env.get("SCOOP") or join(home, "scoop")
+        found += [join(scoop, "apps", "codex", "current", "bin", exe), join(scoop, "apps", "codex", "current", exe),
+                  join(scoop, "shims", exe)]
     else:
         if system == "darwin":
             app = join("Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli",
                        "CodexCLI.app", "Contents", "MacOS", "codex")
             found += ["/" + app, join(home, app)]
         # Where a CLI install usually goes; a service's PATH often lacks them.
-        found += [join(folder, exe) for folder in ("/opt/homebrew/bin", "/usr/local/bin",
-                                                  join(home, ".local", "bin"))]
+        for folder in (join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"):
+            add(join(folder, exe))
+        # npm global installs under the usual prefixes and Node version managers, newest Node first.
+        prefixes = ["/opt/homebrew", "/usr/local", join(home, ".npm-global"), join(home, ".local"), "/usr"]
+        nvm = join(env.get("NVM_DIR") or join(home, ".nvm"), "versions", "node")
+        for parent, inside in ((nvm, ()), (join(home, ".asdf", "installs", "nodejs"), ()),
+                               (join(home, ".local", "share", "mise", "installs", "node"), ()),
+                               (join(home, ".local", "share", "fnm", "node-versions"), ("installation",)),
+                               (join(home, "Library", "Application Support", "fnm", "node-versions"), ("installation",))):
+            prefixes += [join(parent, name, *inside) for name in _children(parent)]
+        roots = [join(prefix, "lib", "node_modules", "@openai", "codex") for prefix in prefixes]
+        roots += [join(home, ".volta", "tools", "image", "packages", "@openai", "codex", "lib", "node_modules",
+                       "@openai", "codex"),
+                  join(home, ".bun", "install", "global", "node_modules", "@openai", "codex")]
+        for root in roots:
+            found += _npm_native(root, system, arm, join)
     unique = []
     for path in found:
         if path not in unique:
