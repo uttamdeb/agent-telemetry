@@ -70,3 +70,6 @@ The app moved to **2.3.4** on `beta` with no open-source release (nothing in the
 so AgentTelemetry Pro 2.3.4, which must match the open-source version it is built on, can ship. The extension followed
 as a **2.3.4** pre-release on both stores (the same code, its version in step with the app). The stable extension that
 follows, and the next open-source release, must be 2.3.5 or later.
+
+The 2.3.5 betas (`v2.3.5-beta.<n>`) ship the app and the extension as **2.3.5**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.6 or later.
