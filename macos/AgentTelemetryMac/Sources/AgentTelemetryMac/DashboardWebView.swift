@@ -17,8 +17,27 @@ struct DashboardWebView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(origin: url, onNavigate: onNavigate) }
 
+    /// The window paints a translucent material (DashboardWindow's GlassBackground); the page lets it show through
+    /// unless the person asked macOS to reduce transparency or increase contrast, when it keeps its solid look.
+    static var glassAllowed: Bool {
+        let workspace = NSWorkspace.shared
+        return !workspace.accessibilityDisplayShouldReduceTransparency && !workspace.accessibilityDisplayShouldIncreaseContrast
+    }
+
     func makeNSView(context: Context) -> WKWebView {
-        let view = WKWebView(frame: .zero)
+        let configuration = WKWebViewConfiguration()
+        if Self.glassAllowed {
+            let controller = configuration.userContentController
+            controller.addUserScript(WKUserScript(source: Self.glassScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            controller.add(WeakScriptHandler(context.coordinator), name: Coordinator.appearanceMessage)
+        }
+        let view = GlassWebView(frame: .zero, configuration: configuration)
+        if Self.glassAllowed {
+            // No page background of its own: the window's material is the backdrop (also under an overscroll).
+            view.setValue(false, forKey: "drawsBackground")
+            if #available(macOS 12.0, *) { view.underPageBackgroundColor = .clear }
+        }
+        view.onWindow = { [weak coordinator = context.coordinator] window in coordinator?.attach(window) }
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         context.coordinator.observe(view)
@@ -26,21 +45,73 @@ struct DashboardWebView: NSViewRepresentable {
         return view
     }
 
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.appearanceMessage)
+    }
+
+    /// Marks the page as drawn over the window's glass (`native-glass` on <html>, which app.css styles) and tells
+    /// the app the page's theme mode, so the material and title bar match it: `auto` follows macOS, `light` and
+    /// `dark` are the dashboard's own choice. The mode is the `data-theme` attribute core.js sets (absent = auto).
+    static let glassScript = """
+    (function(){
+      var root = document.documentElement;
+      root.classList.add('native-glass');
+      var last = null;
+      function post(){
+        var mode = root.getAttribute('data-theme') || 'auto';
+        if (mode === last) return;
+        last = mode;
+        try { window.webkit.messageHandlers.\(Coordinator.appearanceMessage).postMessage(mode); } catch (e) {}
+      }
+      new MutationObserver(post).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+      document.addEventListener('DOMContentLoaded', post);
+      post();
+    })();
+    """
+
     func updateNSView(_ view: WKWebView, context: Context) {
         // The page follows /api/sync itself. Changing cadence must not reload
         // it or reset its filters, scroll position, drawers and table state.
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        static let appearanceMessage = "atAppearance"
+
         private let host: String
         private let port: Int
         private let onNavigate: ((URL) -> Void)?
         private var observation: NSKeyValueObservation?
+        private weak var window: NSWindow?
+        /// The page's last theme mode; kept until the web view is in a window.
+        private var mode: String?
 
         init(origin: URL, onNavigate: ((URL) -> Void)?) {
             host = origin.host ?? "127.0.0.1"
             port = origin.port ?? 80
             self.onNavigate = onNavigate
+        }
+
+        func attach(_ window: NSWindow?) {
+            self.window = window
+            applyAppearance()
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            // Only the dashboard page itself, from its own origin, and only the three modes.
+            guard message.name == Self.appearanceMessage, message.frameInfo.isMainFrame,
+                  message.frameInfo.securityOrigin.host == host, message.frameInfo.securityOrigin.port == port,
+                  let mode = message.body as? String, ["auto", "light", "dark"].contains(mode) else { return }
+            self.mode = mode
+            applyAppearance()
+        }
+
+        private func applyAppearance() {
+            guard let window, let mode else { return }
+            switch mode {
+            case "light": window.appearance = NSAppearance(named: .aqua)
+            case "dark": window.appearance = NSAppearance(named: .darkAqua)
+            default: window.appearance = nil  // follow macOS, so the page's own `auto` follows it too
+            }
         }
 
         func observe(_ view: WKWebView) {
@@ -86,5 +157,26 @@ struct DashboardWebView: NSViewRepresentable {
                 completion(alert.runModal())
             }
         }
+    }
+}
+
+/// Tells the coordinator which window the page is in, so the page's theme can reach the window's appearance.
+final class GlassWebView: WKWebView {
+    var onWindow: ((NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindow?(window)
+    }
+}
+
+/// WKUserContentController keeps its handlers alive; this keeps only a weak reference to the coordinator.
+private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
     }
 }
