@@ -3,7 +3,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from windows.glass_window import dashboard_origin, glass_available, navigation_action, theme_message
+from windows.glass_window import (
+    dashboard_origin, glass_available, navigation_action, process_failure_action, theme_message,
+)
 from windows.webview2 import find_runtime
 
 
@@ -40,6 +42,13 @@ class GlassWindowTests(unittest.TestCase):
         ):
             with self.subTest(build=build, transparency=transparency, contrast=contrast):
                 self.assertEqual(glass_available(build, lambda *_: transparency, lambda: contrast), expected)
+
+    def test_only_main_browser_and_renderer_exits_trigger_recovery(self):
+        self.assertEqual(process_failure_action(0), "fallback")
+        self.assertEqual(process_failure_action(1), "reload")
+        for kind in (-1, *range(2, 10), 99):
+            with self.subTest(kind=kind):
+                self.assertIsNone(process_failure_action(kind))
 
     def test_exact_loopback_origin_and_browser_handoff(self):
         self.assertEqual(dashboard_origin(ORIGIN + "/?range=7d#sessions"), ORIGIN)

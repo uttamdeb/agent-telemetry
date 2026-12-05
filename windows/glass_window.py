@@ -54,6 +54,11 @@ def theme_message(origin, source, value):
     return value if origin and dashboard_origin(source) == origin and value in _THEME_MODES else None
 
 
+def process_failure_action(kind):
+    # COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED / RENDER_PROCESS_EXITED.
+    return {0: "fallback", 1: "reload"}.get(kind)
+
+
 def glass_available(build, read_setting, high_contrast):
     return (build >= 22621 and read_setting("EnableTransparency", 1) != 0
             and not high_contrast())
@@ -174,7 +179,8 @@ class DashboardWindow:
             self.origin = origin
             self._create()
             self.webview = webview2.WebView(self.window, self._controller_ready, self._failed,
-                                           self._navigate, self._new_window, self._theme)
+                                           self._navigate, self._new_window, self._theme,
+                                           self._process_failed)
             self.webview.start(runtime, self.data_dir)
             return True
         except (AttributeError, OSError, ValueError) as error:
@@ -267,6 +273,13 @@ class DashboardWindow:
         if mode is not None and mode != self.mode:
             self.mode = mode
             self._appearance()
+
+    def _process_failed(self, kind):
+        action = process_failure_action(kind)
+        if action == "fallback":
+            self._failed(OSError("The WebView2 browser process exited"))
+        elif action == "reload" and not self.failed:
+            self.webview.reload()
 
     def _failed(self, error):
         if self.window and not self.failed:

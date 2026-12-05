@@ -58,6 +58,7 @@ _SCRIPT_DONE = "b99369f3-9b11-47b5-bc6f-8e7895fcea17"
 _NAVIGATION = "9adbe429-f36d-432b-9ddc-f8881fbd76e3"
 _NEW_WINDOW = "d4c185fe-c81c-4989-97af-2d3fa7ab5651"
 _WEB_MESSAGE = "57213f19-00e6-49fa-8e07-898ea01ecbd2"
+_PROCESS_FAILED = "79e0aea4-990b-42d9-aa1d-0fcc2e5bc7f1"
 
 
 class _Color(C.Structure):
@@ -162,10 +163,11 @@ class _Callback:
 class WebView:
     """The host and its callbacks are used exclusively on the parent HWND's STA."""
 
-    def __init__(self, window, ready, failure, navigate, new_window, theme):
+    def __init__(self, window, ready, failure, navigate, new_window, theme, process_failed):
         self.window = window
         self.ready, self.failure = ready, failure
         self.navigate_event, self.new_window_event, self.theme_event = navigate, new_window, theme
+        self.process_failed_event = process_failed
         self.controller = self.core = None
         self.closed = False
         self.events = []
@@ -231,6 +233,7 @@ class WebView:
             _release(settings)
         self._add_event(_NAVIGATION, 7, 8, self._navigation)
         self._add_event(_NAVIGATION, 17, 18, self._frame_navigation)
+        self._add_event(_PROCESS_FAILED, 25, 26, self._process_failed)
         self._add_event(_WEB_MESSAGE, 34, 35, self._web_message)
         self._add_event(_NEW_WINDOW, 44, 45, self._new_window)
         self.ready()
@@ -259,6 +262,12 @@ class WebView:
         _hr(arguments, 6, "put_Handled", (W.BOOL,), True)
         self.new_window_event(_text(arguments, 3, "get_Uri"))
 
+    def _process_failed(self, sender, arguments):
+        if not self.closed:
+            kind = C.c_int()
+            _hr(arguments, 3, "get_ProcessFailedKind", (C.POINTER(C.c_int),), C.byref(kind))
+            self.process_failed_event(kind.value)
+
     def _web_message(self, sender, arguments):
         source = _text(arguments, 3, "get_Source")
         text = _text(arguments, 5, "TryGetWebMessageAsString", optional=True)
@@ -276,6 +285,9 @@ class WebView:
 
     def navigate(self, url):
         _hr(self.core, 5, "Navigate", (W.LPCWSTR,), url)
+
+    def reload(self):
+        _hr(self.core, 31, "Reload")
 
     def set_bounds(self, rect):
         _hr(self.controller, 6, "put_Bounds", (W.RECT,), rect)
