@@ -21,12 +21,16 @@ if sys.platform != "win32":
     raise SystemExit("The system tray app runs on Windows. Run python install.py to select your OS.")
 
 from windows.win32 import *  # Typed Win32 bindings, no third-party GUI toolkit.
+from windows.glass_window import DashboardWindow
 from windows.popover import Popover
 from windows.presentation import compact
 
 
+_WM_APP_DASHBOARD = 0x8004
+
+
 class Tray:
-    def __init__(self, generation=None, self_test=False):
+    def __init__(self, generation=None, self_test=False, dashboard_sta=True):
         self.self_test = self_test
         self.settings_path = native.support_dir() / "tray-settings.json"
         try:
@@ -60,6 +64,9 @@ class Tray:
                                     0, 0, 0, 0, None, None, self.instance, None)
         if not self.window:
             raise C.WinError(C.get_last_error())
+        self.dashboard_requests = queue.SimpleQueue()
+        self.dashboard = (DashboardWindow(native.support_dir() / "dashboard-webview", self.base_icon)
+                          if dashboard_sta else None)
         self.nid = NOTIFYICONDATA()
         self.nid.size = C.sizeof(NOTIFYICONDATA)
         self.nid.window, self.nid.id = self.window, 1
@@ -114,7 +121,7 @@ class Tray:
                     result = self.monitor.apply_command(operation, intent)
                     quit_ok = operation == "quit" and result
                 elif operation == "open":
-                    self.monitor.open_dashboard(intent, webbrowser.open, view=argument)
+                    self.monitor.open_dashboard(intent, lambda url: self.post_dashboard(url, intent), view=argument)
                 elif operation == "refresh":
                     self.monitor.refresh(parse=True, intent=intent)
                 elif operation == "poll":
@@ -134,6 +141,22 @@ class Tray:
                 # Only the UI thread updates HWNDs and its pending-operation count.
                 post(self.window, 0x8002, int(quit_ok),
                      int(operation == "quit") | (int(operation != "poll") << 1))
+
+    def post_dashboard(self, url, intent):
+        self.dashboard_requests.put((url, intent))
+        post(self.window, _WM_APP_DASHBOARD, 0, 0)
+
+    def show_dashboard(self):
+        try:
+            url, intent = self.dashboard_requests.get_nowait()
+        except queue.Empty:
+            return
+
+        def eligible():
+            return not self.quitting and self.monitor._active(intent)
+
+        if eligible() and not (self.dashboard and self.dashboard.open(url, eligible=eligible)):
+            webbrowser.open(url)
 
     def numbers_icon(self, tokens, spend):
         dc = get_dc(None)
@@ -252,6 +275,8 @@ class Tray:
                     self.update_icon()
                 if not wparam:
                     self.popover.update(force=bool(lparam & 2))
+            elif message == _WM_APP_DASHBOARD:
+                self.show_dashboard()
             elif message == 0x8003:
                 self.popover.hide()
                 message_box(window, "The panel could not be drawn. See the local tray.log for details.",
@@ -259,6 +284,8 @@ class Tray:
             elif message == 0x10:
                 self.quit()
             elif message == 0x2:
+                if getattr(self, "dashboard", None):
+                    self.dashboard.close()
                 if hasattr(self, "popover"):
                     self.popover.close()
                 if hasattr(self, "nid"):
@@ -305,15 +332,16 @@ def main():
     if C.get_last_error() == 183:
         close_handle(mutex)
         return
-    api(O, "CoInitializeEx", C.c_long, C.c_void_p, W.DWORD)(None, 2)
+    com_ready = api(O, "CoInitializeEx", C.c_long, C.c_void_p, W.DWORD)(None, 2) >= 0
     try:
-        app = Tray(options.native_generation, options.self_test)
+        app = Tray(options.native_generation, options.self_test, dashboard_sta=com_ready)
         if options.self_test:
             app.test_handles()
         elif app.generation is not None:
             app.run()
     finally:
-        api(O, "CoUninitialize", None)()
+        if com_ready:
+            api(O, "CoUninitialize", None)()
         close_handle(mutex)
 
 

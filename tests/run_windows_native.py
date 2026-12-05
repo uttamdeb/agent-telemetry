@@ -55,7 +55,7 @@ class BITMAPINFO(C.Structure):
         ("used", W.DWORD), ("important", W.DWORD), ("colors", W.DWORD * 3)]
 
 
-def screenshot(window, destination, background=None):
+def screenshot(window, destination, background=None, *, composed=False):
     rect = W.RECT()
     assert w.api(w.U, "GetWindowRect", W.BOOL, W.HWND, C.POINTER(W.RECT))(window, C.byref(rect))
     width, height = rect.right - rect.left, rect.bottom - rect.top
@@ -68,7 +68,13 @@ def screenshot(window, destination, background=None):
         # compositor capture intermittently clips those off-screen regions to
         # black. WM_PRINT renders the actual HWND and its native children into
         # this DC synchronously, without depending on desktop visibility.
-        w.send(window, 0x317, memory, 0x1e)  # WM_PRINT: nonclient/client/background/children.
+        if composed:
+            # DWM and the WebView2 surface exist only in the composed screen image.
+            bit_blt = w.api(w.G, "BitBlt", W.BOOL, W.HDC, C.c_int, C.c_int, C.c_int, C.c_int,
+                            W.HDC, C.c_int, C.c_int, W.DWORD)
+            assert bit_blt(memory, 0, 0, width, height, dc, rect.left, rect.top, 0x40cc0020)
+        else:
+            w.send(window, 0x317, memory, 0x1e)  # WM_PRINT: nonclient/client/background/children.
         w.select_object(memory, old)
         info = BITMAPINFO()
         info.size, info.width, info.height, info.planes, info.bits = 40, width, -height, 1, 32

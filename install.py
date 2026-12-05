@@ -15,7 +15,8 @@ BACKEND_FILES = ("dashboard.py", "editor_snapshot.py", "parser.py", "antigravity
                  "local_servers.py", "local_servers_windows.py", "ledger_backups.py",
                  "session_timeline.py", "native_activity.py", "diagnostics.py", "index.html", "chart.umd.min.js",
                  "manifest.json", "sw.js", "LICENSE")
-WINDOWS_FILES = ("tray.py", "monitor.py", "win32.py", "popover.py", "presentation.py")
+WINDOWS_FILES = ("tray.py", "monitor.py", "win32.py", "popover.py", "presentation.py",
+                 "glass_window.py", "webview2.py")
 WINDOWS_ASSETS = ("AgentTelemetry.ico", "TrayIcon.ico")
 PRIVATE_TELEMETRY_NAMES = {".usage-backups", ".usage_cache.json", ".peers.json", ".peers",
                           ".local_servers.json", "mcp-access.json", "mcp-access.lock", "server.log",
