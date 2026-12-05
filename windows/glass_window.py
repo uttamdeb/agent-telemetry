@@ -110,20 +110,14 @@ def _document_script(origin):
 if sys.platform == "win32":
     from . import win32 as w
 
-    _DWM = C.WinDLL("dwmapi", use_last_error=True)
-    _dwm_set = w.api(_DWM, "DwmSetWindowAttribute", C.c_long, W.HWND, W.DWORD, C.c_void_p, W.DWORD)
-
     class _Margins(C.Structure):
         _fields_ = [(side, C.c_int) for side in ("left", "right", "top", "bottom")]
-
-    _extend_frame = w.api(_DWM, "DwmExtendFrameIntoClientArea", C.c_long, W.HWND, C.POINTER(_Margins))
 
     class _MinMaxInfo(C.Structure):
         _fields_ = [(field, W.POINT) for field in
                     ("reserved", "max_size", "max_position", "min_track_size", "max_track_size")]
 
     _client_rect = w.api(w.U, "GetClientRect", W.BOOL, W.HWND, C.POINTER(W.RECT))
-    _window_dpi = w.api(w.U, "GetDpiForWindow", W.UINT, W.HWND)
     _load_cursor = w.api(w.U, "LoadCursorW", W.HANDLE, W.HINSTANCE, C.c_void_p)
     _foreground_window = w.api(w.U, "GetForegroundWindow", W.HWND)
     _is_minimized = w.api(w.U, "IsIconic", W.BOOL, W.HWND)
@@ -134,12 +128,6 @@ def _high_contrast():
     info = w.HIGHCONTRAST()
     info.size = C.sizeof(info)
     return not w.system_parameters(0x42, info.size, C.byref(info), 0) or bool(info.flags & 1)
-
-
-def _set_attribute(window, attribute, value):
-    argument = C.c_int(value)
-    webview2.check(_dwm_set(window, attribute, C.byref(argument), C.sizeof(argument)),
-                   f"DwmSetWindowAttribute({attribute})")
 
 
 class DashboardWindow:
@@ -195,6 +183,15 @@ class DashboardWindow:
             return False
 
     def _create(self):
+        if self.callback is None:
+            # Resolve newer APIs only after eligibility checks, so importing
+            # the app cannot prevent the browser fallback on older Windows.
+            self._window_dpi = w.api(w.U, "GetDpiForWindow", W.UINT, W.HWND)
+            dwm = C.WinDLL("dwmapi", use_last_error=True)
+            self._dwm_set = w.api(dwm, "DwmSetWindowAttribute", C.c_long,
+                                  W.HWND, W.DWORD, C.c_void_p, W.DWORD)
+            self._extend_frame = w.api(dwm, "DwmExtendFrameIntoClientArea", C.c_long,
+                                       W.HWND, C.POINTER(_Margins))
         instance = w.get_module(None)
         if self.callback is None:
             callback = w.WNDPROC(self._procedure)
@@ -211,16 +208,21 @@ class DashboardWindow:
         if not self.window:
             raise C.WinError(C.get_last_error())
         self._appearance()
-        _set_attribute(self.window, _DWMWA_SYSTEMBACKDROP_TYPE, _DWMSBT_TRANSIENTWINDOW)
-        webview2.check(_extend_frame(self.window, C.byref(_Margins(-1, -1, -1, -1))),
+        self._set_attribute(_DWMWA_SYSTEMBACKDROP_TYPE, _DWMSBT_TRANSIENTWINDOW)
+        webview2.check(self._extend_frame(self.window, C.byref(_Margins(-1, -1, -1, -1))),
                        "DwmExtendFrameIntoClientArea")
         if not w.set_timer(self.window, _INIT_TIMER, 15000, None):
             raise C.WinError(C.get_last_error())
 
+    def _set_attribute(self, attribute, value):
+        argument = C.c_int(value)
+        webview2.check(self._dwm_set(self.window, attribute, C.byref(argument), C.sizeof(argument)),
+                       f"DwmSetWindowAttribute({attribute})")
+
     def _appearance(self):
         dark = (self.mode == "dark"
                 or self.mode == "auto" and _read_setting("AppsUseLightTheme", 1) == 0)
-        _set_attribute(self.window, _DWMWA_USE_IMMERSIVE_DARK_MODE, dark)
+        self._set_attribute(_DWMWA_USE_IMMERSIVE_DARK_MODE, dark)
 
     def _controller_ready(self):
         self._resize()
@@ -301,7 +303,7 @@ class DashboardWindow:
                                rect.bottom - rect.top, 0x14)  # NOZORDER | NOACTIVATE
                 return 0
             if message == 0x24:  # WM_GETMINMAXINFO
-                dpi = _window_dpi(window) or 96
+                dpi = self._window_dpi(window) or 96
                 point = _MinMaxInfo.from_address(lparam).min_track_size
                 point.x, point.y = (760 * dpi + 48) // 96, (560 * dpi + 48) // 96
                 return 0
