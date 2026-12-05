@@ -50,6 +50,12 @@ class GlassWindowTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertIsNone(process_failure_action(kind))
 
+    def test_a_page_that_crashes_again_soon_after_its_reload_falls_back(self):
+        self.assertEqual(process_failure_action(1, since_reload=5.0), "fallback")
+        self.assertEqual(process_failure_action(1, since_reload=120.0), "reload")
+        self.assertEqual(process_failure_action(0, since_reload=120.0), "fallback")
+        self.assertIsNone(process_failure_action(2, since_reload=5.0))
+
     def test_exact_loopback_origin_and_browser_handoff(self):
         self.assertEqual(dashboard_origin(ORIGIN + "/?range=7d#sessions"), ORIGIN)
         self.assertEqual(navigation_action(ORIGIN, ORIGIN + "/#sessions"), "allow")

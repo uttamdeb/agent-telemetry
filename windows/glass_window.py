@@ -5,6 +5,7 @@ from ctypes import wintypes as W
 import json
 import logging
 import sys
+import time
 from urllib.parse import urlsplit, urlunsplit
 import webbrowser
 
@@ -20,6 +21,7 @@ _DWMWA_SYSTEMBACKDROP_TYPE = 38
 _DWMSBT_TRANSIENTWINDOW = 3
 _WM_APP_WEBVIEW_FAILED = 0x8001
 _INIT_TIMER = 1
+_RELOAD_WINDOW = 30.0  # seconds; a renderer that dies again this soon is not reloaded
 
 
 def _http_parts(url):
@@ -54,8 +56,11 @@ def theme_message(origin, source, value):
     return value if origin and dashboard_origin(source) == origin and value in _THEME_MODES else None
 
 
-def process_failure_action(kind):
+def process_failure_action(kind, since_reload=None):
     # COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED / RENDER_PROCESS_EXITED.
+    # A page that crashes again right after its reload falls back rather than reloading forever.
+    if kind == 1 and since_reload is not None and since_reload < _RELOAD_WINDOW:
+        return "fallback"
     return {0: "fallback", 1: "reload"}.get(kind)
 
 
@@ -156,6 +161,7 @@ class DashboardWindow:
         self.ready = False
         self.failed = False
         self.callback = None
+        self.reloaded_at = None
 
     def open(self, url, *, eligible=lambda: True):
         origin = dashboard_origin(url)
@@ -275,10 +281,14 @@ class DashboardWindow:
             self._appearance()
 
     def _process_failed(self, kind):
-        action = process_failure_action(kind)
+        now = time.monotonic()
+        since = None if self.reloaded_at is None else now - self.reloaded_at
+        action = process_failure_action(kind, since)
         if action == "fallback":
-            self._failed(OSError("The WebView2 browser process exited"))
+            self._failed(OSError("The WebView2 browser process exited" if kind == 0
+                                 else "The WebView2 page crashed again after a reload"))
         elif action == "reload" and not self.failed:
+            self.reloaded_at = now
             self.webview.reload()
 
     def _failed(self, error):
@@ -301,6 +311,7 @@ class DashboardWindow:
         self.window = None
         self.ready, self.failed = False, False
         self.mode, self.origin, self.request = "auto", None, None
+        self.reloaded_at = None
         view, self.webview = self.webview, None
         if view:
             try:
