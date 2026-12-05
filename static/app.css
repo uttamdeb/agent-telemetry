@@ -829,16 +829,18 @@ code.cmd{display:block;background:var(--surface-2);border:1px solid var(--border
   --glass-pop:rgba(255,255,255,.84); --glass-line:rgba(16,19,24,.09); --glass-blur:blur(24px) saturate(1.6);
   --surface-2:rgba(16,19,24,.045); --surface-3:rgba(16,19,24,.085);
   --seg-track:rgba(16,19,24,.06); --track:rgba(16,19,24,.07);
-  --text-3:#5d6570;
+  --text-3:#5d6570; --glass-thumb:rgba(16,19,24,.26);
 }
 :root.native-glass[data-resolved="dark"]{
   --glass-side:rgba(0,0,0,.12); --glass-card:rgba(30,32,37,.52); --glass-head:rgba(22,24,28,.62);
   --glass-pop:rgba(32,34,39,.86); --glass-line:rgba(255,255,255,.08);
   --surface-2:rgba(255,255,255,.05); --surface-3:rgba(255,255,255,.09);
   --seg-track:rgba(255,255,255,.06); --seg-on:rgba(255,255,255,.14); --track:rgba(255,255,255,.08);
-  --text-3:#99a0aa;
+  --text-3:#99a0aa; --glass-thumb:rgba(255,255,255,.24);
 }
 :root.native-glass,:root.native-glass body{background:transparent}
+/* A thin thumb on a clear track; Windows otherwise draws an opaque classic scrollbar over the material. */
+:root.native-glass{scrollbar-color:var(--glass-thumb) transparent}
 :root.native-glass .side{background:var(--glass-side);border-right-color:var(--glass-line)}
 :root.native-glass :is(.card,.tile,.note,.prov,.ls-stat,.dev-card,.device){background:var(--glass-card);border-color:var(--glass-line)}
 /* Frost a sibling layer so menus inside the sticky header can still blur the table beneath them. */
