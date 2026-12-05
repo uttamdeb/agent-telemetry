@@ -1,0 +1,92 @@
+# Pricing: what is priced, what is not, and how to change a price
+
+Model price notes, dated changes still to make, and the steps for a new or changed price.
+
+## What the logs cannot show
+
+- **Claude Code bills calls it never writes down.** A `/compact` (manual or auto) runs a
+  summarization request whose usage appears nowhere in the transcript, and Claude Code's
+  background Haiku calls never do either. Its own `cost-state` records (rare) include
+  them — where they exist, the transcript matches them exactly *except* for those calls,
+  typically a few percent of cost. Don't estimate them from `compactMetadata` token sizes.
+- **`codex-auto-review` has no public price**, so its tokens are counted but cost $0.
+- **OpenAI long-context rates are not billed.** The pricing page now states the threshold
+  (a prompt over 272K input tokens; the GPT-6.1 Sol model page gives 2x input and cache
+  rates and 1.5x output for the whole request), but it is a per-request rule and the
+  aggregates are per day and model, so applying it means pricing each request inside
+  `parse_codex`. Until then the 35 Codex requests here that passed 272K bill at the
+  standard rate.
+- **Gemini prices cover the text models only, at the short-prompt Standard rate.** Pro over
+  200K input tokens (2x input), audio input, and the Live / TTS / image / embedding / Veo
+  models are not priced: they bill audio, image or video tokens at other rates and are
+  per-request rules like OpenAI's 272K one. Gemini bills no cache write (only storage per
+  hour), so cw is 0. 3.6 to 3.8 Flash are a promo through 2026-12-31 that doubles on
+  2027-01-01 — move it into `PRICE_HISTORY` then. `_canonicalize` gives every source one
+  spelling ("Gemini 3.1 Pro"); `price_of` also tries it, so a row cached under an older
+  spelling still prices.
+- **Gemini 4 Argon is $2/$10 per 1M input/output tokens and $0.10 cached input through
+  2026-11-30**, then $4/$20 and $0.20 from 2026-12-01, verified against Google's
+  [pricing page](https://ai.google.dev/gemini-api/docs/pricing) on 2026-10-30 (generally
+  available as `gemini-4-argon`; first seen in the
+  [launch post](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/)).
+  `_canonicalize` recognizes Argon display/raw spellings without treating audio/image/Live
+  variants as the text model. On or after 2026-12-01 move the current tuple into
+  `PRICE_HISTORY` dated 2026-11-30 and put the new rates in `PRICING` — never before.
+  Cache storage is not modeled.
+- **Gemini 4 Carbon (`gemini-4-carbon`) has Argon's rate card**: $2/$10 and $0.10 cached
+  through 2026-11-30, then $4/$20 and $0.20 from 2026-12-01, verified against Google's
+  [pricing page](https://aistudio.google.com/docs/pricing) on 2026-11-12 (implicit caching
+  only). `_canonicalize` treats it like Argon, and on 2026-12-01 it moves the same way: both
+  tuples into `PRICE_HISTORY` dated 2026-11-30, the new rates into `PRICING`.
+- **Gemini 4 Hydrogen (`gemini-4-hydrogen`) is $1.50/$7.50 and $0.075 cached**, one rate
+  with no prompt-size tier and no dated change, verified against Google's
+  [pricing page](https://aistudio.google.com/docs/pricing) on 2026-11-13 (implicit caching
+  only). It has a free tier, which the logs cannot tell apart, so it is priced at the paid
+  rate like every other model. A new Gemini 4 name needs its word in `_canonicalize`'s
+  Gemini rule as well as a `PRICING` row, or every tool keeps the raw id at $0.
+- **Gemini 4 Neon (`gemini-4-neon`, launched 2026-11-18) is $3/$15 and $0.15 cached**, one
+  rate with no prompt-size tier and no dated change, not on the free tier, verified against
+  Google's [pricing page](https://aistudio.google.com/docs/pricing) on 2026-11-19 (implicit
+  caching only, so no cache write). Batch/Flex ($1.50/$7.50) and Priority ($5.40/$27) tiers
+  are not modeled, like every other vendor's non-standard tiers.
+- **MAI Code 2 and MAI Code 2 Flash are promotional until 2027-05-17.** GitHub's
+  [models and pricing](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)
+  lists $0.50 / $2.50 and $0.05 / $0.25 per 1M input/output tokens (cached $0.025 and $0.005),
+  verified 2026-11-18, then $1.00 / $5.00 and $0.10 / $0.50 (cached $0.05 and $0.01) from
+  2027-05-17. On that day move both current tuples into `PRICE_HISTORY` dated 2027-05-16 and
+  put the new rates in `PRICING` — never before. `_canonicalize` maps `mai-code-2`,
+  `microsoft/mai-code-2-flash` and the like onto the two names, and the same for
+  `MAI-Code-1.1-Flash`; an unlisted MAI version keeps its own spelling and prices at $0.
+- **GPT-6.2 Astra ($8 / $40) and Sol ($2 / $10)** launched 2026-11-17 and are priced from
+  OpenAI's pricing page at the short-context rate, like 6.1; the >272K, Fast and Ultrafast
+  rows are not modeled (Ultrafast is 3x Standard through 2027-02-28, then 6x).
+- **Claude's advisor iterations** (`usage.iterations[].type == "advisor_message"`) are not
+  priced separately — none exist in any log seen, so their shape can't be verified. Every
+  iteration here is a plain `message`, already covered by the response's own `usage`.
+
+## Adding or changing a price
+
+**A model shows $0 / an unknown name** → in `parser.py`, add
+`PRICING["<Display Name>"] = (input, output, cache_write_5m, cache_write_1h, cache_read)`
+(USD per 1M; OpenAI rows put the cache-write rate in cw5 — 1.25x input where the pricing
+page lists one, else 0, which bills at the input rate — 0 in cw1, and the cached rate last), and
+make the normalizer map the raw id to that name. Pricing applies at request time — no
+re-parse needed for a flat rate; adding request-tier metadata (Haiku 5.5) or changing
+a normalizer needs a `CACHE_VERSION` bump and a normal restart
+to reparse live logs while preserving archived entries. Never use `--rebuild` for a
+routine migration: it discards the durable history.
+A new `claude-<tier>-<n>-<m>` id normalises by itself, so only the price row is missing and
+nothing warns: the model just costs $0 (Sonnet 5.5 did, for its first day). Diff the vendor's
+whole table against `PRICING`, and look for all-zero rows in the payload's `prices`.
+Other tools' spellings (OpenCode, Hermes, Cursor, a Copilot model id) go through `_canonicalize`,
+whose Claude tier list must name every tier: Fable and Mythos were missing until 5.2, so those
+tools priced them at $0. Adding them needed no `CACHE_VERSION` bump: `price_of()` canonicalizes
+at request time, so costs were right at once, and the store-based sources reparse whole on
+their next change, which renames their rows. Check the vendor's fast-mode table too
+(`FAST_PRICING`): a model without a row there prices its fast requests at $0.
+
+**A vendor changed a price** → the new tuple goes in `PRICING` (always today's rate) and the old one moves into `PRICE_HISTORY` with
+the last date it applied. `price_of(model, date)` picks by each record's date, so a cut
+never re-prices history. Record a change only once it has taken effect — never pre-encode
+an announced future price: Sonnet 5's scheduled $3/$15 increase was encoded ahead of time,
+then cancelled by Anthropic, and silently overbilled every day after 2026-08-31 by 50%.
