@@ -20,6 +20,8 @@ Dragging a built app into Applications also works; opening it registers it for t
 
 This is a SwiftUI menu-bar wrapper for the existing local AgentTelemetry dashboard. It starts the same Python standard-library server, keeps the dashboard in a `WKWebView`, and stores its cache under `~/Library/Application Support/AgentTelemetry`.
 
+The dashboard window is translucent, like the menu-bar popover. `DashboardWindow` paints the popover's behind-window material (`GlassBackground`, kept lit when the window is inactive) and extends it under a transparent title bar. `DashboardWebView` turns off the web view's own background and adds `native-glass` to the page's `<html>` with a document-start script. `static/app.css` then drops the page background, tints the sidebar and cards, and frosts anything that floats over content. The same script posts the page's theme mode (`auto`, `light` or `dark`) to the app, which sets the window's appearance so the material matches the page. `auto` clears the appearance so that both follow macOS. The app accepts that message only from the dashboard's own origin. With Reduce transparency or Increase contrast turned on in macOS, the window and page keep their solid look. A browser never gets the class.
+
 ## Build a local app
 
 Requirements: macOS 13 or later, Swift 5.8 or later, and a macOS SDK available through `xcrun` (the Xcode Command Line Tools SDK is enough for local builds; full Xcode is recommended for distribution).
