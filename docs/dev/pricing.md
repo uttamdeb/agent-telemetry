@@ -57,9 +57,11 @@ Model price notes, dated changes still to make, and the steps for a new or chang
   [pricing page](https://dev.meta.ai/docs/pricing-rate-limits) on 2026-12-08: Spark 1.1–1.3
   $1.25/$4.25 and $0.15 cached, Wonder 1.0 $4/$20 and $0.20, Ember 1.0 $0.10/$0.50 and $0.004,
   and the Spark 1.2/1.3 Contributor endpoints $0.10/$0.20 and $0.002. Caching is automatic
-  with no write charge, so cw is 0. **Muse Ember 1.1 is free through 2026-12-15**, then
-  $0.07/$0.35 and $0.002 cached: on or after 2026-12-16 move its `(0, 0, 0, 0, 0)` tuple into
-  `PRICE_HISTORY` dated 2026-12-15 and put the new rates in `PRICING` — never before. Ember
+  with no write charge, so cw is 0. **Muse Ember 1.1 is $0.07/$0.35 and $0.002 cached**,
+  priced at that list rate from its release even though Meta's launch promotion makes it free
+  through 2026-12-15: the owner chose API-equivalent value over the promotion, the same framing
+  as subscription usage. A promotion that waives a price is not a price change, so nothing
+  moves into `PRICE_HISTORY` on 2026-12-16. Ember
   1.0 bills a whole request over 200K input tokens at $0.30/$1.50; that per-request tier is
   not modeled. `_canonicalize` maps `muse-<family>-<version>[-contributor]`, `meta/…` and the
   display names onto one spelling, and `vendor_of` files Muse and Llama under **Meta**.

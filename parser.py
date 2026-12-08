@@ -359,11 +359,11 @@ PRICING = {
     # Meta Muse — the Meta Model API (api.meta.ai), Standard mode, verified 2026-12-08 against
     # dev.meta.ai/docs/pricing-rate-limits. Caching is automatic prefix caching with a cheaper
     # cached-input rate and no write charge, so cw stays 0 (a logged write bills at input).
-    # Muse Ember 1.1 (released 2026-12-08) is free on the Model API "through December 15",
-    # then $0.07 / $0.35 / $0.002 cached. Never pre-encode a future price: ON OR AFTER
-    # 2026-12-16 move this tuple into PRICE_HISTORY as [("2026-12-15", (0, 0, 0, 0, 0))] and
-    # put (0.07, 0.35, 0, 0, 0.002) here.
-    "Muse Ember 1.1": (0, 0, 0, 0, 0),
+    # Muse Ember 1.1 (released 2026-12-08) lists at $0.07 / $0.35 / $0.002 cached. Meta's
+    # launch promotion makes it free on the Model API through 2026-12-15; by the owner's
+    # decision it is priced at the list rate from day one anyway, as API-equivalent value
+    # (the same framing as subscription usage), so no dated move is pending.
+    "Muse Ember 1.1": (0.07, 0.35, 0, 0, 0.002),
     # Ember 1.0 bills a whole request over 200K input tokens (cached included) at $0.30 /
     # $1.50 / $0.012; that per-request tier is not modeled, like OpenAI's 272K one.
     "Muse Ember 1.0": (0.10, 0.50, 0, 0, 0.004),

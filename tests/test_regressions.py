@@ -201,7 +201,8 @@ class RegressionTests(unittest.TestCase):
         # Before, every tool kept the raw id ("muse-ember-1.0"), filed it under "Other" and
         # priced Copilot or Cursor usage of it at $0.
         expected = {
-            "Muse Ember 1.1": (0, 0, 0, 0, 0),   # free through 2026-12-15; never pre-encoded
+            # free through 2026-12-15 by promotion, priced at its list rate (the owner's choice)
+            "Muse Ember 1.1": (0.07, 0.35, 0, 0, 0.002),
             "Muse Ember 1.0": (0.10, 0.50, 0, 0, 0.004),
             "Muse Wonder 1.0": (4.0, 20.0, 0, 0, 0.20),
             "Muse Spark 1.3": (1.25, 4.25, 0, 0, 0.15),
@@ -221,7 +222,7 @@ class RegressionTests(unittest.TestCase):
                     self.assertEqual(P._normalize_cursor_model(name), display)
                     self.assertEqual(P._normalize_hermes(name), display)
                     self.assertEqual(P.price_of(name, "2026-12-08"), price)
-            self.assertIn(display, P.PRICING, "an explicit row, so $0 reads as free, not unpriced")
+            self.assertIn(display, P.PRICING)
             self.assertEqual(P.vendor_of(display), "Meta")
             self.assertEqual(P.vendor_of(display.lower().replace(" ", "-")), "Meta", "a raw cached id")
         self.assertEqual(P.normalize_copilot("customendpoint/Meta/muse-ember-1.1", "Muse Ember 1.1 • 0x"),
@@ -236,7 +237,9 @@ class RegressionTests(unittest.TestCase):
         spark = ("Muse Spark 1.3", 1_000_000, 1_000_000, 1_000_000, 0, 0)
         self.assertAlmostEqual(D._cost("copilot", *spark, date="2026-12-08"), 5.65)
         self.assertEqual(D._cost("opencode", *spark, logged_cost=0.42), 0.42, "OpenCode's own figure wins")
-        self.assertEqual(D._cost("copilot", "Muse Ember 1.1", 5_000_000, 100_000, 0, 0, 0, date="2026-12-08"), 0)
+        ember = ("Muse Ember 1.1", 5_000_000, 100_000, 1_000_000, 0, 0)
+        for day in ("2026-12-08", "2026-12-15", "2026-12-16"):   # the free promotion is not a price
+            self.assertAlmostEqual(D._cost("copilot", *ember, date=day), 0.387)
 
     def test_hydrogen_names_prices_and_modality_exclusions(self):
         # Verified against aistudio.google.com/docs/pricing (2026-11-13): gemini-4-hydrogen is $1.50 /
