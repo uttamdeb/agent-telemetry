@@ -24,8 +24,8 @@
   --t-cursor:#e87ba4; --t-claude-desktop:#eda100; --t-opencode:#2a78d6;
   --t-hermes:#7a9e1e; --t-antigravity:#3186ff;
   --t-openclaw:#c62f4b;
-  /* categorical — providers */
-  --p-anthropic:#eb6834; --p-openai:#1baf7a; --p-google:#2a78d6; --p-other:#e87ba4;
+  /* categorical — providers (validated order: anthropic, openai, google, meta, other) */
+  --p-anthropic:#eb6834; --p-openai:#1baf7a; --p-google:#2a78d6; --p-meta:#eda100; --p-other:#e87ba4;
   /* categorical — token types */
   --k-in:#2a78d6; --k-cr:#eb6834; --k-cw:#1baf7a; --k-out:#eda100; --k-think:#e87ba4;
   /* sequential (blue), near-zero first */
@@ -50,7 +50,7 @@
     --t-cursor:#d55181; --t-claude-desktop:#c98500; --t-opencode:#3987e5;
     --t-hermes:#6b8a1a; --t-antigravity:#3186ff;
     --t-openclaw:#d9475f;
-    --p-anthropic:#d95926; --p-openai:#199e70; --p-google:#3987e5; --p-other:#d55181;
+    --p-anthropic:#d95926; --p-openai:#199e70; --p-google:#3987e5; --p-meta:#c98500; --p-other:#d55181;
     --k-in:#3987e5; --k-cr:#d95926; --k-cw:#199e70; --k-out:#c98500; --k-think:#d55181;
     --seq-0:#171a1f; --seq-1:#104281; --seq-2:#1c5cab; --seq-3:#2a78d6;
     --seq-4:#3987e5; --seq-5:#5598e7; --seq-6:#86b6ef;
@@ -70,7 +70,7 @@
   --t-cursor:#d55181; --t-claude-desktop:#c98500; --t-opencode:#3987e5;
   --t-hermes:#6b8a1a; --t-antigravity:#3186ff;
   --t-openclaw:#d9475f;
-  --p-anthropic:#d95926; --p-openai:#199e70; --p-google:#3987e5; --p-other:#d55181;
+  --p-anthropic:#d95926; --p-openai:#199e70; --p-google:#3987e5; --p-meta:#c98500; --p-other:#d55181;
   --k-in:#3987e5; --k-cr:#d95926; --k-cw:#199e70; --k-out:#c98500; --k-think:#d55181;
   --seq-0:#171a1f; --seq-1:#104281; --seq-2:#1c5cab; --seq-3:#2a78d6;
   --seq-4:#3987e5; --seq-5:#5598e7; --seq-6:#86b6ef;

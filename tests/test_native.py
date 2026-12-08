@@ -125,7 +125,8 @@ class NativeTests(unittest.TestCase):
         peer["_device"] = "fixture-peer"
         with patch.dict(D._state, {"files": {"/live/rollout.jsonl": aggregate, "/archive/rollout.jsonl": archived}}), \
              patch.object(D, "_peer_items", return_value=[("/peer/rollout.jsonl", peer)]):
-            self.assertEqual(D.build_today_summary(), {"date": today, "tokens": 2200000, "spend": 5.24})
+            # Argon's rate from 2026-12-01 ($4 / $20 / $0.20); it was 5.24 at the old one
+            self.assertEqual(D.build_today_summary(), {"date": today, "tokens": 2200000, "spend": 10.48})
 
     def test_shared_clock_settings_validation_manual_and_csrf(self):
         server = D.Server(("127.0.0.1", 0), D.Handler)
