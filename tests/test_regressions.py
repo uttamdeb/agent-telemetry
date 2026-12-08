@@ -152,7 +152,11 @@ class RegressionTests(unittest.TestCase):
         for name in aliases:
             with self.subTest(name=name):
                 self.assertEqual(P._canonicalize(name), "Gemini 4 Argon")
-                self.assertEqual(P.price_of(name), (2, 10, 0, 0, 0.1))
+                # $2 / $10 / $0.10 through 2026-11-30, $4 / $20 / $0.20 from 2026-12-01
+                # (in effect on aistudio.google.com/docs/pricing, checked 2026-12-08)
+                self.assertEqual(P.price_of(name, "2026-11-30"), (2, 10, 0, 0, 0.1))
+                self.assertEqual(P.price_of(name, "2026-12-01"), (4, 20, 0, 0, 0.2))
+                self.assertEqual(P.price_of(name), (4, 20, 0, 0, 0.2))
                 self.assertEqual(P._normalize_cursor_model(name), "Gemini 4 Argon")
                 self.assertEqual(P._normalize_hermes(name), "Gemini 4 Argon")
                 self.assertEqual(P._normalize_opencode(name, "google"), "Gemini 4 Argon")
@@ -164,9 +168,10 @@ class RegressionTests(unittest.TestCase):
                 self.assertNotEqual(P._canonicalize(name), "Gemini 4 Argon")
                 self.assertFalse(any(P.price_of(name)))
         args = ("Gemini 4 Argon", 1_000_000, 1_000_000, 1_000_000, 0, 0)
-        self.assertAlmostEqual(D._cost("cursor", *args), 12.1)
+        self.assertAlmostEqual(D._cost("cursor", *args, date="2026-11-30"), 12.1)
+        self.assertAlmostEqual(D._cost("cursor", *args, date="2026-12-01"), 24.2)
         self.assertEqual(D._cost("opencode", *args, logged_cost=7.5), 7.5)
-        self.assertAlmostEqual(D._cost("openclaw", *args, logged_cost=99), 12.1)
+        self.assertAlmostEqual(D._cost("openclaw", *args, logged_cost=99, date="2026-11-30"), 12.1)
 
     def test_carbon_names_prices_and_modality_exclusions(self):
         # Verified against aistudio.google.com/docs/pricing (2026-11-12): gemini-4-carbon is $2 / $10,
@@ -178,6 +183,7 @@ class RegressionTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(P._canonicalize(name), "Gemini 4 Carbon")
                 self.assertEqual(P.price_of(name, "2026-11-12"), (2, 10, 0, 0, 0.1))
+                self.assertEqual(P.price_of(name, "2026-12-01"), (4, 20, 0, 0, 0.2))
                 self.assertEqual(P._normalize_cursor_model(name), "Gemini 4 Carbon")
                 self.assertEqual(P._normalize_hermes(name), "Gemini 4 Carbon")
                 self.assertEqual(P._normalize_opencode(name, "google"), "Gemini 4 Carbon")
@@ -187,7 +193,50 @@ class RegressionTests(unittest.TestCase):
                 self.assertFalse(any(P.price_of("gemini-4-carbon-" + suffix)))
         self.assertEqual(P._canonicalize("gemini-4-argon"), "Gemini 4 Argon", "Argon unchanged")
         args = ("Gemini 4 Carbon", 1_000_000, 1_000_000, 1_000_000, 0, 0)
-        self.assertAlmostEqual(D._cost("cursor", *args), 12.1)
+        self.assertAlmostEqual(D._cost("cursor", *args, date="2026-11-30"), 12.1)
+        self.assertAlmostEqual(D._cost("cursor", *args), 24.2)
+
+    def test_meta_muse_names_vendor_and_prices(self):
+        # Verified against dev.meta.ai/docs/pricing-rate-limits (2026-12-08), Standard mode.
+        # Before, every tool kept the raw id ("muse-ember-1.0"), filed it under "Other" and
+        # priced Copilot or Cursor usage of it at $0.
+        expected = {
+            "Muse Ember 1.1": (0, 0, 0, 0, 0),   # free through 2026-12-15; never pre-encoded
+            "Muse Ember 1.0": (0.10, 0.50, 0, 0, 0.004),
+            "Muse Wonder 1.0": (4.0, 20.0, 0, 0, 0.20),
+            "Muse Spark 1.3": (1.25, 4.25, 0, 0, 0.15),
+            "Muse Spark 1.2": (1.25, 4.25, 0, 0, 0.15),
+            "Muse Spark 1.1": (1.25, 4.25, 0, 0, 0.15),
+            "Muse Spark 1.3 Contributor": (0.10, 0.20, 0, 0, 0.002),
+            "Muse Spark 1.2 Contributor": (0.10, 0.20, 0, 0, 0.002),
+        }
+        for display, price in expected.items():
+            raw = display.lower().replace(" ", "-")          # muse-spark-1.3-contributor
+            for name in (display, raw, "meta/" + raw, "Meta: " + display, raw.replace("-", "_"),
+                         display + " (Preview)"):
+                with self.subTest(name=name):
+                    self.assertEqual(P._canonicalize(name), display)
+                    self.assertEqual(P._normalize_opencode(name, "meta"), display)
+                    self.assertEqual(P.normalize_copilot(name, ""), display)
+                    self.assertEqual(P._normalize_cursor_model(name), display)
+                    self.assertEqual(P._normalize_hermes(name), display)
+                    self.assertEqual(P.price_of(name, "2026-12-08"), price)
+            self.assertIn(display, P.PRICING, "an explicit row, so $0 reads as free, not unpriced")
+            self.assertEqual(P.vendor_of(display), "Meta")
+            self.assertEqual(P.vendor_of(display.lower().replace(" ", "-")), "Meta", "a raw cached id")
+        self.assertEqual(P.normalize_copilot("customendpoint/Meta/muse-ember-1.1", "Muse Ember 1.1 • 0x"),
+                         "Muse Ember 1.1")
+        # an unknown Muse name keeps its own spelling and no borrowed rate
+        self.assertEqual(P._canonicalize("muse-spark-2-full"), "muse-spark-2-full")
+        self.assertFalse(any(P.price_of("muse-spark-2-full")))
+        for name in ("llama-4-scout-17b-16e-instruct", "meta-llama/Llama-4-Maverick"):
+            self.assertEqual(P.vendor_of(P._normalize_opencode(name, "cloudflare")), "Meta")
+        for name in ("GLM 5.3", "Kimi K2.7 Code", "Claude Opus 5.5", "GPT-6 Sol", "Gemini 4 Neon"):
+            self.assertNotEqual(P.vendor_of(name), "Meta")
+        spark = ("Muse Spark 1.3", 1_000_000, 1_000_000, 1_000_000, 0, 0)
+        self.assertAlmostEqual(D._cost("copilot", *spark, date="2026-12-08"), 5.65)
+        self.assertEqual(D._cost("opencode", *spark, logged_cost=0.42), 0.42, "OpenCode's own figure wins")
+        self.assertEqual(D._cost("copilot", "Muse Ember 1.1", 5_000_000, 100_000, 0, 0, 0, date="2026-12-08"), 0)
 
     def test_hydrogen_names_prices_and_modality_exclusions(self):
         # Verified against aistudio.google.com/docs/pricing (2026-11-13): gemini-4-hydrogen is $1.50 /

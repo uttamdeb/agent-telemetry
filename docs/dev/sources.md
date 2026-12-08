@@ -186,6 +186,10 @@ format is identical across forks. Note newer builds nest sessions as
   stats even when its parent is gone. Idle/system/synthetic rows are not user prompts.
   Bad V2 JSON fails the parse so the previous ledger survives and retries. Only the DB records a real
   per-message cost, so cost routing keys on whether the aggregate's path ends `.db`.
+  That cost is whatever OpenCode's model catalog says: a model missing from its catalog
+  (Meta's `muse-ember-1.1` on release day) needs an entry under `provider.<id>.models` in
+  `opencode.jsonc`, and without a `cost` there OpenCode logs $0. Model ids such as
+  `muse-spark-1.3` reach `_canonicalize` through `_normalize_opencode`'s fallback.
 - **Gemini CLI** is deliberately not parsed — its `chats/*.jsonl` hold only session
   bookkeeping, no prompts/tokens/model.
 - **OpenClaw** (`$OPENCLAW_STATE_DIR`, default `~/.openclaw`; the former names `~/.clawdbot`

@@ -24,20 +24,13 @@ Model price notes, dated changes still to make, and the steps for a new or chang
   2027-01-01 — move it into `PRICE_HISTORY` then. `_canonicalize` gives every source one
   spelling ("Gemini 3.1 Pro"); `price_of` also tries it, so a row cached under an older
   spelling still prices.
-- **Gemini 4 Argon is $2/$10 per 1M input/output tokens and $0.10 cached input through
-  2026-11-30**, then $4/$20 and $0.20 from 2026-12-01, verified against Google's
-  [pricing page](https://ai.google.dev/gemini-api/docs/pricing) on 2026-10-30 (generally
-  available as `gemini-4-argon`; first seen in the
-  [launch post](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/)).
-  `_canonicalize` recognizes Argon display/raw spellings without treating audio/image/Live
-  variants as the text model. On or after 2026-12-01 move the current tuple into
-  `PRICE_HISTORY` dated 2026-11-30 and put the new rates in `PRICING` — never before.
-  Cache storage is not modeled.
-- **Gemini 4 Carbon (`gemini-4-carbon`) has Argon's rate card**: $2/$10 and $0.10 cached
-  through 2026-11-30, then $4/$20 and $0.20 from 2026-12-01, verified against Google's
-  [pricing page](https://aistudio.google.com/docs/pricing) on 2026-11-12 (implicit caching
-  only). `_canonicalize` treats it like Argon, and on 2026-12-01 it moves the same way: both
-  tuples into `PRICE_HISTORY` dated 2026-11-30, the new rates into `PRICING`.
+- **Gemini 4 Argon and Carbon are $4/$20 per 1M input/output tokens and $0.20 cached from
+  2026-12-01** ($2/$10 and $0.10 through 2026-11-30, now in `PRICE_HISTORY`), confirmed in
+  effect on Google's [pricing page](https://aistudio.google.com/docs/pricing) on 2026-12-08.
+  Argon is deprecated: from 2026-12-15 Google routes its requests to Carbon, at the same rate.
+  `_canonicalize` recognizes both names' display/raw spellings without treating
+  audio/image/Live variants as the text model. Implicit caching only; cache storage is not
+  modeled.
 - **Gemini 4 Hydrogen (`gemini-4-hydrogen`) is $1.50/$7.50 and $0.075 cached**, one rate
   with no prompt-size tier and no dated change, verified against Google's
   [pricing page](https://aistudio.google.com/docs/pricing) on 2026-11-13 (implicit caching
@@ -60,6 +53,16 @@ Model price notes, dated changes still to make, and the steps for a new or chang
 - **GPT-6.2 Astra ($8 / $40) and Sol ($2 / $10)** launched 2026-11-17 and are priced from
   OpenAI's pricing page at the short-context rate, like 6.1; the >272K, Fast and Ultrafast
   rows are not modeled (Ultrafast is 3x Standard through 2027-02-28, then 6x).
+- **Meta Muse models use the Meta Model API's Standard rates**, verified against Meta's
+  [pricing page](https://dev.meta.ai/docs/pricing-rate-limits) on 2026-12-08: Spark 1.1–1.3
+  $1.25/$4.25 and $0.15 cached, Wonder 1.0 $4/$20 and $0.20, Ember 1.0 $0.10/$0.50 and $0.004,
+  and the Spark 1.2/1.3 Contributor endpoints $0.10/$0.20 and $0.002. Caching is automatic
+  with no write charge, so cw is 0. **Muse Ember 1.1 is free through 2026-12-15**, then
+  $0.07/$0.35 and $0.002 cached: on or after 2026-12-16 move its `(0, 0, 0, 0, 0)` tuple into
+  `PRICE_HISTORY` dated 2026-12-15 and put the new rates in `PRICING` — never before. Ember
+  1.0 bills a whole request over 200K input tokens at $0.30/$1.50; that per-request tier is
+  not modeled. `_canonicalize` maps `muse-<family>-<version>[-contributor]`, `meta/…` and the
+  display names onto one spelling, and `vendor_of` files Muse and Llama under **Meta**.
 - **Claude's advisor iterations** (`usage.iterations[].type == "advisor_message"`) are not
   priced separately — none exist in any log seen, so their shape can't be verified. Every
   iteration here is a plain `message`, already covered by the response's own `usage`.

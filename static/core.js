@@ -19,8 +19,8 @@ const SRC = {
 // adjacency is what the palette validator checks — openclaw's red sits between amber
 // and blue, never beside hermes's olive (red/green fails deutan CVD in dark mode)
 const ORDER = ["claude","codex","copilot","cursor","claude-desktop","openclaw","opencode","hermes","antigravity"];
-const PROVIDERS = ["Anthropic","OpenAI","Google","Other"];
-const PROV_VAR = {Anthropic:"--p-anthropic",OpenAI:"--p-openai",Google:"--p-google",Other:"--p-other"};
+const PROVIDERS = ["Anthropic","OpenAI","Google","Meta","Other"];
+const PROV_VAR = {Anthropic:"--p-anthropic",OpenAI:"--p-openai",Google:"--p-google",Meta:"--p-meta",Other:"--p-other"};
 const DOW = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 

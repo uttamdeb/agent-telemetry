@@ -321,18 +321,14 @@ PRICING = {
     # prompts over 200K on Pro (2x input, 1.2-1.5x output), audio input (about 2x), and
     # the Live / TTS / image / embedding / Veo models, which bill audio, image and video
     # tokens at rates one tuple cannot express and no coding agent logs.
-    # Gemini 4 Argon — generally available as gemini-4-argon; verified against
-    # ai.google.dev/gemini-api/docs/pricing (2026-10-30): $2 input / $10 output /
-    # $0.10 cached "through November 30, 2026", then $4 / $20 / $0.20 "starting
-    # December 1, 2026". Never pre-encode a future price: ON OR AFTER 2026-12-01 move
-    # this tuple into PRICE_HISTORY as [("2026-11-30", ...)] and put (4, 20, 0, 0, 0.20)
-    # here. Implicit caching only; cache storage is not modeled.
-    "Gemini 4 Argon": (2.00, 10.00, 0, 0, 0.10),
-    # Gemini 4 Carbon — gemini-4-carbon; verified against aistudio.google.com/docs/pricing
-    # (2026-11-12): the same rate card as Argon, $2 / $10 / $0.10 cached "through November
-    # 30, 2026", then $4 / $20 / $0.20 "starting December 1, 2026". Move it on that date
-    # exactly as Argon above, never before. Implicit caching only.
-    "Gemini 4 Carbon": (2.00, 10.00, 0, 0, 0.10),
+    # Gemini 4 Argon — gemini-4-argon. $2 / $10 / $0.10 cached through 2026-11-30 (now in
+    # PRICE_HISTORY), then $4 / $20 / $0.20, the Standard rate aistudio.google.com/docs/pricing
+    # lists on 2026-12-08. Google deprecates Argon on 2026-12-15 and routes its requests to
+    # Carbon, at the same rate. Implicit caching only; cache storage is not modeled.
+    "Gemini 4 Argon": (4.00, 20.00, 0, 0, 0.20),
+    # Gemini 4 Carbon — gemini-4-carbon; Argon's rate card and the same 2026-12-01 move,
+    # verified against aistudio.google.com/docs/pricing on 2026-12-08. Implicit caching only.
+    "Gemini 4 Carbon": (4.00, 20.00, 0, 0, 0.20),
     # Gemini 4 Hydrogen — gemini-4-hydrogen; verified against aistudio.google.com/docs/pricing
     # (2026-11-13): $1.50 / $7.50 / $0.075 cached, one rate (no prompt-size tier, no dated
     # change). Implicit caching only.
@@ -360,6 +356,25 @@ PRICING = {
     # developers.cloudflare.com/workers-ai/models/glm-5.3/.
     # API-equivalent estimate; other hosts and subscription billing can differ.
     "GLM 5.3": (1.40, 4.40, 0, 0, 0.26),
+    # Meta Muse — the Meta Model API (api.meta.ai), Standard mode, verified 2026-12-08 against
+    # dev.meta.ai/docs/pricing-rate-limits. Caching is automatic prefix caching with a cheaper
+    # cached-input rate and no write charge, so cw stays 0 (a logged write bills at input).
+    # Muse Ember 1.1 (released 2026-12-08) is free on the Model API "through December 15",
+    # then $0.07 / $0.35 / $0.002 cached. Never pre-encode a future price: ON OR AFTER
+    # 2026-12-16 move this tuple into PRICE_HISTORY as [("2026-12-15", (0, 0, 0, 0, 0))] and
+    # put (0.07, 0.35, 0, 0, 0.002) here.
+    "Muse Ember 1.1": (0, 0, 0, 0, 0),
+    # Ember 1.0 bills a whole request over 200K input tokens (cached included) at $0.30 /
+    # $1.50 / $0.012; that per-request tier is not modeled, like OpenAI's 272K one.
+    "Muse Ember 1.0": (0.10, 0.50, 0, 0, 0.004),
+    "Muse Wonder 1.0": (4.00, 20.00, 0, 0, 0.20),
+    "Muse Spark 1.3": (1.25, 4.25, 0, 0, 0.15),
+    "Muse Spark 1.2": (1.25, 4.25, 0, 0, 0.15),
+    "Muse Spark 1.1": (1.25, 4.25, 0, 0, 0.15),
+    # Contributor mode is the same model on a separate endpoint whose traffic Meta may use to
+    # improve its products; it has its own, much lower rate.
+    "Muse Spark 1.3 Contributor": (0.10, 0.20, 0, 0, 0.002),
+    "Muse Spark 1.2 Contributor": (0.10, 0.20, 0, 0, 0.002),
 }
 
 
@@ -379,6 +394,11 @@ PRICE_HISTORY = {
     # 2026-10-07: Sonnet 5.5 cache reads $0.20 -> $0.10; nothing else changed
     # (platform.claude.com release notes).
     "Claude Sonnet 5.5": [("2026-10-06", (2, 10, 2.5, 4, 0.20))],
+    # $2 / $10 / $0.10 cached "through November 30, 2026", then $4 / $20 / $0.20
+    # (ai.google.dev/gemini-api/docs/pricing 2026-10-30, aistudio.google.com 2026-11-12;
+    # the new rate confirmed in effect 2026-12-08).
+    "Gemini 4 Argon": [("2026-11-30", (2.00, 10.00, 0, 0, 0.10))],
+    "Gemini 4 Carbon": [("2026-11-30", (2.00, 10.00, 0, 0, 0.10))],
 }
 
 
@@ -433,6 +453,9 @@ def vendor_of(display):
         return "OpenAI"
     if "gemini" in d or "gemma" in d:
         return "Google"
+    # Muse (the Meta Model API) and Llama, whichever tool or host ran it
+    if d.startswith(("muse ", "muse-", "llama", "meta-llama", "meta ")):
+        return "Meta"
     if display in ("Auto", "(synthetic)", "Unknown"):
         return "Other"
     return "Other"
@@ -548,6 +571,15 @@ def _canonicalize(name):
             return "MAI-Code-1.1-Flash"
         if ver == "2":
             return "MAI Code 2" + (" Flash" if flash else "")
+
+    # Meta Muse — "muse-ember-1.1" (the Meta Model API id, as OpenCode logs it),
+    # "meta/muse-spark-1.3-contributor", "Meta: Muse Spark 1.3", "Muse Wonder 1.0 (Preview)".
+    # Contributor is its own endpoint with its own rate, so it keeps its suffix.
+    mmuse = re.match(r"(?:meta[\s:/\-]+)?muse[\s\-]+(ember|spark|wonder)[\s\-]+(\d+(?:\.\d+)?)"
+                     r"([\s\-]+contributor)?(?:[\s\-]+preview)?$", low)
+    if mmuse:
+        family, ver, contributor = mmuse.groups()
+        return f"Muse {family.capitalize()} {ver}" + (" Contributor" if contributor else "")
 
     # o-series (o3, o4-mini)
     mo = re.match(r"o\d+(?:-mini)?", low)
