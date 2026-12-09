@@ -13,7 +13,7 @@ import zipfile
 
 MODULES = {
     "__init__.py", "__main__.py", "cli.py", "dashboard.py", "editor_snapshot.py", "parser.py", "antigravity.py", "cursor_data.py",
-    "native.py", "accounts.py", "session_names.py", "release_notes.py",
+    "native.py", "accounts.py", "session_names.py", "release_notes.py", "replay.py",
     "local_servers.py", "local_servers_windows.py",
     "ledger_backups.py", "diagnostics.py", "session_timeline.py", "native_activity.py",
 }
@@ -22,6 +22,7 @@ ASSETS = {
     "static/app.css", "static/core.js", "static/charts.js", "static/views.js",
     "static/maintenance.js", "static/timeline.js",
     "static/release-notes.js",
+    "static/replay.css", "static/replay.js", "static/replay-media.js", "static/replay-scenes.js",
     "static/apple-touch-icon.png", "static/icon-192.png", "static/icon-512.png",
     "static/tool-icons/claude.svg", "static/tool-icons/antigravity.svg", "static/tool-icons/copilot.svg",
     "static/tool-icons/cursor.svg", "static/tool-icons/hermes.svg",
@@ -56,7 +57,7 @@ def check_archives(wheel, sdist):
             "pyproject.toml", "setup.py", "setup.cfg", "MANIFEST.in", "README.md",
             "LICENSE", "PKG-INFO", "docs/python-package.md",
             "docs/release-notes.md", "docs/native-activity.md",
-            "docs/antigravity.md",
+            "docs/antigravity.md", "docs/replay.md",
         }
         extras = paths - expected
         assert all(path.startswith("agenttelemetry_app.egg-info/")

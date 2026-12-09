@@ -1,0 +1,113 @@
+# Replay 2026
+
+A one-minute, chapter-by-chapter recap of the year with coding agents, built on this
+machine from the ledger. The sidebar's **Replay 2026** button opens a full-screen player;
+everything can be saved as an MP4 (the whole film or one chapter), a PNG per chapter,
+three summary cards, or a ZIP of all of them. No AI calls, no installs, no network unless
+the person asks for the open-source check.
+
+## Where the facts come from
+
+`GET /api/replay` → `dashboard.build_replay()` → `replay.collect()` + `replay.profile()`.
+
+- **Rows.** The same de-duplicated aggregates `/api/data` reads (`_replay_files()`: this
+  device's ledger plus paired devices' mirrors, display aliases and relocations applied),
+  flattened to one row per day, tool, device and project. Only 2026, only through today.
+- **Prompts** are the `user` counts, the dashboard's "Your prompts". **Tokens** are
+  input + output + cache read + cache write, as recorded.
+- **Chapters adapt to the data** (`replay.chapters()`, the prototype's rules): the project
+  chapter needs 5 active days (otherwise "Your go-to tool"), the week needs 4 complete
+  weeks, the streak 3 days, active time a full day, courtesy at least one please or thank
+  you, open source a checked public repository with a license. An empty year shows an
+  empty state, not a film.
+
+## Project identity
+
+Two folders with the same name are two projects. The identity is:
+
+| Row | Identity |
+|---|---|
+| This device, with a recorded working directory (after relocations) | `("cwd", device, path)`; Windows paths compare case-insensitively |
+| This device, no directory (editors that record only a workspace name) | joins this device's folder of that name **only if there is exactly one** |
+| A folder renamed by a display alias (its folder name differs from its label) | joins the one folder that really has that name; two renamed folders that shared a name stay apart |
+| A paired device | `("label", device, label)`: peer exports carry no working directory, so peers never join this device's projects or each other |
+
+The home folder and placeholder labels ("(unknown)", "Claude Desktop", …) are not projects.
+When two shown projects share a name, the one with a folder gets its shortest
+distinguishing parent folder and a peer's gets its device name. Ids sent to the page are
+hashes; full paths never leave the server.
+
+## Token coverage
+
+A row is a floor when its tool didn't record every token: Cursor/Antigravity rows whose
+availability is partial or unavailable, and any assistant/request row with no tokens. Copilot
+rows whose exact subset is smaller than the total are estimates. When either happens the
+film says "tokens, at least", the cards say "At least", and the tokens chapter adds an ink
+note naming the tools. Nothing is invented to fill the gap.
+
+## Please and thank you
+
+`parser._courtesy()` counts, per local day, Claude Code and Codex prompts with readable text
+and how many contain `please` / `thank you` (the reference's rules: whole words, nothing
+else). Slash commands, tool wrappers and messages relayed from other agents or sessions are
+not typed prompts and are skipped. Only counts are stored, never text; they stay on this
+device (`courtesy` is not in `_EXPORT_KEYS`), so the chapter says "on this Mac" / "on this
+device". Available logs without `courtesy_version` reparse once (cache 66); archived logs
+have no text left to read.
+
+## Open source (explicit only)
+
+The player offers "Check GitHub…" when this device's 2026 projects push to GitHub (origin
+read from each folder's own `.git/config`, worktrees included). After `askConfirm()`,
+`POST /api/replay/open-source {"action":"check"}` asks `api.github.com/repos/{owner/repo}`
+for at most 80 repositories, unauthenticated, no proxy, no redirects. GitHub sees the
+repository names and this computer's address. Results live in
+`<native support dir>/replay-open-source.json`; `{"action":"forget"}` deletes them. Only
+public repositories with a detected license count.
+
+## Drawing, motion and sound
+
+`static/replay-scenes.js` is a Canvas 2D port of the Desk Cut generator (`desk.py`,
+`token_counter.py`): the same layouts, fonts, paper grain and motion. Motion is timed in the
+reference's 30 fps units and sampled at any time, so the player and the 60 fps export share
+one drawing path. Long and mixed-script names wrap to two lines, then shorten with "…" by
+whole grapheme clusters (CJK counts double).
+
+`static/replay-media.js` synthesizes the 120 BPM score (a port of `score.py`) and the
+token-counter ticks on the counter's beats. It matches `score.py` sample for sample except
+the hi-hat/snare noise, which is a seeded generator here rather than NumPy's. The player
+clocks motion from the `AudioContext`, so picture and music stay locked.
+
+## Saving
+
+- **Video:** WebCodecs `VideoEncoder` (H.264 High → Baseline fallback, 1080×1920, 60 fps,
+  5 Mbps, keyframe every 2 s) and `AudioEncoder` (AAC-LC 48 kHz stereo; Opus if AAC is
+  missing) into a fast-start MP4 written in JS: `ftyp`, `moov`, then interleaved `mdat`.
+  The audio edit list skips the encoder's priming (measured by an encode/decode round trip;
+  Apple's 2112 when that isn't possible) and AAC carries a `roll` sample group. Without the
+  roll group AVFoundation trims the priming twice and the music runs 44 ms early. Safari's
+  `AudioEncoder` hands over Apple's whole ES-descriptor cookie; `audioSpecificConfig()`
+  takes the config out of it.
+- **PNGs and ZIP:** each chapter's settled frame on the lit desk with the small
+  "AgentTelemetry · Recaps 2026" mark; summary cards at 1080×1920, 1080×1080 and 1200×630.
+  The ZIP is stored (PNGs are already compressed) with UTF-8 names.
+- **Browsers** download the file. **Native apps** (`?nativeApp=1`) can't download blobs,
+  so the page posts it to `POST /api/replay/save` (loopback, `_csrf_ok()`, base64 JSON,
+  200 MB cap), which writes into Downloads under a fixed name pattern, checks the file's
+  magic bytes and never replaces an existing file (`name (2).mp4`).
+
+The share viewer and the player keep browser history, so Back goes card → gallery → player
+→ dashboard, and a reload reopens where it was.
+
+## Checks
+
+- `python3 -m unittest discover -s tests -p test_replay.py`: identity (including three
+  unrelated `api` projects across devices: 3 + 5 + 7 = 15, counted apart), coverage,
+  chapters for rich/sparse/empty years, courtesy parsing and reparse, saving rules.
+- `node tests/test_replay_frontend.js`: timing and cues, wording, every scene, slide and
+  card drawn for rich, sparse and long-name profiles, MP4 box layout (edit lists, roll
+  group, chunk offsets), Safari's cookie, ZIP CRCs.
+- By hand for a visual change: render the chapters in Chrome and WebKit, export a chapter
+  and the full film, and check them with `ffprobe` (1080×1920 H.264 60 fps, AAC 48 kHz
+  stereo, equal durations), a full `ffmpeg` decode, AVFoundation (every frame and sample
+  read back), and an audio cross-correlation against the score (0-sample offset).
