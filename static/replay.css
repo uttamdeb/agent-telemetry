@@ -2,7 +2,7 @@
    The player keeps its own dark desk palette in both dashboard themes. */
 
 /* ---------- sidebar button: sits in the open space above the footer ---------- */
-.replay-launch{position:relative;display:flex;align-items:center;gap:10px;width:100%;margin-top:auto;padding:11px 12px;
+.replay-launch{position:relative;display:flex;flex-shrink:0;align-items:center;gap:10px;width:100%;margin-top:auto;padding:11px 12px;
   border:1px solid #6fd3ad66;border-radius:12px;background:linear-gradient(135deg,#153330,#10222a 62%,#172c25);
   color:#e9fbf1;text-align:left;cursor:pointer;overflow:hidden;isolation:isolate;
   box-shadow:0 0 0 1px #a8ecce14 inset,0 0 22px #8fe3c433,0 6px 18px #0004;transition:transform .16s,box-shadow .16s}
