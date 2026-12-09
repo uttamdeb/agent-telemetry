@@ -30,6 +30,7 @@ function getHtml(webview, extensionUri, nonce) {
       <div class="brand"><img class="brand-mark" src="${mediaUri('app-icon.png')}" alt="" width="28" height="28"><span>AgentTelemetry<span class="brand-separator">/</span><strong>Agent desk</strong></span></div>
       <nav aria-label="Agent desk actions" class="top-actions">
         <button type="button" class="quiet" data-action="refresh" data-focus="refresh" title="Refresh recorded usage"><span aria-hidden="true">↻</span> Refresh</button>
+        <button type="button" class="quiet" data-action="openReplay" data-focus="replay" title="Replay 2026: your year with AI agents, in the full local dashboard">Replay 2026 <span aria-hidden="true">↗</span></button>
         <button type="button" class="quiet" data-action="openBrowser" data-focus="browser" title="Open the full local dashboard">Dashboard <span aria-hidden="true">↗</span></button>
         <button type="button" class="quiet icon-button" data-action="openSettings" data-focus="settings" title="AgentTelemetry settings" aria-label="AgentTelemetry settings">⚙</button>
       </nav>

@@ -40,10 +40,11 @@ def prompts(day, n, model="Claude Sonnet 5.5", tokens=0, **row):
     return out
 
 
-def build(files, today=TODAY, open_source=None):
+def build(files, today=TODAY, open_source=None, devices=DEVICES):
     data = R.collect(files, HERE, home="/Users/me", through=R.window(today))
     return data, R.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
-                           DEVICES, HERE, today, open_source=open_source)
+                           devices, HERE, today, open_source=open_source,
+                           hourly_devices=data["hourly_devices"], courtesy_devices=data["courtesy_devices"])
 
 
 def per_project(data):
@@ -195,13 +196,15 @@ class Coverage(unittest.TestCase):
         files = [agg(records=prompts(TODAY.isoformat(), 2))]
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(D, "_refresh_locked", side_effect=lambda **kw: calls.append("refresh")), \
+                mock.patch.object(D, "sync_peers_now", side_effect=lambda: calls.append("peers")), \
                 mock.patch.object(D, "_replay_files", side_effect=lambda: calls.append("files") or (files, HERE)), \
                 mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
                 mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
                 mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
             day.today.return_value = TODAY
             body = D.build_replay()
-        self.assertEqual(calls, ["refresh", "files"])
+        self.assertEqual(sorted(calls[:2]), ["peers", "refresh"], "paired devices are asked while the logs are read")
+        self.assertEqual(calls[2:], ["files"])
         self.assertEqual(body["profile"]["prompts"], 2)
         self.assertEqual(body["profile"]["through"], TODAY.isoformat())
 
@@ -211,6 +214,7 @@ class Coverage(unittest.TestCase):
         err = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(D, "_refresh_locked", side_effect=OSError("disk asleep")), \
+                mock.patch.object(D, "sync_peers_now"), \
                 mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
                 mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
                 mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
@@ -305,11 +309,46 @@ class Chapters(unittest.TestCase):
         _, profile = build(files)
         self.assertIsNone(profile["week"])
 
-    def test_courtesy_only_counts_this_devices_readable_prompts(self):
-        files = [agg(records=prompts("2026-03-01", 5), courtesy={"2026-03-01": [5, 2, 1]}),
-                 agg(device=PC, records=prompts("2026-03-01", 10), courtesy={"2026-03-01": [10, 10, 10]})]
-        _, profile = build(files)
+    def test_courtesy_counts_every_device_that_shares_it(self):
+        here = agg(records=prompts("2026-03-01", 5), courtesy={"2026-03-01": [5, 2, 1]})
+        pc = agg(device=PC, records=prompts("2026-03-01", 10), courtesy={"2026-03-01": [10, 10, 10]})
+        _, profile = build([here, pc])
+        self.assertEqual(profile["courtesy"], {"prompts": 15, "please": 12, "thank_you": 11, "scope": "your 2 devices"})
+        # A paired device on an older version shares no counts: only this one's, said so.
+        _, profile = build([here, agg(device=PC, records=prompts("2026-03-01", 10))])
         self.assertEqual(profile["courtesy"], {"prompts": 5, "please": 2, "thank_you": 1, "scope": "this Mac"})
+        # Only the other device has readable prompts.
+        _, profile = build([agg(records=prompts("2026-03-01", 5)), pc])
+        self.assertEqual(profile["courtesy"]["scope"], "your other device")
+        self.assertEqual(profile["courtesy"]["prompts"], 10)
+
+    def test_the_rhythm_includes_every_device_and_says_so(self):
+        days = [(date(2026, 6, 1) + timedelta(days=i)).isoformat() for i in range(60)]
+        here = [agg(records=prompts(d, 1), hourly={f"{d}\t21": {"tokens": 5, "msgs": 1}}) for d in days[::2]]
+        pc = [agg(device=PC, records=prompts(d, 1), hourly={f"{d}\t22": {"tokens": 5, "msgs": 1}}) for d in days[1::2]]
+        data, _ = build(here)
+        self.assertEqual(sum(m for _, m in data["hourly"].values()), 30)
+        data, both = build(here + pc)
+        self.assertEqual(data["hourly_devices"], sorted([HERE, PC]))
+        self.assertEqual(sum(m for _, m in data["hourly"].values()), 60, "the other device's hours count too")
+        self.assertEqual(both["rhythm"]["band"], "evenings")
+        self.assertEqual(both["rhythm"]["where"], "across your 2 devices")
+        _, local = build([agg(records=prompts(d, 1), hourly={f"{d}\t21": {"tokens": 5, "msgs": 1}}) for d in days])
+        self.assertEqual(local["rhythm"]["where"], "on this device")
+
+    def test_every_device_is_listed_with_whether_it_is_in(self):
+        meta = [dict(DEVICES[0]),
+                dict(DEVICES[1], synced=1796704586.5, error="192.168.0.126:7879 didn't answer."),
+                dict(DEVICES[2], synced=None, error=None)]
+        _, profile = build([agg(records=prompts("2026-03-01", 5)), agg(device=PC, records=prompts("2026-03-02", 2))],
+                           devices=meta)
+        self.assertEqual(profile["device_list"], [
+            {"name": "Studio Mac", "local": True, "included": True, "last_day": "2026-03-01", "synced": None,
+             "unreachable": False},
+            {"name": "Desk PC", "local": False, "included": True, "last_day": "2026-03-02", "synced": 1796704586.5,
+             "unreachable": True},
+            {"name": "Travel laptop", "local": False, "included": False, "last_day": None, "synced": None,
+             "unreachable": False}])
 
 
 class OpenSource(unittest.TestCase):
@@ -413,9 +452,15 @@ class CourtesyParser(unittest.TestCase):
         again = P.update_file(agg, "claude", str(self.path), None, {})
         self.assertEqual(list(again["courtesy"].values()), [[1, 1, 0]])
 
-    def test_courtesy_never_leaves_this_device(self):
+    def test_courtesy_counts_travel_to_paired_devices(self):
         import dashboard as D
-        self.assertNotIn("courtesy", D._EXPORT_KEYS)
+        self.path.write_text(self.line(1, "please") + self.line(2, "Thank you!"), encoding="utf-8")
+        agg = P.update_file(None, "claude", str(self.path), None, {})
+        shared = D._export_agg(agg)
+        self.assertEqual(list(shared["courtesy"].values()), [[2, 1, 1]])
+        self.assertEqual(shared["courtesy"], agg["courtesy"])
+        for counts in shared["courtesy"].values():
+            self.assertTrue(all(isinstance(n, int) for n in counts), "numbers only, never prompt text")
 
 
 if __name__ == "__main__":

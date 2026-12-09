@@ -93,6 +93,7 @@ The recorded-usage counter resets when the extension host reloads, the workspace
 | `AgentTelemetry: Refresh` | Ask the local backend to refresh recorded usage. |
 | `AgentTelemetry: Start monitoring` | Explicitly attach to or start the shared local service. |
 | `AgentTelemetry: Open local dashboard` | Open the identified service in your browser. |
+| `AgentTelemetry: Open Replay 2026` | Open the dashboard straight into Replay 2026, your year with AI agents. |
 | `AgentTelemetry: Reset usage baseline` | Reset the in-memory counter for this scope. |
 | `AgentTelemetry: Set up Python` | Choose an existing interpreter, open Python's download page or get the desktop app. |
 | `AgentTelemetry: Get the desktop app` | Open the latest release page with the macOS and Windows installers. |

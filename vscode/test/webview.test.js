@@ -121,6 +121,13 @@ test('webview uses text DOM, exact message actions and no telemetry storage', ()
   assert.match(js, /Current composer setting · whole session/);
   assert.match(js, /Context is a saved snapshot, not billed tokens/);
 });
+test('top actions offer Replay 2026 beside Dashboard, posting the bare openReplay action', () => {
+  const html = getHtml(webview, uri, nonce);
+  assert.match(html, /data-action="openReplay" data-focus="replay" title="Replay 2026: your year with AI agents, in the full local dashboard">Replay 2026/);
+  assert.ok(html.indexOf('data-action="openReplay"') < html.indexOf('data-action="openBrowser"'), 'Replay sits before Dashboard');
+  const js = fs.readFileSync(path.join(__dirname, '../media/desk.js'), 'utf8');
+  assert.match(js, /const allowed = \[[^\]]*'openReplay'[^\]]*\]/);
+});
 test('webview offers the desktop app beside Set up Python and never holds a URL to open', () => {
   const js = fs.readFileSync(path.join(__dirname, '../media/desk.js'), 'utf8');
   assert.match(js, /action\('Set up Python', 'setupPython'\), action\('Get the desktop app', 'getDesktopApp'\)/);

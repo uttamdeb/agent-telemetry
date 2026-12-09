@@ -15,7 +15,8 @@ local network. Both switches are off until the user turns them on, and each asks
 - **An export carries only this machine's own aggregates** (`_state["files"]`), never
   the copies it pulled. That is what lets two devices connect both ways without counting
   each other twice. Each aggregate passes through `_export_agg`, a whitelist: no parser
-  resume state, no `cwd`, no MCP/skill setup. `ide` and `activity_of()` are resolved on
+  resume state, no `cwd`, no MCP/skill setup. Replay's please/thank-you counts
+  (`courtesy`, per-day numbers only) are in it, so a Replay covers every paired device. `ide` and `activity_of()` are resolved on
   the exporting side, because Codex's editor lookup reads that machine's editor storage.
   The body is gzip'd JSON with an ETag (`_gen`, bumped by any refresh that changed
   something), so an unchanged pull is a 304. **"Changed" is where the parse stopped

@@ -133,6 +133,7 @@ Webview -> host allowlist (validate exact shapes; ignore unknown messages):
 {type:'refresh'}
 {type:'start'}
 {type:'openBrowser'}
+{type:'openReplay'}
 {type:'changeScope', value:'workspace'} // workspace | all
 {type:'changeRange', value:'today'} // today | 7d | 30d
 {type:'selectSession', value:'known-key'}
@@ -141,6 +142,9 @@ Webview -> host allowlist (validate exact shapes; ignore unknown messages):
 {type:'getDesktopApp'}
 {type:'openSettings'}
 ```
+
+`openReplay` carries no other field either: the host opens the identified local service's
+own address plus `/?replay=1` (Replay 2026 opens on load, then the parameter is taken off).
 
 `getDesktopApp` carries no other field. The host answers it (and the matching
 `AgentTelemetry: Get the desktop app` command) with `vscode.env.openExternal` on one

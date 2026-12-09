@@ -156,6 +156,7 @@ function activate(context) {
           case 'refresh': void monitor.poll(true); break;
           case 'start': void start(); break;
           case 'openBrowser': void browser(); break;
+          case 'openReplay': void replay(); break;
           case 'changeScope': void monitor.setScope(message.value); break;
           case 'changeRange': void monitor.setRange(message.value); break;
           case 'selectSession': monitor.select(message.value); break;
@@ -184,6 +185,10 @@ function activate(context) {
     try { await monitor.client.health(); await vscode.env.openExternal(vscode.Uri.parse(monitor.client.endpoint)); }
     catch (error) { void vscode.window.showWarningMessage(error.message); }
   };
+  const replay = async () => {
+    try { await monitor.client.health(); await vscode.env.openExternal(vscode.Uri.parse(monitor.client.endpoint + '/?replay=1')); }
+    catch (error) { void vscode.window.showWarningMessage(error.message); }
+  };
   const start = async () => {
     if (startPending) return;
     if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust this workspace before starting Python. Read-only local monitoring remains available.'); return; }
@@ -204,7 +209,7 @@ function activate(context) {
     } finally { startPending = false; }
   };
   context.subscriptions.push(status, tree, vscode.window.createTreeView('agentTelemetry.activity', {treeDataProvider: tree, showCollapseAll: true}));
-  for (const [name, handler] of Object.entries({open, refresh: () => monitor.poll(true), start, openBrowser: browser, resetBaseline: () => monitor.resetBaseline(), setupPython, getDesktopApp, settings})) context.subscriptions.push(vscode.commands.registerCommand(COMMAND + name, handler));
+  for (const [name, handler] of Object.entries({open, refresh: () => monitor.poll(true), start, openBrowser: browser, openReplay: replay, resetBaseline: () => monitor.resetBaseline(), setupPython, getDesktopApp, settings})) context.subscriptions.push(vscode.commands.registerCommand(COMMAND + name, handler));
   context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => void monitor.setWorkspace(localRoots(), Boolean(vscode.env.remoteName), vscode.workspace.isTrusted)));
   context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => void monitor.setWorkspace(localRoots(), Boolean(vscode.env.remoteName), true)));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('agentTelemetry')) { const port = appSetting('port', 7878); if (port !== monitor.client.configuredPort) void monitor.setClient(clientFor(port)); else monitor.emit(); } }));

@@ -88,6 +88,11 @@
         "icon": "$(link-external)"
       },
       {
+        "command": "agentTelemetry.openReplay",
+        "title": "AgentTelemetry: Open Replay 2026",
+        "icon": "$(play-circle)"
+      },
+      {
         "command": "agentTelemetry.resetBaseline",
         "title": "AgentTelemetry: Reset usage baseline"
       },

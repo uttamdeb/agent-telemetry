@@ -87,6 +87,21 @@ test('a failed start that is not about Python keeps the settings action only', a
   assert.deepEqual(host.warningButtons.at(-1), ['Open settings']);
   assert.deepEqual(host.opened, []);
 });
+test('Replay 2026 command and Agent desk button open the dashboard into Replay', async t => {
+  const host = harness({connected: true}); t.after(host.cleanup);
+  await host.handlers.get('agentTelemetry.openReplay')();
+  assert.deepEqual(host.opened, ['http://127.0.0.1:7878/?replay=1']);
+  host.handlers.get('agentTelemetry.open')();
+  host.receives()({type: 'openReplay'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(host.opened, ['http://127.0.0.1:7878/?replay=1', 'http://127.0.0.1:7878/?replay=1']);
+});
+test('Replay 2026 command shows a warning and opens nothing when the local service is offline', async t => {
+  const host = harness(); t.after(host.cleanup);
+  await host.handlers.get('agentTelemetry.openReplay')();
+  assert.deepEqual(host.opened, []);
+  assert.match(host.notices.at(-1), /Offline/);
+});
 test('the desktop app command is contributed beside the other palette actions', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const command = manifest.contributes.commands.find(item => item.command === 'agentTelemetry.getDesktopApp');

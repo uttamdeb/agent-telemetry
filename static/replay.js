@@ -8,6 +8,9 @@ const Sc = window.ReplayScenes, Md = window.ReplayMedia;
 const $ = id => document.getElementById(id);
 const FPS = 60, NAME_KEY = "aiu.replay.name";
 const NATIVE = new URLSearchParams(location.search).get("nativeApp") === "1";
+// `?replay=1` (the editor extension's Replay button) opens the player once, read before
+// the dashboard rewrites its address.
+const OPEN_ASKED = new URLSearchParams(location.search).get("replay") === "1";
 
 const R = {
   data: null, profile: null, tl: null, score: null, scoreFor: "",
@@ -333,6 +336,10 @@ function renderIntro() {
   $("replayScope").textContent = `${p.devices} ${p.devices === 1 ? "device" : "devices"} · ${R.tl.chapters.length} chapters · ${R.tl.seconds} seconds`;
   const made = R.data && R.data.generated_at ? new Date(R.data.generated_at * 1000) : null;
   $("replayFresh").textContent = made ? "Up to date as of " + made.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : "";
+  const when = s => new Date(s * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
+  const devices = Sc.devicesNote(p, when, Date.now() / 1000);
+  $("replayDevices").textContent = devices.line;
+  $("replayDevicesWarn").textContent = devices.warn;
   const info = R.data && R.data.open_source;
   $("replayOpenSource").hidden = !(info && (info.candidates || info.checked_at));
 }
@@ -909,6 +916,15 @@ function wire() {
     if ($("replayShell").open && !R.busy && R.loadedOn && R.loadedOn !== localDay(new Date())) load().then(paint);
   });
   if ((history.state || {}).replay) open(true).then(() => showShare(history.state.replayShare || null));
+  else if (OPEN_ASKED) {
+    // Taken off the address, so a reload or Back to the dashboard doesn't open it again.
+    const url = new URL(location.href);
+    if (url.searchParams.has("replay")) {
+      url.searchParams.delete("replay");
+      history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    }
+    open(false);
+  }
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
 else wire();
