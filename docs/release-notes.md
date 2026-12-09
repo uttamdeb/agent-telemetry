@@ -18,16 +18,41 @@ before an upgrade, the popup's **Load notes** action explicitly contacts GitHub;
 then the offline view can show that notes are unavailable.
 
 The API's read route is origin-checked and loopback-only. Its JSON write route uses the
-same-origin CSRF guard and accepts only the `claim`, `shown`, and explicit `check`
-actions. A `check` fetches only GitHub's latest published stable release and the exact
-tag matching the running version, with bounded response sizes and timeouts. The latest
-notes are cached for offline display after a version upgrade. Release text is treated
-as text by the UI; the dashboard does not interpret it as HTML.
+same-origin CSRF guard and accepts only the `claim`, `shown`, explicit `check` and
+`channel` actions. A `check` fetches GitHub's latest published stable release and the
+exact tag matching the running version, and on the beta channel also the ten most recent
+releases, all with bounded response sizes and timeouts. The latest stable notes are
+cached for offline display after a version upgrade. Release text is treated as text by
+the UI; the dashboard does not interpret it as HTML.
+
+## Update channel
+
+Settings › **Updates** picks **Stable** or **Beta** for every packaged AgentTelemetry on
+this machine (`POST /api/release-notes` with `{"action":"channel","channel":…}`; it saves
+`AgentTelemetryNative/update-channel.json` and contacts nothing). A check then offers:
+
+- **Stable:** the latest stable release, when it is newer than this copy. A beta of the
+  same number counts as older (2.3.7-beta.1 < 2.3.7).
+- **Beta:** the newest published release of either kind among the ten most recent (a
+  draft never), so a stable release newer than every beta still wins.
+
+Until the user picks one, a copy follows **Beta** when it is a beta build (its version ends
+in `-beta.N`) or is newer than the latest stable release (the Windows installer, the
+editor's backend and the Python package report a bare version, beta or not), and
+**Stable** otherwise. On Stable, a beta newer than the latest stable release stays until a
+newer stable one is out: an older version is never offered, because an older app reads a
+newer ledger as an unknown version and keeps only its archived sessions, dropping the
+usage it retained from live logs.
+
+Betas are offered, never stored: `release-notes.json` keeps only stable releases, the shape
+older versions validate, so going back to an older copy never finds its notes file
+unreadable. A git checkout has no channel: its update follows its branch.
 
 The existing Git update flow remains available to source checkouts. It fast-forwards
 only when local edits and unpublished commits do not block the update, preserves the
 ledger before applying, and restarts after saving. Packaged macOS and Windows copies
 can check release metadata, but installation is a manual download from the official
-[GitHub Releases page](https://github.com/uttamdeb/agent-telemetry/releases/latest).
+[GitHub Releases page](https://github.com/uttamdeb/agent-telemetry/releases) (the offered
+release's own page).
 Release notes do not change the ledger schema, clear archived history, or require a
 cache rebuild.

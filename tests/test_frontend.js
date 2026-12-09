@@ -479,6 +479,50 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
   vm.runInContext("RAW.version.git=false;renderVersion()",updating);
   assert.doesNotMatch(versionNode.innerHTML,/data-upd=/,'Packaged build offers unsupported git update');
   console.log('Update checks remain repeatable after an up-to-date result.');
+  // Settings › Updates: the switch shows the channel, saves a pick through the loopback
+  // release-notes endpoint, and drops what the footer offered for the other channel.
+  {
+    const nodes={chanBox:{innerHTML:''},version:{innerHTML:''}}, clicks=[], posts=[];
+    const segButtons=[{disabled:false},{disabled:false}];
+    nodes.chanSeg={dataset:{},querySelectorAll:()=>segButtons};
+    let status={channel:'beta',channel_choice:null,running_version:'2.3.7-beta.1',stable_version:'2.3.0',ahead_of_stable:true};
+    let saved={ok:true,value:{channel:'stable',channel_choice:'stable',running_version:'2.3.7-<b>beta</b>',stable_version:'2.3.0',ahead_of_stable:true}};
+    const escape=value=>String(value).replace(/[&<>"']/g,ch=>`&#${ch.charCodeAt(0)};`);
+    const channeling=vm.createContext({RAW:{version:{git:false,describe:'v2.3.7-beta.1'}},esc:escape,
+      document:{getElementById:id=>nodes[id]||null,addEventListener(type,fn){if(type==='click')clicks.push(fn)}},
+      fetch:async(url,options)=>{
+        if(options&&options.method==='POST'){posts.push({url,body:JSON.parse(options.body),headers:options.headers});return {ok:saved.ok,json:async()=>saved.value}}
+        return {ok:true,json:async()=>status};
+      }});
+    vm.runInContext(views.slice(views.indexOf('let UPD ='),views.indexOf('/* ---------------- STORAGE')),channeling);
+    await vm.runInContext('loadUpdateChannel()',channeling);
+    assert.match(nodes.chanBox.innerHTML,/data-chan="beta" aria-pressed="true" class="on"/,'The build\'s channel was not shown as selected');
+    assert.match(nodes.chanBox.innerHTML,/Beta, because this copy is a beta release/);
+    assert.doesNotMatch(nodes.chanBox.innerHTML,/never offered/,'The stable-only note showed on the beta channel');
+    vm.runInContext("UPD={download_only:true,release_notes:{update_available:true}}",channeling);
+    const click=chan=>({target:{closest:selector=>selector==='[data-chan]'?{dataset:{chan}}:null},preventDefault(){}});
+    for(const fn of clicks) await fn(click('stable'));
+    assert.deepEqual(posts.map(post=>[post.url,post.body]),[['/api/release-notes',{action:'channel',channel:'stable'}]]);
+    assert.equal(posts[0].headers['Content-Type'],'application/json');
+    assert.equal(vm.runInContext('UPD',channeling),null,'The other channel\'s offer stayed in the footer');
+    assert.match(nodes.version.innerHTML,/data-upd="check">Check for updates/);
+    assert.match(nodes.chanBox.innerHTML,/data-chan="stable" aria-pressed="true" class="on"/);
+    assert.match(nodes.chanBox.innerHTML,/Stable saved\. <button class="link" data-upd="check">Check for updates<\/button>/);
+    assert.match(nodes.chanBox.innerHTML,/An older version is never offered/);
+    assert.match(nodes.chanBox.innerHTML,/2\.3\.7-&#60;b&#62;beta&#60;\/b&#62;/,'A version from the server was not escaped');
+    assert.doesNotMatch(nodes.chanBox.innerHTML,/Stable until you pick Beta/,'A saved pick still read as the default');
+    saved={ok:false,value:{error:'Choose the stable or the beta channel.'}};
+    nodes.chanSeg.dataset={};
+    for(const fn of clicks) await fn(click('beta'));
+    assert.match(nodes.chanBox.innerHTML,/class="stg-msg err" id="chanMsg">Choose the stable or the beta channel\./);
+    assert.match(nodes.chanBox.innerHTML,/data-chan="stable" aria-pressed="true"/,'A refused pick changed the switch');
+    nodes.chanBox.innerHTML=''; posts.length=0;
+    vm.runInContext("RAW.version={git:true,branch:'beta',commit:'abc'}",channeling);
+    await vm.runInContext('loadUpdateChannel()',channeling);
+    assert.match(nodes.chanBox.innerHTML,/follows its\s+branch \(<code>beta<\/code>\)/);
+    assert.doesNotMatch(nodes.chanBox.innerHTML,/data-chan=/,'A git checkout was offered a channel it does not use');
+    console.log('The update channel switch saves, escapes and resets the footer.');
+  }
   let tick={seconds:15,revision:'first'}, loads=0, requested;
   const clock=vm.createContext({URLSearchParams,location:{search:''},document,console,S:{live:true},
     load:async()=>{loads++;return true},fetch:async(url,options)=>{requested=options; if(options){tick={seconds:JSON.parse(options.body).seconds,revision:'native-setting'};}return {ok:true,json:async()=>tick}}});

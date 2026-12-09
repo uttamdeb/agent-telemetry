@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -359,6 +360,137 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(set(saved), {"version", "installs"})
         self.assertNotIn(str(self.app), self.path.read_text(encoding="utf-8"))
         self.assertFalse(any(self.ledger.iterdir()) if self.ledger.exists() else False)
+
+
+
+class UpdateChannelTests(unittest.TestCase):
+    """Stable or beta: what each offers, where the pick is kept, and that betas never enter older state."""
+
+    setUp = ReleaseNotesTests.setUp
+    client = ReleaseNotesTests.client
+    api = ReleaseNotesTests.api
+
+    def packaged(self, version):
+        return RN.ReleaseNotes(self.app, {"git": False, "describe": version})
+
+    def beta(self, tag, **extra):
+        return _release(tag, "Beta notes " + tag, prerelease=True, **extra)
+
+    def test_versions_order_betas_before_their_release_and_reject_other_suffixes(self):
+        tags = ["v2.3.6", "v2.3.7-beta.1", "v2.3.7-beta.2", "v2.3.7", "v2.3.8-beta.1", "v2.10.0-beta.1"]
+        orders = [RN._release_tag_version(tag)[1] for tag in tags]
+        self.assertEqual(orders, sorted(orders))
+        self.assertEqual(RN._release_tag_version("v2.3.7-beta.2")[0], "2.3.7-beta.2")
+        for tag in ("v2.3.7-rc.1", "v2.3.7-beta.0", "v2.3.7-beta", "v02.3.7", "v2.3.7-beta.1-4-gabcdef1", None):
+            with self.subTest(tag=tag):
+                self.assertIsNone(RN._release_tag_version(tag))
+        for describe, expected in (("v2.3.7-beta.1", "2.3.7-beta.1"), ("v2.3.7-beta.1-4-gabcdef1-dirty", "2.3.7-beta.1"),
+                                   ("2.3.7", "2.3.7"), ("v2.3.0-12-g0bb26d6", "2.3.0")):
+            with self.subTest(describe=describe):
+                self.assertEqual(RN._running_version({"describe": describe})[0], expected)
+        for describe in ("v2.3.7-rc.1", "main", "", None):
+            self.assertIsNone(RN._running_version({"describe": describe}))
+
+    def test_the_pick_is_saved_strictly_and_a_bad_one_is_refused(self):
+        self.assertIsNone(RN.channel_choice())
+        self.assertEqual(RN.set_channel("beta"), "beta")
+        self.assertEqual(RN.channel_choice(), "beta")
+        saved = self.support / "update-channel.json"
+        self.assertEqual(json.loads(saved.read_text()), {"version": 1, "channel": "beta"})
+        if os.name != "nt":
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        RN.set_channel("stable")
+        self.assertEqual(RN.channel_choice(), "stable")
+        for bad in ("nightly", "", None, ["beta"]):
+            with self.subTest(bad=bad), self.assertRaises(RN.ReleaseNotesError):
+                RN.set_channel(bad)
+        self.assertEqual(RN.channel_choice(), "stable", "a refused pick changes nothing")
+        saved.write_text('{"version":1,"channel":"nightly"}')
+        with self.assertRaises(RN.ReleaseNotesError):
+            RN.channel_choice()
+        status = self.packaged("v2.3.7-beta.1").status()
+        self.assertEqual(status["channel"], "beta", "an unreadable pick falls back to what the build is")
+        self.assertIn("Pick the channel again", status["channel_error"])
+        RN.set_channel("beta")
+        self.assertEqual(RN.channel_choice(), "beta", "picking again replaces an unreadable setting")
+
+    def test_a_beta_build_follows_beta_until_picked_otherwise_and_is_offered_the_newest_beta(self):
+        client = self.packaged("v2.3.7-beta.1")
+        offline = client.status()
+        self.assertEqual((offline["channel"], offline["channel_choice"]), ("beta", None))
+        self.assertEqual(offline["running_version"], "2.3.7-beta.1")
+        urls, _, _ = self.api(_release("v2.3.0"), [
+            {**self.beta("v2.3.9-beta.1"), "draft": True},
+            self.beta("v2.3.8-beta.1"),
+            _release("v2.3.0"),
+            {"tag_name": "replay-assets", "draft": False, "prerelease": False},
+            self.beta("v2.3.7-beta.1"),
+        ])
+        result = client.check()
+        self.assertEqual(urls, [RN._API_ROOT + "/releases/latest", RN._API_ROOT + "/releases?per_page=10"])
+        self.assertEqual(result["status"], "available")
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["latest"]["tag"], "v2.3.8-beta.1", "a draft is never offered")
+        self.assertEqual(result["download_url"], RN._RELEASE_ROOT + "v2.3.8-beta.1")
+        self.assertEqual((result["channel"], result["stable_version"]), ("beta", "2.3.0"))
+        # Betas are offered, never stored: the state file keeps the shape older versions read.
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        for entry in saved["installs"].values():
+            self.assertEqual(list(entry["releases"]), ["v2.3.0"])
+            self.assertEqual(entry["latest_key"], "v2.3.0")
+        self.assertIsNotNone(RN._load())
+
+    def test_on_stable_a_newer_beta_stays_and_an_older_version_is_never_offered(self):
+        RN.set_channel("stable")
+        urls, _, _ = self.api(_release("v2.3.0"))
+        result = self.packaged("v2.3.7-beta.1").check()
+        self.assertEqual(urls, [RN._API_ROOT + "/releases/latest"], "the stable channel never lists betas")
+        self.assertFalse(result["update_available"])
+        self.assertTrue(result["ahead_of_stable"])
+        self.assertEqual((result["channel"], result["channel_choice"]), ("stable", "stable"))
+        # Its own release on stable is an update for the beta of the same number.
+        self.api(_release("v2.3.7"))
+        result = self.packaged("v2.3.7-beta.1").check()
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["latest"]["tag"], "v2.3.7")
+        self.assertFalse(result["ahead_of_stable"])
+
+    def test_a_bare_version_newer_than_stable_is_a_beta_build_and_a_stable_one_never_lists(self):
+        # The Windows installer and the editor's backend report a bare version, beta or not.
+        missing = lambda: urllib.error.HTTPError("x", 404, "missing", {}, io.BytesIO(b""))
+        # The latest stable release, its own notes under both tag spellings (none: it is a beta), the listing.
+        urls, _, _ = self.api(_release("v2.3.0"), missing(), missing(), [self.beta("v2.3.8-beta.1"), _release("v2.3.0")])
+        result = self.packaged("2.3.7").check()
+        self.assertEqual(urls[-1], RN._API_ROOT + "/releases?per_page=10")
+        self.assertEqual(result["channel"], "beta")
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["latest"]["tag"], "v2.3.8-beta.1")
+
+        urls, _, _ = self.api(_release("v2.3.1"), _release("v2.3.0"))
+        result = self.packaged("2.3.0").check()
+        self.assertNotIn(RN._API_ROOT + "/releases?per_page=10", urls)
+        self.assertEqual(result["channel"], "stable")
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["latest"]["tag"], "v2.3.1")
+
+    def test_on_beta_a_newer_stable_release_wins_and_a_failed_listing_keeps_the_stable_answer(self):
+        RN.set_channel("beta")
+        self.api(_release("v2.4.0"), [self.beta("v2.4.0-beta.2"), _release("v2.4.0")])
+        result = self.packaged("v2.4.0-beta.1").check()
+        self.assertEqual(result["latest"]["tag"], "v2.4.0")
+        self.assertTrue(result["update_available"])
+
+        self.api(_release("v2.4.0"), urllib.error.HTTPError("x", 503, "busy", {}, io.BytesIO(b"")))
+        result = self.packaged("v2.4.0-beta.1").check()
+        self.assertEqual(result["status"], "available")
+        self.assertEqual(result["latest"]["tag"], "v2.4.0")
+        self.assertIn("temporarily unavailable", result["error"])
+
+        # A listing that is not a list is refused, not half-read.
+        self.api(_release("v2.3.0"), {"tag_name": "v9.0.0-beta.1"})
+        result = self.packaged("v2.3.7-beta.1").check()
+        self.assertFalse(result["update_available"])
+        self.assertIn("invalid release information", result["error"])
 
 
 if __name__ == "__main__":

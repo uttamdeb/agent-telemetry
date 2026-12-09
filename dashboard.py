@@ -3981,15 +3981,20 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if route == "/api/release-notes":
                     action = body.get("action")
-                    expected = {"action", "claim"} if action == "shown" else {"action"}
-                    if action not in ("claim", "shown", "check") or set(body) != expected:
+                    expected = ({"action", "claim"} if action == "shown"
+                                else {"action", "channel"} if action == "channel" else {"action"})
+                    if action not in ("claim", "shown", "check", "channel") or set(body) != expected:
                         raise ValueError("Invalid release notes action or request fields.")
                     if action == "shown":
                         claim = body.get("claim")
                         if not isinstance(claim, str) or not re.fullmatch(r"[0-9a-f]{64}", claim):
                             raise ValueError("The release notes display claim is invalid or expired.")
                     service = RN.ReleaseNotes(APP_DIR, VERSION)
-                    if action == "claim":
+                    if action == "channel":
+                        # Saves the pick only; what it offers shows at the next clicked check.
+                        RN.set_channel(body.get("channel"))
+                        result = service.status()
+                    elif action == "claim":
                         result = service.claim()
                     elif action == "shown":
                         result = service.shown(body["claim"])

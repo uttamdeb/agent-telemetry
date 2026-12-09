@@ -1,7 +1,10 @@
-"""Private, opt-in GitHub release notes and first-open acknowledgement state.
+"""Private, opt-in GitHub release notes, first-open acknowledgement state and the update channel.
 
 Only :meth:`ReleaseNotes.check` makes a network request. State lives beside the
 native client preferences, never in the usage ledger.
+
+The update channel (stable or beta) is a separate small file, so release-notes state
+keeps the exact shape older versions read: betas are never stored in it.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ else:
 
 
 _FILENAME = "release-notes.json"
+_CHANNEL_FILENAME = "update-channel.json"
 _LOCK_FILENAME = "release-notes.lock"
 _FORMAT_VERSION = 1
 _LOCK = threading.RLock()
@@ -48,6 +52,14 @@ _DESCRIBE_RE = re.compile(
     r"-[0-9]+-g[0-9a-fA-F]{4,40}(?:-dirty)?$"
 )
 _HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+# Beta releases are tagged vX.Y.Z-beta.N. A build reports its tag (macOS), its tag plus
+# commits since it (a git checkout: "-K-gHASH", maybe "-dirty"), or its bare version.
+_NUM = r"(0|[1-9][0-9]{0,8})"
+_RELEASE_TAG_RE = re.compile(r"^v?" + _NUM + r"\." + _NUM + r"\." + _NUM + r"(?:-beta\.([1-9][0-9]{0,8}))?$")
+_RUNNING_RE = re.compile(r"^v?" + _NUM + r"\." + _NUM + r"\." + _NUM + r"(?:-beta\.([1-9][0-9]{0,8}))?"
+                         r"(?:-[0-9]+-g[0-9a-fA-F]{4,40})?(?:-dirty)?$")
+CHANNELS = ("stable", "beta")
+_MAX_LISTED_RELEASES = 10
 
 
 class ReleaseNotesError(ValueError):
@@ -111,8 +123,36 @@ def _tag_version(tag) -> Optional[Tuple[str, Tuple[int, int, int]]]:
     return ".".join(str(part) for part in numbers), numbers
 
 
+def _channel_version(match) -> Tuple[str, Tuple[int, int, int, int, int]]:
+    """Canonical text and an order where 2.3.7-beta.1 < 2.3.7-beta.2 < 2.3.7 < 2.3.8-beta.1."""
+    major, minor, patch = (int(part) for part in match.group(1, 2, 3))
+    beta = match.group(4)
+    if beta is None:
+        return "%d.%d.%d" % (major, minor, patch), (major, minor, patch, 1, 0)
+    return "%d.%d.%d-beta.%d" % (major, minor, patch, int(beta)), (major, minor, patch, 0, int(beta))
+
+
+def _release_tag_version(tag):
+    """(canonical, order) for a stable or beta release tag; None for anything else."""
+    if not isinstance(tag, str) or len(tag) > 128:
+        return None
+    match = _RELEASE_TAG_RE.fullmatch(tag)
+    return _channel_version(match) if match else None
+
+
+def _running_version(version):
+    """(canonical, order) of the running build, stable or beta; None for an unknown or dev build."""
+    if not isinstance(version, dict):
+        return None
+    describe = version.get("describe")
+    if not isinstance(describe, str) or not describe or len(describe) > 128:
+        return None
+    match = _RUNNING_RE.fullmatch(describe)
+    return _channel_version(match) if match else None
+
+
 def _tag_url(tag: str) -> str:
-    if _tag_version(tag) is None:
+    if _release_tag_version(tag) is None:
         raise ReleaseNotesError("Release information contains an unsupported tag.")
     return _RELEASE_ROOT + urllib.parse.quote(tag, safe="")
 
@@ -164,17 +204,21 @@ def _strict_json(raw: bytes):
                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid number")))
 
 
-def _public_release(value: dict, *, required_version: Optional[str] = None) -> dict:
+def _public_release(value: dict, *, required_version: Optional[str] = None, beta: bool = False) -> dict:
+    """A published release, validated and cleaned. `beta`: a prerelease or a beta tag is accepted too."""
     if not isinstance(value, dict):
         raise _APIError("GitHub returned invalid release information.")
     tag = value.get("tag_name")
-    tag_result = _tag_version(tag)
+    tag_result = _release_tag_version(tag) if beta else _tag_version(tag)
     if tag_result is None:
         raise _APIError("GitHub returned an unsupported release tag.")
     canonical, _ = tag_result
     if required_version is not None and canonical != required_version:
         raise _APIError("GitHub returned release information for a different version.")
-    if value.get("draft") is not False or value.get("prerelease") is not False:
+    if beta:
+        if value.get("draft") is not False or not isinstance(value.get("prerelease"), bool):
+            raise _APIError("GitHub did not return a published release.")
+    elif value.get("draft") is not False or value.get("prerelease") is not False:
         raise _APIError("GitHub did not return a published stable release.")
     published = _valid_published_at(value.get("published_at"))
     if published is None:
@@ -435,7 +479,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _fetch_json(url: str):
+def _fetch_json(url: str, *, listing: bool = False):
     request = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": "AgentTelemetry release notes",
@@ -486,7 +530,7 @@ def _fetch_json(url: str):
         value = _strict_json(raw)
     except (UnicodeError, ValueError, TypeError, RecursionError):
         raise _APIError("GitHub returned invalid release information.") from None
-    if not isinstance(value, dict):
+    if not isinstance(value, list if listing else dict):
         raise _APIError("GitHub returned invalid release information.")
     return value
 
@@ -494,6 +538,76 @@ def _fetch_json(url: str):
 def _fetch_release(url: str, required_version: Optional[str] = None):
     value = _fetch_json(url)
     return _public_release(value, required_version=required_version)
+
+
+def _fetch_newest_release() -> Optional[dict]:
+    """The newest published release, beta or stable, among the most recent ones (the beta channel)."""
+    newest = None
+    for item in _fetch_json(_API_ROOT + "/releases?per_page=%d" % _MAX_LISTED_RELEASES, listing=True)[:_MAX_LISTED_RELEASES]:
+        try:
+            release = _public_release(item, beta=True)
+        except _APIError:
+            continue  # a draft, an unrelated tag or a malformed entry is not a candidate
+        if newest is None or _release_tag_version(release["tag"])[1] > _release_tag_version(newest["tag"])[1]:
+            newest = release
+    return newest
+
+
+def channel_choice() -> Optional[str]:
+    """The channel the user picked on this machine, or None when they never picked one."""
+    path = Path(native.support_dir()) / _CHANNEL_FILENAME
+    try:
+        if path.is_symlink():
+            raise ReleaseNotesError("The update channel setting cannot be read safely. The file was preserved.")
+        with path.open("rb") as stream:
+            raw = stream.read(4097)
+    except FileNotFoundError:
+        return None
+    except ReleaseNotesError:
+        raise
+    except OSError:
+        raise ReleaseNotesError("The update channel setting could not be read. Pick the channel again.") from None
+    try:
+        value = _strict_json(raw) if len(raw) <= 4096 else None
+        if (not isinstance(value, dict) or set(value) != {"version", "channel"} or value.get("version") != 1
+                or value.get("channel") not in CHANNELS):
+            raise ValueError("unsupported")
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise ReleaseNotesError("The update channel setting is unreadable. Pick the channel again.") from None
+    return value["channel"]
+
+
+def set_channel(channel) -> str:
+    """Saves the channel for every AgentTelemetry on this machine. Contacts nothing."""
+    if channel not in CHANNELS:
+        raise ReleaseNotesError("Choose the stable or the beta channel.")
+    root = Path(native.support_dir())
+    path = root / _CHANNEL_FILENAME
+    encoded = json.dumps({"version": 1, "channel": channel}, separators=(",", ":")).encode("ascii")
+    with _LOCK, _file_lock():
+        try:
+            if path.is_symlink():
+                raise ReleaseNotesError("The update channel setting cannot be written safely. The file was preserved.")
+            fd, temporary_name = tempfile.mkstemp(prefix=".update-channel-", suffix=".tmp", dir=str(root))
+            temporary = Path(temporary_name)
+            try:
+                if os.name != "nt":
+                    os.chmod(fd, 0o600)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(encoded)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(str(temporary), str(path))
+            finally:
+                try:
+                    temporary.unlink()
+                except FileNotFoundError:
+                    pass
+        except ReleaseNotesError:
+            raise
+        except OSError:
+            raise ReleaseNotesError("The update channel setting could not be saved. Check AgentTelemetry's local settings folder.") from None
+    return channel
 
 
 def _placeholder(version: Optional[str], tag_hint: Optional[str] = None) -> dict:
@@ -515,14 +629,48 @@ def _placeholder(version: Optional[str], tag_hint: Optional[str] = None) -> dict
     }
 
 
+def _effective_channel(choice, running, stable_latest) -> str:
+    """The user's pick; without one, beta for a build that is a beta or newer than the latest stable."""
+    if choice in CHANNELS:
+        return choice
+    if running is None:
+        return "stable"
+    if running[1][3] == 0:
+        return "beta"
+    stable = _release_tag_version(stable_latest["tag"]) if stable_latest else None
+    return "beta" if stable is not None and running[1] > stable[1] else "stable"
+
+
 class ReleaseNotes:
     """Fetch and persist safe GitHub release metadata for one app installation."""
 
     def __init__(self, app_dir, version):
         self.version = version if isinstance(version, dict) else {}
         self.current_version, self._current_tag = _current_info(self.version)
+        self._running = _running_version(self.version)
         canonical = _canonical_path(app_dir)
         self._install_key = hashlib.sha256(os.fsencode(canonical)).hexdigest()
+
+    def _channel(self, stable_latest) -> dict:
+        """What the update channel means for this build: which channel, and where it stands against stable."""
+        problem = None
+        try:
+            choice = channel_choice()
+        except ReleaseNotesError as exc:
+            choice, problem = None, str(exc)
+        stable = _release_tag_version(stable_latest["tag"]) if stable_latest else None
+        result = {
+            "channel": _effective_channel(choice, self._running, stable_latest),
+            "channel_choice": choice,
+            "running_version": self._running[0] if self._running else None,
+            "stable_version": stable[0] if stable else None,
+            # On the stable channel a newer beta stays until a newer stable release: an older
+            # version can drop usage history this one kept, so it is never offered.
+            "ahead_of_stable": bool(self._running and stable and self._running[1] > stable[1]),
+        }
+        if problem:
+            result["channel_error"] = problem
+        return result
 
     def _view(self, entry: Optional[dict], *, error: Optional[str] = None) -> dict:
         releases = entry.get("releases", {}) if isinstance(entry, dict) else {}
@@ -540,15 +688,15 @@ class ReleaseNotes:
         seen = entry.get("seen") if isinstance(entry, dict) else None
         pending = bool(self.current_version and _version_tuple(seen)
                        and _version_tuple(self.current_version) > _version_tuple(seen))
-        latest_version = _tag_version(latest["tag"])[0] if latest else None
-        update_available = bool(self.current_version and latest_version
-                                and _version_tuple(latest_version) > _version_tuple(self.current_version))
+        latest_order = _release_tag_version(latest["tag"])[1] if latest else None
+        update_available = bool(self._running and latest_order and latest_order > self._running[1])
         result = {
             "current_version": self.current_version,
             "pending": pending,
             "release": release,
             "latest": latest,
             "update_available": update_available,
+            **self._channel(latest),
         }
         if error:
             result["error"] = error
@@ -651,17 +799,31 @@ class ReleaseNotes:
             if current_value and current_value.get("availability") != "available":
                 current_value = None
 
+        # The channel decides what "newer" means: the newest stable release, or on the beta
+        # channel the newest release of either kind. Betas are offered, never stored.
+        channel = self._channel(latest_value)
+        newest = latest_value
+        beta_success = False
+        if channel["channel"] == "beta":
+            try:
+                listed = _fetch_newest_release()
+                beta_success = True
+                if listed and (newest is None or _release_tag_version(listed["tag"])[1]
+                               > _release_tag_version(newest["tag"])[1]):
+                    newest = listed
+            except _APIError as exc:
+                errors.append(exc.message)
         update_available = bool(
-            self.current_version and latest_value
-            and _version_tuple(_tag_version(latest_value["tag"])[0]) > _version_tuple(self.current_version)
+            self._running and newest and _release_tag_version(newest["tag"])[1] > self._running[1]
         )
         result = {
-            "status": "available" if latest_success or current_success else "unavailable",
+            "status": "available" if latest_success or current_success or beta_success else "unavailable",
             "current_version": self.current_version,
-            "latest": latest_value,
+            "latest": newest,
             "release": current_value,
             "update_available": update_available,
-            "download_url": latest_value["url"] if latest_value else None,
+            "download_url": newest["url"] if newest else None,
+            **channel,
         }
         error = state_problem or (errors[0] if errors else None)
         if error:

@@ -111,6 +111,14 @@ reloads once the new commit answers. A copy that isn't a git checkout shows no b
 The re-exec drops `--rebuild` (and any prefix argparse would accept for it) from the
 arguments: it would delete the cache that was just saved, archived history included.
 
+A packaged copy (no git) only offers a download, from the channel picked in Settings ›
+Updates: Stable or Beta, saved per machine in `update-channel.json` beside the release-notes
+state. `release_notes.py` owns it (`channel_choice`, `set_channel`, `_effective_channel`);
+the rules, the default for a copy that never picked one, and why an older version is never
+offered are in [docs/release-notes.md](../release-notes.md#update-channel). Betas are never
+written into `release-notes.json`: older versions reject a file whose releases they can't
+parse.
+
 `_upstream()` asks the remote (`ls-remote`) whether the branch's upstream still exists, and
 falls back to the remote's default branch when it doesn't. A feature branch that was merged
 and deleted keeps its local tracking ref, because a plain `fetch` never prunes. Comparing
