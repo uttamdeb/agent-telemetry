@@ -55,6 +55,14 @@ so that file stops being a cache and becomes the sole record. Two consequences:
   ones on the next normal restart: never rebuild, and keep the archived plain entries,
   which are the only record of a rollout whose compressed copy cannot be decoded here.
   See "Codex compresses idle rollouts" in [sources.md](sources.md).
+- Cache **65** moves Codex turns on the Fast service tier to their own "<model> (fast)" rows,
+  priced from `FAST_PRICING`. Every v53–64 entry is kept, live and archived, and peers on
+  versions 52–64 remain readable. Available Codex logs without `codex_tier_version`
+  (plain and compressed, through `_codex_stale()`) reparse once in full. If that fails, the
+  caller keeps the old entry. Archived entries keep their standard rows: their source is
+  gone. Totals do not change; usage only moves between rows. A v64 device refuses a v65
+  export with "update both". Its `FAST_PRICING` has no OpenAI rows, so it would price these
+  rows at $0. Never rebuild. See "Codex's Fast tier" in [sources.md](sources.md).
 - **`--rebuild` destroys archived sessions too**, not just the Settings buttons — it
   skips the cache entirely and re-parses from disk, and an archived session has no
   disk to parse. Back up `.usage_cache.json` before running it on a machine whose

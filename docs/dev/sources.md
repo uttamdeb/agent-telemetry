@@ -103,6 +103,18 @@ format is identical across forks. Note newer builds nest sessions as
 - **Codex cache writes are carved out of input.** `cache_write_input_tokens` is a subset of
   `input_tokens`, disjoint from `cached_input_tokens` (in >= cached + written in all 35,736
   events checked), so it moves from `in` to `cc`/`cc5` and bills at the write rate.
+- **Codex's Fast tier is in the thread settings, not the usage.** `/fast` (Codex's "Fast
+  mode") sends `service_tier` "priority". The rollout records it only in `event_msg`
+  `thread_settings_applied` (`thread_settings.service_tier`, "default" otherwise), written
+  before each turn and again when the setting changes. No usage record, `token_count` or
+  `turn_context` carries the tier. A change can land while the previous turn is still
+  running (2026-12-09: /fast pressed, the running turn interrupted, "continue" sent), so
+  `parse_codex` binds the tier to each turn at `task_started` and a `token_usage_record`
+  looks up its own `turn_id`. Fast turns' usage, replies and tool calls go to
+  "<model> (fast)" rows, and the timeline marks "Turn started · fast mode". A log with no
+  settings event (older CLI builds) stays on the standard row. Only 15 of 408 rollouts here
+  carry the event. "ultrafast" and "flex" are not modeled yet and stay standard.
+  `codex_tier_version` marks an entry parsed with this rule; older entries reparse once.
 - **Codex's built-in tools are `response_item`s of their own type** —
   `web_search_call`, `tool_search_call`, `image_generation_call` — not function calls and
   never an `event_msg`. Web searches were uncounted until they were read from there.

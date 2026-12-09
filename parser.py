@@ -255,9 +255,9 @@ PRICING = {
     # for GPT-5.6 and GPT-6 only — older rows keep 0, which _cost() bills at the
     # plain input rate). Long-context (>272K input) rates are per request and not
     # modeled; see AGENTS.md "What the logs cannot show".
-    # Sol's $4/$20 is a promo that the pricing page now lists "until November 30, 2026" — if it
-    # reverts, move this tuple into PRICE_HISTORY and restore $5/$30 here.
-    "GPT-5.6 Sol": (4, 20, 5.00, 0, 0.40),
+    # Sol's $4/$20 promo ran "until November 30, 2026"; the pricing page lists $5/$30 again
+    # (cached $0.50, 30-minute write $6.25, verified 2026-12-09). The promo is in PRICE_HISTORY.
+    "GPT-5.6 Sol": (5, 30, 6.25, 0, 0.50),
     "GPT-5.6 Terra": (2, 12, 2.50, 0, 0.20),
     "GPT-5.6 Luna": (0.20, 1.20, 0.25, 0, 0.02),
     # GPT-6 — verified directly against developers.openai.com/api/docs/models/
@@ -270,15 +270,16 @@ PRICING = {
     # GPT-6.1 — cached input is 5% of input (GPT-6 is 10%); 30-minute cache write 1.25x
     # input. Sol verified 2026-09-30; Terra (launched 2026-10-26) verified against
     # developers.openai.com/api/docs/pricing on 2026-10-30: $1 / $5, cached $0.05,
-    # write $1.25, short context (<=272K). The page's long-context (>272K) and Fast
-    # rows are per request and still not modeled (AGENTS.md "What the logs cannot show").
+    # write $1.25, short context (<=272K). The page's long-context (>272K) rows are per
+    # request and still not modeled (AGENTS.md "What the logs cannot show"); Fast rows are
+    # in FAST_PRICING.
     "GPT-6.1 Sol": (2, 10, 2.50, 0, 0.10),
     "GPT-6.1 Terra": (1, 5, 1.25, 0, 0.05),
     # GPT-6.2 launched 2026-11-17; verified against developers.openai.com/api/docs/pricing and
     # the gpt-6.2-astra / gpt-6.2-sol model pages on 2026-11-18, short context (<=272K), same
     # shape as 6.1: cached input 5% of input, 30-minute cache write 1.25x input. Astra is a cut
     # from GPT-6 Astra ($10 / $50, which stays as it was); Sol is unchanged from 6.1 Sol. The
-    # long-context (>272K), Fast and Ultrafast rows are per request and not modeled.
+    # long-context (>272K) and Ultrafast rows are not modeled; Fast is in FAST_PRICING.
     "GPT-6.2 Astra": (8, 40, 10.00, 0, 0.40),
     "GPT-6.2 Sol": (2, 10, 2.50, 0, 0.10),
     # OpenAI GPT-5.4 / 5.5 — verified from OpenAI API pricing docs (2026-07).
@@ -390,7 +391,9 @@ PRICE_HISTORY = {
     "GPT-5.6 Luna": [("2026-07-29", (1, 6, 0, 0, 0.10))],
     # "Starting today", 2026-08-21: Sol -20% "for the next 3 months"
     # (community.openai.com/t/1391726).
-    "GPT-5.6 Sol": [("2026-08-20", (5, 30, 0, 0, 0.50))],
+    # ... then the promo ended after 2026-11-30 (see PRICING).
+    "GPT-5.6 Sol": [("2026-08-20", (5, 30, 0, 0, 0.50)),
+                    ("2026-11-30", (4, 20, 5.00, 0, 0.40))],
     # 2026-10-07: Sonnet 5.5 cache reads $0.20 -> $0.10; nothing else changed
     # (platform.claude.com release notes).
     "Claude Sonnet 5.5": [("2026-10-06", (2, 10, 2.5, 4, 0.20))],
@@ -402,20 +405,46 @@ PRICE_HISTORY = {
 }
 
 
-# Claude request options that reprice a whole response, carried as a suffix on the
-# model name so they show as their own row and price without a new record field.
+# Request options that reprice a whole response, carried as a suffix on the model name
+# so they show as their own row and price without a new record field: Claude's fast
+# mode and US-only inference, and Codex's Fast service tier.
 FAST_SUFFIX = " (fast)"
 US_SUFFIX = " (US)"
-# Fast mode's own rate card (platform.claude.com pricing, 2026-09; Fable/Mythos 5.2
-# added 2026-11-10): the cache multipliers apply on top of the fast input rate, same as
-# standard speed.
+# Fast mode's own rate card, today's rates only (not dated like PRICE_HISTORY).
+# Claude: platform.claude.com pricing, 2026-09; Fable/Mythos 5.2 added 2026-11-10. The
+# cache multipliers apply on top of the fast input rate, same as standard speed.
+# OpenAI: the Fast table on developers.openai.com/api/docs/pricing, verified 2026-12-09,
+# short context (<=272K), in the PRICING tuple convention (30-minute write in cw5). Most
+# rows are 2x Standard (GPT-5.5 2.5x, GPT-5 Mini 1.8x). Codex's /fast sends service_tier
+# "priority", which OpenAI renamed Fast mode on 2026-07-30.
 FAST_PRICING = {
     "Claude Fable 5.2": (16, 80, 20, 32, 0.40),
     "Claude Mythos 5.2": (16, 80, 20, 32, 0.40),
     "Claude Opus 5.5": (8, 40, 10, 16, 0.40),
     "Claude Opus 5": (10, 50, 12.5, 20, 1.0),
     "Claude Opus 4.8": (10, 50, 12.5, 20, 1.0),
+    "GPT-6.2 Astra": (16, 80, 20, 0, 0.80),
+    "GPT-6.2 Sol": (4, 20, 5, 0, 0.20),
+    "GPT-6.1 Sol": (4, 20, 5, 0, 0.20),
+    "GPT-6.1 Terra": (2, 10, 2.50, 0, 0.10),
+    "GPT-6 Astra": (20, 100, 25, 0, 2),
+    "GPT-6 Sol": (4, 20, 5, 0, 0.40),
+    "GPT-6 Luna": (0.20, 1, 0.25, 0, 0.02),
+    "GPT-5.6 Sol": (10, 60, 12.50, 0, 1),
+    "GPT-5.6 Terra": (4, 24, 5, 0, 0.40),
+    "GPT-5.6 Luna": (0.40, 2.40, 0.50, 0, 0.04),
+    "GPT-5.5": (12.50, 75, 0, 0, 1.25),
+    "GPT-5.4": (5, 30, 0, 0, 0.50),
+    "GPT-5.4 Mini": (1.50, 9, 0, 0, 0.15),
+    "GPT-5.3 Codex": (3.50, 28, 0, 0, 0.35),
+    "GPT-5.2": (3.50, 28, 0, 0, 0.35),
+    "GPT-5.1": (2.50, 20, 0, 0, 0.25),
+    "GPT-5": (2.50, 20, 0, 0, 0.25),
+    "GPT-5 Mini": (0.45, 3.60, 0, 0, 0.045),
 }
+# Codex service tiers billed at the Fast rate. Ultrafast and Flex are not modeled yet:
+# their turns stay on the model's standard row (docs/dev/pricing.md).
+CODEX_FAST_TIERS = frozenset(("priority", "fast"))
 US_MULTIPLIER = 1.1          # inference_geo "us", every token category
 WEB_SEARCH_USD = 10 / 1000   # Anthropic web search: $10 per 1,000 searches
 LONG_CONTEXT_PRICING = {"Claude Haiku 5.5": (0.50, 2.50, 0.625, 1.0, 0.05)}
@@ -670,6 +699,7 @@ def _blank_agg(source, path):
     if source == "codex":
         _codex_timing_state(agg)  # empty logs need no repeated timing backfill
         agg["parent_metadata_version"] = 1
+        agg["codex_tier_version"] = _CODEX_TIER_VERSION
     return agg
 
 
@@ -1693,7 +1723,7 @@ def _codex_effort_context(agg, payload, model, replayed=False):
             del contexts[next(iter(contexts))]
 
 
-def _codex_effort_usage(agg, dt, model, payload):
+def _codex_effort_usage(agg, dt, model, payload, row=None):
     st = agg["state"]
     identity = None
     if payload is None:
@@ -1704,9 +1734,59 @@ def _codex_effort_usage(agg, dt, model, payload):
         candidate = st.get("codex_effort_contexts", {}).get(turn)
         response = payload.get("response_id")
         identity = response if _effort_identity(response) else None
+    # the turn context names the plain model; the observation goes on the priced row
     level = candidate[1] if candidate and candidate[0] == model else None
-    _reasoning_effort_observe(agg, dt, model, level, "codex_effort_responses",
+    _reasoning_effort_observe(agg, dt, row or model, level, "codex_effort_responses",
                              identity, limit=32)
+
+
+# Codex records the service tier only in the thread settings it applies before a turn
+# (event_msg thread_settings_applied, seen from 2026-05). /fast changes it for the NEXT
+# turn: the settings event can land while the old turn is still running, so the tier is
+# bound to each turn at task_started and a usage record looks up its own turn_id. A log
+# with no settings event stays on the standard row: nothing records the tier there.
+_CODEX_TIER_VERSION = 1
+
+
+def _codex_tier_settings(agg, payload):
+    settings = payload.get("thread_settings")
+    if not isinstance(settings, dict) or "service_tier" not in settings:
+        return
+    thread, own = payload.get("thread_id"), agg.get("_session_id")
+    if isinstance(thread, str) and isinstance(own, str) and thread.lower() != own.lower():
+        return
+    tier = settings.get("service_tier")
+    agg["state"]["codex_tier"] = tier if isinstance(tier, str) else None
+
+
+def _codex_tier_turn(agg, payload):
+    st = agg["state"]
+    fast = st.get("codex_tier") in CODEX_FAST_TIERS
+    st["codex_turn_fast"] = fast
+    turn = _effort_identity(payload.get("turn_id"))
+    if turn:
+        turns = st.setdefault("codex_fast_turns", {})
+        turns.pop(turn, None)
+        turns[turn] = fast
+        while len(turns) > 32:
+            del turns[next(iter(turns))]
+
+
+def _codex_row(agg, model, payload=None):
+    """The record row for a Codex response: the model, plus FAST_SUFFIX in fast mode."""
+    base = model or "Unknown"
+    if base in ("Unknown", "codex-auto-review"):
+        return base
+    st = agg["state"]
+    turn = _effort_identity(payload.get("turn_id")) if isinstance(payload, dict) else None
+    turns = st.get("codex_fast_turns") or {}
+    if turn in turns:
+        fast = turns[turn]
+    elif "codex_turn_fast" in st:
+        fast = st["codex_turn_fast"]
+    else:                         # settings seen, but no turn started since
+        fast = st.get("codex_tier") in CODEX_FAST_TIERS
+    return base + FAST_SUFFIX if fast else base
 
 
 def _codex_usage(agg, dt, u, model, effort_payload=None):
@@ -1726,7 +1806,8 @@ def _codex_usage(agg, dt, u, model, effort_payload=None):
         return
     written = min(written, max(0, inp - cached))
     fresh = max(0, inp - cached - written)
-    r = _rec(agg, _buckets(dt)[0], model or "Unknown")
+    row = _codex_row(agg, model, effort_payload)
+    r = _rec(agg, _buckets(dt)[0], row)
     # store non-cached input in "in", cached in "cr", cache writes in "cc"/"cc5"
     r["in"] += fresh
     r["cr"] += cached
@@ -1748,7 +1829,7 @@ def _codex_usage(agg, dt, u, model, effort_payload=None):
     ce = agg["ctx"].setdefault(f"{date0}\t{b}", {"tok": 0, "n": 0})
     ce["tok"] += inp + out; ce["n"] += 1
     T = agg["totals"]
-    _turn_usage(agg, model, fresh, out, cached, written, 0)
+    _turn_usage(agg, row, fresh, out, cached, written, 0)
     # the first request's full input: the fixed cost of opening a session (not for
     # a fork, whose first request carries its parent's whole history)
     if (agg.get("open_ctx") is None and not agg.get("subagent")
@@ -1757,7 +1838,7 @@ def _codex_usage(agg, dt, u, model, effort_payload=None):
     T["in"] += fresh; T["cr"] += cached
     T["cc"] += written; T["cc5"] += written
     T["out"] += out; T["reason"] += reason; T["req"] += 1
-    _codex_effort_usage(agg, dt, model or "Unknown", effort_payload)
+    _codex_effort_usage(agg, dt, model or "Unknown", effort_payload, row)
 
 
 _EXEC_CMD = re.compile(r"""\bcmd\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`]*)`)""")
@@ -1968,6 +2049,7 @@ def _codex_compaction(agg, payload, dt):
 def parse_codex(agg, lines):
     agg["account_metadata_version"] = A.METADATA_VERSION
     agg["parent_metadata_version"] = 1
+    agg["codex_tier_version"] = _CODEX_TIER_VERSION
     _reasoning_effort_init(agg)
     cur_model = agg["state"].get("cur_model")
     project = agg["project"]
@@ -2088,6 +2170,10 @@ def parse_codex(agg, lines):
             _codex_usage(agg, dt, pl.get("usage") or {}, cur_model, pl)
         elif t == "event_msg":
             _codex_timing_completion(agg, pl)
+            if pt == "thread_settings_applied":
+                _codex_tier_settings(agg, pl)
+            elif pt == "task_started":
+                _codex_tier_turn(agg, pl)
             if pt == "patch_apply_end":
                 _codex_edit_event(agg, pl.get("changes"))
             if pt == "token_count":
@@ -2119,7 +2205,7 @@ def parse_codex(agg, lines):
                 # once per action. Its turns get tokens/cost like any other record
                 # (below), but must not inflate the human-facing prompt/message counts.
                 if dt and model != "codex-auto-review":
-                    _rec(agg, _buckets(dt)[0], model)["asst"] += 1
+                    _rec(agg, _buckets(dt)[0], _codex_row(agg, model))["asst"] += 1
                     agg["totals"]["asst"] += 1
                     _bump_time(agg, dt, 0, 1)   # heatmap msgs — else Codex never shows there
             elif pt == "user_message":
@@ -2149,7 +2235,7 @@ def parse_codex(agg, lines):
                 elif it == "AgentMessage" and dt:
                     model = cur_model or "Unknown"
                     if model != "codex-auto-review":
-                        _rec(agg, _buckets(dt)[0], model)["asst"] += 1
+                        _rec(agg, _buckets(dt)[0], _codex_row(agg, model))["asst"] += 1
                         agg["totals"]["asst"] += 1
                         _bump_time(agg, dt, 0, 1)
                 elif it == "FileChange":
@@ -2167,7 +2253,7 @@ def parse_codex(agg, lines):
                 # this used to look: web search alone was 298 calls never counted.
                 date = _buckets(dt)[0]
                 _tool(agg, date, _CODEX_BUILTIN_TOOLS[pt])
-                _rec(agg, date, cur_model or "Unknown")["tools"] += 1
+                _rec(agg, date, _codex_row(agg, cur_model))["tools"] += 1
                 _turn_tool(agg, _CODEX_BUILTIN_TOOLS[pt])
             elif pt in ("function_call", "custom_tool_call"):
                 date = _buckets(dt)[0]
@@ -2181,7 +2267,7 @@ def parse_codex(agg, lines):
                 if ns.startswith("mcp__"):
                     nm = f"{ns}__{nm}"
                 _tool(agg, date, nm)
-                _rec(agg, date, cur_model or "Unknown")["tools"] += 1
+                _rec(agg, date, _codex_row(agg, cur_model))["tools"] += 1
                 _codex_turn_tool(agg, nm, pl)
 
     _codex_timing_state(agg)
@@ -5333,6 +5419,7 @@ def _codex_stale(agg):
     records, so it must be read again in full. The plain-log branch of update_file
     holds the same conditions inline (alongside Claude's); keep the two in step."""
     return (agg.get("parent_metadata_version") != 1
+            or agg.get("codex_tier_version") != _CODEX_TIER_VERSION
             or agg.get("reasoning_effort_version") != _REASONING_EFFORT_VERSION
             or agg.get("state", {}).get("compaction_timing", {}).get("version")
             != _CODEX_COMPACTION_TIMING_VERSION
@@ -5554,6 +5641,10 @@ def update_file(agg, source, path, editor_hint, proj_map):
     if source == "codex" and agg and agg.get("parent_metadata_version") != 1:
         # Optional source identity backfill: preserve the old entry if parsing
         # fails, and never rebuild or drop archived conversations.
+        agg = None
+    if source == "codex" and agg and agg.get("codex_tier_version") != _CODEX_TIER_VERSION:
+        # Fast-tier turns move to their own "(fast)" rows: read the log again in full.
+        # The caller keeps the old entry and signature if that fails.
         agg = None
     if (source in ("claude", "claude-desktop", "codex") and agg
             and agg.get("reasoning_effort_version") != _REASONING_EFFORT_VERSION):

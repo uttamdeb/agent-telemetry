@@ -51,8 +51,21 @@ Model price notes, dated changes still to make, and the steps for a new or chang
   `microsoft/mai-code-2-flash` and the like onto the two names, and the same for
   `MAI-Code-1.1-Flash`; an unlisted MAI version keeps its own spelling and prices at $0.
 - **GPT-6.2 Astra ($8 / $40) and Sol ($2 / $10)** launched 2026-11-17 and are priced from
-  OpenAI's pricing page at the short-context rate, like 6.1; the >272K, Fast and Ultrafast
+  OpenAI's pricing page at the short-context rate, like 6.1; the >272K and Ultrafast
   rows are not modeled (Ultrafast is 3x Standard through 2027-02-28, then 6x).
+- **OpenAI's Fast tier is in `FAST_PRICING`** (Codex's `/fast`, service tier "priority";
+  OpenAI renamed priority processing to Fast mode on 2026-07-30). The rows come from the Fast
+  table on the [pricing page](https://developers.openai.com/api/docs/pricing), verified
+  2026-12-09, at the short-context rate. Most rows are 2x Standard; GPT-5.5 is 2.5x and
+  GPT-5 Mini 1.8x. Like Claude's fast rows they hold today's rate only: `price_of` never
+  dates a "(fast)" row. A Fast-rate change replaces the tuple, and usage before it
+  reprices. Ultrafast (6x; GPT-6.2 3x through 2027-02-28) and Flex (Batch rates) are not
+  separated yet, so those turns price at Standard. OpenAI can downgrade a Fast request to
+  Standard under load and bill it as Standard, but the rollout does not record the tier
+  that was actually served.
+- **GPT-5.6 Sol's $4 / $20 promotion ended after 2026-11-30.** The pricing page lists $5 /
+  $30 again, with $0.50 cached and a $6.25 30-minute write (verified 2026-12-09). The promo
+  tuple is in `PRICE_HISTORY` until 2026-11-30.
 - **Meta Muse models use the Meta Model API's Standard rates**, verified against Meta's
   [pricing page](https://dev.meta.ai/docs/pricing-rate-limits) on 2026-12-08: Spark 1.1–1.3
   $1.25/$4.25 and $0.15 cached, Wonder 1.0 $4/$20 and $0.20, Ember 1.0 $0.10/$0.50 and $0.004,
