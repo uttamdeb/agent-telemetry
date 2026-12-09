@@ -2,23 +2,50 @@
    The player keeps its own dark desk palette in both dashboard themes. */
 
 /* ---------- sidebar button: sits in the open space above the footer ---------- */
-.replay-launch{position:relative;display:flex;flex-shrink:0;align-items:center;gap:10px;width:100%;margin-top:auto;padding:11px 12px;
-  border:1px solid #6fd3ad66;border-radius:12px;background:linear-gradient(135deg,#153330,#10222a 62%,#172c25);
-  color:#e9fbf1;text-align:left;cursor:pointer;overflow:hidden;isolation:isolate;
-  box-shadow:0 0 0 1px #a8ecce14 inset,0 0 22px #8fe3c433,0 6px 18px #0004;transition:transform .16s,box-shadow .16s}
-.replay-launch:hover{transform:translateY(-1px);box-shadow:0 0 0 1px #a8ecce2c inset,0 0 30px #8fe3c466,0 8px 22px #0005}
-.replay-launch:focus-visible{outline:2px solid #a8ecce;outline-offset:3px}
-.replay-launch .ic{width:20px;height:20px;color:#a8ecce;filter:drop-shadow(0 0 6px #a8ecce99)}
+.replay-launch{--replay-glow-cycle:4.2s;position:relative;display:flex;flex-shrink:0;align-items:center;gap:10px;
+  width:100%;margin-top:auto;padding:11px 12px;border:1px solid #9cf2cba6;border-radius:12px;
+  background:linear-gradient(135deg,#194238,#122831 62%,#17372e);
+  color:#e9fbf1;text-align:left;cursor:pointer;isolation:isolate;
+  box-shadow:inset 0 1px 0 #c2ffe945,0 0 12px #7be9b850,0 5px 16px #0004;
+  transition:transform .16s,border-color .16s,box-shadow .16s}
+.replay-launch::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
+  box-shadow:0 0 2px #a5ffdbb3,0 0 16px #7cf4baa1,0 0 32px #56dfa66b;
+  opacity:.65;animation:replay-halo var(--replay-glow-cycle) ease-in-out infinite}
+.replay-launch:hover,.replay-launch:focus-visible{border-color:#c8ffe7;
+  box-shadow:inset 0 1px 0 #c2ffe967,0 0 20px #7be9b878,0 6px 18px #0005}
+.replay-launch:hover{transform:translateY(-1px)}
+.replay-launch:active{transform:translateY(0)}
+.replay-launch:focus-visible{outline:2px solid var(--text);outline-offset:3px}
+.replay-launch .ic{width:20px;height:20px;color:#b5ffdf;filter:drop-shadow(0 0 7px #a8ecceb5);
+  animation:replay-icon-beat var(--replay-glow-cycle) ease-in-out infinite}
 .replay-launch-txt{display:flex;flex-direction:column;min-width:0;line-height:1.2}
 .replay-launch-txt b{font-size:13.5px;font-weight:720;letter-spacing:-.1px}
-.replay-launch-txt small{font-size:11px;color:#a9cbbd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.replay-launch-glow{position:absolute;inset:-40%;z-index:-1;pointer-events:none;
-  background:radial-gradient(closest-side,#a8ecce30,transparent 70%);animation:replay-glow 4.8s ease-in-out infinite}
-@keyframes replay-glow{0%,100%{transform:translate(-18%,8%) scale(.9);opacity:.65}50%{transform:translate(18%,-6%) scale(1.1);opacity:1}}
+.replay-launch-txt small{font-size:11px;color:#c1dfd3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.replay-launch-glow{position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;overflow:hidden;
+  background:radial-gradient(ellipse at 15% 0%,#adf5d329,transparent 75%)}
+.replay-launch-glow::after{content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(112deg,transparent 30%,#ddfff030 50%,transparent 70%);
+  animation:replay-sheen var(--replay-glow-cycle) ease-in-out infinite}
+@keyframes replay-halo{
+  0%,100%{opacity:.35}
+  48%{opacity:1}
+}
+@keyframes replay-sheen{
+  0%,18%{transform:translateX(-100%)}
+  78%,100%{transform:translateX(100%)}
+}
+@keyframes replay-icon-beat{
+  0%,37%,62%,100%{transform:scale(1)}
+  48%{transform:scale(1.12)}
+}
 .replay-launch + .side-foot{margin-top:0}
 :root[data-theme="light"] .replay-launch,
 :root:not([data-theme]) .replay-launch{color:#e9fbf1}
-@media(prefers-reduced-motion:reduce){.replay-launch-glow{animation:none}.replay-launch{transition:none}}
+@media(prefers-reduced-motion:reduce){
+  .replay-launch::before,.replay-launch-glow::after,.replay-launch .ic{animation:none}
+  .replay-launch{transition:none}
+  .replay-launch:hover{transform:none}
+}
 .side-collapsed .replay-launch{width:40px;height:40px;padding:0;justify-content:center;border-radius:11px}
 .side-collapsed .replay-launch-txt{display:none}
 @media(max-width:900px){
@@ -64,9 +91,6 @@ html.replay-open{overflow:hidden}
 .rp-btn{padding:8px 12px;border:1px solid var(--mint);border-radius:8px;background:var(--mint);color:#143129;font-weight:720}
 .rp-coverage{margin:0 0 16px;line-height:1.6;color:var(--mid);font-size:.9rem}
 .rp-coverage strong{display:block;color:var(--ink);font-weight:710}
-.rp-note{margin:0 0 14px;padding:10px 12px;border:1px solid #ffd7a040;border-radius:9px;background:#ffd7a00f;color:#ffe3bd;font-size:.8rem;line-height:1.5}
-.rp-offer{padding:11px 12px;border:1px solid var(--edge);border-radius:10px;background:#152830b0;font-size:.8rem;line-height:1.5;color:var(--mid)}
-.rp-offer p{margin:0 0 4px}
 .rp-player{width:min(100%,clamp(258px,calc((100svh - 160px) * .5625),420px));justify-self:center}
 .rp-film{position:relative;aspect-ratio:9/16;border-radius:25px;overflow:hidden;border:2px solid #96c6b463;background:#172c2e;
   box-shadow:0 20px 65px #0008,0 0 0 5px #b2e2cb08}
@@ -110,6 +134,7 @@ html.replay-open{overflow:hidden}
 .rp-status .rp-link[hidden]{display:none}
 .rp-all{margin:15px 0 0;border-top:1px solid var(--edge)}
 .rp-all summary{cursor:pointer;padding:11px 0;font-size:.84rem;font-weight:710}
+.rp-all .rp-link[hidden]{display:none}
 .rp-chapters{max-height:min(230px,28vh);overflow-y:auto;scrollbar-width:thin;list-style:none;padding:1px 4px 1px 1px;margin:0 0 13px;display:grid;gap:4px}
 .rp-chapters li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border:1px solid #83ac9f36;border-radius:8px}
 .rp-chapters li.current{background:#83c3af26;border-color:#7eb39e67}
@@ -165,7 +190,7 @@ html.replay-open{overflow:hidden}
 .replay-shell[data-making="true"] .rp-tap,.replay-shell[data-rendering="true"] .rp-overlay,
 .replay-shell[data-rendering="true"] .rp-tap{display:none}
 .replay-shell[data-making="true"] .rp-toolbar,.replay-shell[data-making="true"] .rp-side,
-.replay-shell[data-making="true"] .rp-offer,.replay-shell[data-making="true"] .rp-name{opacity:.38;transition:opacity .3s}
+.replay-shell[data-making="true"] .rp-name{opacity:.38;transition:opacity .3s}
 .replay-shell[data-rendering="true"] .rp-toolbar{opacity:.38}
 .rp-fresh{display:block;color:#8fd9b9;font-size:.82rem}
 .rp-fresh:empty{display:none}
@@ -246,8 +271,6 @@ html.replay-open{overflow:hidden}
   .rp-player{order:3}
   .rp-side{order:4;justify-self:auto}
   .rp-coverage{order:5;margin:0}
-  .rp-note{order:6;margin:0}
-  .rp-offer{order:7}
   .rp-player{width:min(100%,390px,max(240px,calc((100svh - 220px) * .5625)))}
   .rp-film{border-radius:20px}
   .rp-share-head{grid-template-columns:minmax(0,1fr) auto;gap:7px 10px;padding:10px}
