@@ -84,6 +84,24 @@ class CopilotSDKTests(unittest.TestCase):
                 os.utime(self.path, ns=(before + 1_000_000_000, before + 1_000_000_000))
         return P.update_file(previous, "copilot", str(self.path), "Copilot SDK", {})
 
+    def test_an_entry_read_before_a_model_got_its_name_is_read_once_more(self):
+        # Meta Muse (2026-12-08): a session read by an older version kept the raw id, and the
+        # same model showed under two names beside the sessions read after the upgrade.
+        self.MODEL = "muse-ember-1.1"
+        self.turn(1, model="muse-ember-1.1")
+        self.events.append(self.receipt("call1", 2))
+        current = self.parse()
+        self.assertEqual(current["sessions"][0]["models"], ["Muse Ember 1.1"])
+        old = json.loads(json.dumps(current).replace("Muse Ember 1.1", "muse-ember-1.1"))
+        del old["model_names_version"]
+        again = self.parse(old, write=False)
+        self.assertEqual(again["sessions"][0]["models"], ["Muse Ember 1.1"])
+        self.assertNotIn("muse-ember-1.1", json.dumps(again["records"]))
+        self.assertEqual(again["totals"], current["totals"])
+        self.assertEqual(again["model_names_version"], P._MODEL_NAMES_VERSION)
+        # Once marked, an unchanged session is not read again.
+        self.assertIs(self.parse(again, write=False), again)
+
     def test_discovery_and_exact_host_totals_not_context_or_last_call(self):
         self.turn(1)
         con = self.store()

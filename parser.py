@@ -655,6 +655,7 @@ def _blank_agg(source, path):
         "size": 0,
         "mtime": 0.0,
         "offset": 0,           # bytes parsed (jsonl only)
+        "model_names_version": _MODEL_NAMES_VERSION,
         "records": {},          # "date\tmodel" -> token/count dict
         "tools": {},
         # date\tskill -> tokens attributed to a Skill (Claude Code's attributionSkill)
@@ -1746,6 +1747,12 @@ def _codex_effort_usage(agg, dt, model, payload, row=None):
 # bound to each turn at task_started and a usage record looks up its own turn_id. A log
 # with no settings event stays on the standard row: nothing records the tier there.
 _CODEX_TIER_VERSION = 1
+
+# Raw model ids that _canonicalize learned to name later (Meta Muse, 2026-12-08: "muse-ember-1.1"
+# is "Muse Ember 1.1") stay raw in entries parsed before, so one model showed under two names.
+# Entries from these sources without this marker are read once more; bump it when the names change.
+_MODEL_NAMES_VERSION = 1
+_NAMED_SOURCES = ("copilot", "opencode", "cursor", "hermes", "openclaw")
 
 
 def _codex_tier_settings(agg, payload):
@@ -5475,6 +5482,15 @@ def update_file(agg, source, path, editor_hint, proj_map):
         return agg
     size, mtime = st.st_size, st.st_mtime
     kept_seen = (agg.get("_retained") or {}).get("seen") if isinstance(agg, dict) else None
+    if (isinstance(agg, dict) and source in _NAMED_SOURCES
+            and agg.get("model_names_version") != _MODEL_NAMES_VERSION):
+        if source == "copilot" and path.endswith(".jsonl") and _leaf(path) != "events.jsonl":
+            agg = None        # an appended chat log: read it again from the start
+        else:
+            # A copy without its signature is read whole again; what a parser carries over
+            # from the previous entry (Cursor's history, a title) stays. The caller still
+            # holds the original, so a failed read leaves it as it was.
+            agg = {**agg, "_sig": None, "size": -1, "mtime": -1}
 
     if source == "codex" and is_zstd_path(path):
         return _update_codex_compressed(agg, path, st)
