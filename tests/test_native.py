@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import install
 import native as N
 import dashboard as D
-from windows.monitor import Monitor, import_ledger, login_enabled, toggle_login
+from windows.monitor import APP_VERSION, Monitor, build_version, import_ledger, login_enabled, toggle_login
 
 
 class NativeTests(unittest.TestCase):
@@ -419,6 +419,29 @@ class MonitorTests(unittest.TestCase):
             self.assertIsNone(monitor._probe())
         finally:
             busy.close()
+
+    def test_exe_backend_reports_the_build_version_beta_included(self):
+        # A beta EXE that said only "2.3.7" counted as the finished release: never offered later 2.3.7 builds.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertEqual(build_version(root), APP_VERSION)  # source install: no BUILD-INFO
+            for written, expected in (("2.3.7-beta.2", "2.3.7-beta.2"), ("2.3.8", "2.3.8"),
+                                      ("v2.3.7-beta.2", APP_VERSION), ("2.3.7; rm", APP_VERSION),
+                                      (7, APP_VERSION)):
+                (root / "BUILD-INFO.json").write_text(json.dumps({"version": written}), encoding="utf-8")
+                self.assertEqual(build_version(root), expected, written)
+            (root / "BUILD-INFO.json").write_text("{not json", encoding="utf-8")
+            self.assertEqual(build_version(root), APP_VERSION)
+            (root / "BUILD-INFO.json").write_text(json.dumps({"version": "2.3.7-beta.2"}), encoding="utf-8")
+            monitor = Monitor(root, root / "data", sys.executable)
+            monitor.requested.set()
+            health = {"ready": True, "service": "agent-telemetry", "pid": 123}
+            with patch.object(monitor, "_probe", side_effect=[None, health]), \
+                 patch.object(monitor, "refresh"), patch("subprocess.Popen") as child, patch("time.sleep"):
+                child.return_value.pid = 123
+                child.return_value.poll.return_value = None
+                self.assertTrue(monitor.start())
+            self.assertEqual(child.call_args.kwargs["env"]["AGENT_TELEMETRY_VERSION"], "2.3.7-beta.2")
 
     def test_start_keeps_waiting_through_a_health_timeout(self):
         from unittest.mock import Mock

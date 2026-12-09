@@ -456,7 +456,7 @@ class UpdateChannelTests(unittest.TestCase):
         self.assertFalse(result["ahead_of_stable"])
 
     def test_a_bare_version_newer_than_stable_is_a_beta_build_and_a_stable_one_never_lists(self):
-        # The Windows installer and the editor's backend report a bare version, beta or not.
+        # The editor's backend and the Python package report a bare version, beta or not.
         missing = lambda: urllib.error.HTTPError("x", 404, "missing", {}, io.BytesIO(b""))
         # The latest stable release, its own notes under both tag spellings (none: it is a beta), the listing.
         urls, _, _ = self.api(_release("v2.3.0"), missing(), missing(), [self.beta("v2.3.8-beta.1"), _release("v2.3.0")])
@@ -472,6 +472,24 @@ class UpdateChannelTests(unittest.TestCase):
         self.assertEqual(result["channel"], "stable")
         self.assertTrue(result["update_available"])
         self.assertEqual(result["latest"]["tag"], "v2.3.1")
+
+    def test_a_windows_beta_is_offered_its_later_betas_and_then_its_release(self):
+        # The Windows EXE reports its tag without the "v" (BUILD-INFO.json). Reporting a bare 2.3.7, its
+        # beta 2 counted as the finished release and was offered neither 2.3.7 beta 3 nor 2.3.7.
+        urls, _, _ = self.api(_release("v2.3.0"), [self.beta("v2.3.7-beta.3"), self.beta("v2.3.7-beta.2"), _release("v2.3.0")])
+        result = self.packaged("2.3.7-beta.2").check()
+        self.assertEqual(urls[-1], RN._API_ROOT + "/releases?per_page=10")
+        self.assertEqual((result["channel"], result["running_version"]), ("beta", "2.3.7-beta.2"))
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["latest"]["tag"], "v2.3.7-beta.3")
+
+        self.api(_release("v2.3.7"), [_release("v2.3.7"), self.beta("v2.3.7-beta.3")])
+        result = self.packaged("2.3.7-beta.2").check()
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["latest"]["tag"], "v2.3.7")
+
+        self.api(_release("v2.3.7"), _release("v2.3.7"))
+        self.assertFalse(self.packaged("2.3.7").check()["update_available"])
 
     def test_on_beta_a_newer_stable_release_wins_and_a_failed_listing_keeps_the_stable_answer(self):
         RN.set_channel("beta")

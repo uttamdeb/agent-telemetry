@@ -58,6 +58,15 @@ def main():
         )
         subprocess.run([str(python), "-c", cache_probe],
                        env=environment, check=True, timeout=30)
+        # The backend the tray starts must report this build's own version, beta included, or the update check
+        # treats a beta as the finished release. Tags before build_version() existed report the bare number.
+        version_probe = (
+            "import windows.monitor as m; "
+            f"assert not hasattr(m, 'build_version') or m.build_version({str(app)!r}) == {args.expected_version!r}, "
+            "getattr(m, 'build_version', str)(" + repr(str(app)) + ")"
+        )
+        subprocess.run([str(python), "-c", version_probe],
+                       env=environment, check=True, timeout=30)
         subprocess.run([str(python), str(entry), "--self-test"],
                        env=environment, check=True, timeout=30)
         assert not (support / "tray-settings.json").exists(), "Install enabled a persistent startup option."

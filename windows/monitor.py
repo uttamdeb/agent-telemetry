@@ -3,6 +3,7 @@ import datetime
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import threading
@@ -10,6 +11,24 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+
+
+# A source install (install.py) reports this release's number; the version bump keeps it current.
+APP_VERSION = "2.3.7"
+_BUILD_VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:-beta\.\d+)?")
+
+
+def build_version(root):
+    """The EXE's own version, beta included ("2.3.7-beta.2"), from the BUILD-INFO.json its build wrote.
+
+    The update check orders 2.3.7-beta.2 below 2.3.7, so a beta reporting the bare number counted as the
+    finished release and was never offered that version's later betas or its stable release."""
+    try:
+        info = json.loads((Path(root) / "BUILD-INFO.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return APP_VERSION  # a source install has none
+    version = info.get("version") if isinstance(info, dict) else None
+    return version if isinstance(version, str) and _BUILD_VERSION_RE.fullmatch(version) else APP_VERSION
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -42,6 +61,7 @@ class Monitor:
     def __init__(self, root, data_dir, python, interval=15, url="http://127.0.0.1:7878"):
         self.root, self.data_dir = Path(root), Path(data_dir)
         self.python, self.interval, self.url = str(python), interval, url
+        self.version = build_version(self.root)
         self.process = None
         self.token = None
         self.requested = threading.Event()
@@ -235,7 +255,7 @@ class Monitor:
                 self.data_dir.mkdir(parents=True, exist_ok=True)
                 self.token = secrets.token_urlsafe(32)
                 environment = dict(os.environ, AGENT_TELEMETRY_CONTROL_TOKEN=self.token,
-                                   AGENT_TELEMETRY_VERSION="2.3.7", PYTHONDONTWRITEBYTECODE="1")
+                                   AGENT_TELEMETRY_VERSION=self.version, PYTHONDONTWRITEBYTECODE="1")
                 # Child parser diagnostics remain available locally, never in a release.
                 with open(self.data_dir / "server.log", "ab") as log:
                     self.process = subprocess.Popen([self.python, str(self.root / "dashboard.py"),
