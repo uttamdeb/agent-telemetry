@@ -503,85 +503,100 @@ async function canExport() {
 }
 
 /* Encode `frames` frames drawn by draw(canvas, frameIndex) plus `audio` into an MP4.
-   onProgress(fraction). Returns an array of Uint8Array parts. */
-async function encodeMp4({canvas, frames, fps, draw, audio, onProgress, signal, bitrate}) {
+   onProgress(fraction). `audioConfig` is pickAudioConfig()'s answer when the caller
+   already asked (undefined: ask here). Returns {parts, sound, soundError}: the MP4 as
+   an array of Uint8Array parts, whether it carries the soundtrack, and why not when
+   the audio encoder failed (the video is still worth keeping). Both encoders are
+   closed however it ends: done, cancelled or failed. */
+async function encodeMp4({canvas, frames, fps, draw, audio, audioConfig, onProgress, signal, bitrate}) {
   const width = canvas.width, height = canvas.height;
   const vConfig = await pickVideoConfig(width, height, fps, bitrate || BITRATE);
   if (!vConfig) throw new Error("This browser can't encode H.264 video. Use Chrome, Edge or Safari.");
-  const aConfig = audio ? await pickAudioConfig() : null;
-  let failure = null, vDescription = null, aDescription = null;
+  const aConfig = !audio ? null : audioConfig === undefined ? await pickAudioConfig() : audioConfig;
+  let failure = null, audioFailure = null, vDescription = null, aDescription = null;
   const v = [], a = [];
-  const venc = new VideoEncoder({
-    output: (chunk, meta) => {
-      if (meta && meta.decoderConfig && meta.decoderConfig.description && !vDescription)
-        vDescription = bytesOf(meta.decoderConfig.description);
-      const data = new Uint8Array(chunk.byteLength);
-      chunk.copyTo(data);
-      v.push({data, frame: Math.round(chunk.timestamp * fps / 1e6), key: chunk.type === "key"});
-    },
-    error: e => { failure = failure || e; },
-  });
-  venc.configure(vConfig);
-  let aenc = null;
-  if (aConfig) {
-    aenc = new AudioEncoder({
+  let venc = null, aenc = null;
+  const close = enc => { try { if (enc && enc.state !== "closed") enc.close(); } catch (e) { /* already gone */ } };
+  try {
+    venc = new VideoEncoder({
       output: (chunk, meta) => {
-        if (meta && meta.decoderConfig && meta.decoderConfig.description && !aDescription)
-          aDescription = bytesOf(meta.decoderConfig.description);
+        if (meta && meta.decoderConfig && meta.decoderConfig.description && !vDescription)
+          vDescription = bytesOf(meta.decoderConfig.description);
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
-        a.push({data, duration: chunk.duration, timestamp: chunk.timestamp});
+        v.push({data, frame: Math.round(chunk.timestamp * fps / 1e6), key: chunk.type === "key"});
       },
       error: e => { failure = failure || e; },
     });
-    aenc.configure(aConfig);
-    const block = 4800, total = audio.left.length;
-    for (let at = 0; at < total; at += block) {
-      const count = Math.min(block, total - at), planar = new Float32Array(count * 2);
-      planar.set(audio.left.subarray(at, at + count), 0);
-      planar.set(audio.right.subarray(at, at + count), count);
-      const data = new AudioData({format: "f32-planar", sampleRate: audio.rate, numberOfFrames: count,
-                                  numberOfChannels: 2, timestamp: Math.round(at * 1e6 / audio.rate), data: planar});
-      aenc.encode(data);
-      data.close();
+    venc.configure(vConfig);
+    if (aConfig) {
+      try {
+        aenc = new AudioEncoder({
+          output: (chunk, meta) => {
+            if (meta && meta.decoderConfig && meta.decoderConfig.description && !aDescription)
+              aDescription = bytesOf(meta.decoderConfig.description);
+            const data = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(data);
+            a.push({data, duration: chunk.duration, timestamp: chunk.timestamp});
+          },
+          error: e => { audioFailure = audioFailure || e; },
+        });
+        aenc.configure(aConfig);
+        const block = 4800, total = audio.left.length;
+        for (let at = 0; at < total && !audioFailure; at += block) {
+          const count = Math.min(block, total - at), planar = new Float32Array(count * 2);
+          planar.set(audio.left.subarray(at, at + count), 0);
+          planar.set(audio.right.subarray(at, at + count), count);
+          const data = new AudioData({format: "f32-planar", sampleRate: audio.rate, numberOfFrames: count,
+                                      numberOfChannels: 2, timestamp: Math.round(at * 1e6 / audio.rate), data: planar});
+          try { aenc.encode(data); } finally { data.close(); }
+        }
+      } catch (e) {
+        audioFailure = audioFailure || e;
+      }
     }
-  }
-  const gop = fps * 2;
-  for (let i = 0; i < frames; i++) {
+    const gop = fps * 2;
+    for (let i = 0; i < frames; i++) {
+      if (signal && signal.aborted) throw new DOMException("Cancelled", "AbortError");
+      if (failure) throw failure;
+      draw(canvas, i);
+      const frame = new VideoFrame(canvas, {timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps)});
+      try { venc.encode(frame, {keyFrame: i % gop === 0}); } finally { frame.close(); }
+      while (venc.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 4));
+      if (i % 6 === 5) {
+        if (onProgress) onProgress((i + 1) / frames);
+        await new Promise(r => setTimeout(r, 0));
+      }
+    }
     if (signal && signal.aborted) throw new DOMException("Cancelled", "AbortError");
-    if (failure) throw failure;
-    draw(canvas, i);
-    const frame = new VideoFrame(canvas, {timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps)});
-    venc.encode(frame, {keyFrame: i % gop === 0});
-    frame.close();
-    while (venc.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 4));
-    if (i % 6 === 5) {
-      if (onProgress) onProgress((i + 1) / frames);
-      await new Promise(r => setTimeout(r, 0));
+    await venc.flush();
+    if (aenc && !audioFailure) {
+      try { await aenc.flush(); } catch (e) { audioFailure = audioFailure || e; }
     }
+  } finally {
+    close(venc);
+    close(aenc);
   }
-  await venc.flush();
-  if (aenc) await aenc.flush();
-  venc.close();
-  if (aenc) aenc.close();
   if (failure) throw failure;
   if (!vDescription) throw new Error("The video encoder gave no stream description.");
+  const sound = Boolean(aenc && !audioFailure && a.length);
   const opus = aConfig && aConfig.codec === "opus";
   let delay;
-  if (aenc && a.length && !opus) {
+  if (sound && !opus) {
     const measured = await measureAudioDelay(aConfig);
     delay = measured === null ? AAC_PRIMING : measured;
   }
   const writer = new Mp4Writer({width, height, fps, video: {codec: vConfig.codec, description: vDescription},
-    audio: aenc && a.length ? {codec: opus ? "opus" : "mp4a.40.2",
-                               description: opus ? aDescription : audioSpecificConfig(aDescription) || new Uint8Array([0x11, 0x90]),
-                               rate: RATE, channels: 2, bitrate: aConfig.bitrate,
-                               delay, length: audio.left.length} : null});
+    audio: sound ? {codec: opus ? "opus" : "mp4a.40.2",
+                    description: opus ? aDescription : audioSpecificConfig(aDescription) || new Uint8Array([0x11, 0x90]),
+                    rate: RATE, channels: 2, bitrate: aConfig.bitrate,
+                    delay, length: audio.left.length} : null});
   v.forEach(s => writer.addVideo(s.data, s.frame, s.key));
-  const frameSize = aConfig && aConfig.codec === "opus" ? 960 : 1024;
+  const frameSize = opus ? 960 : 1024;
   a.forEach(s => writer.addAudio(s.data, s.duration ? Math.round(s.duration * RATE / 1e6) : frameSize));
   if (onProgress) onProgress(1);
-  return writer.finish();
+  return {parts: writer.finish(), sound,
+          soundError: audioFailure ? String(audioFailure.message || audioFailure.name || "audio encoder error") : null};
 }
 
 const api = {RATE, pyRound, synthesize, excerpt, Mp4Writer, crc32, zip, canExport, encodeMp4,

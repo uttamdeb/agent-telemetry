@@ -396,15 +396,20 @@ async function exportVideo(index) {
   const label = whole ? "the full Replay" : `“${first.title}”`;
   try {
     if (!(await Md.canExport())) throw new Error("This browser can't make MP4 video. Open the dashboard in Chrome, Edge or Safari to save it.");
+    // Ask about sound first: without an audio encoder there is no soundtrack to make.
+    const audioConfig = await Md.pickAudioConfig();
     setStatus(`Rendering ${label}…`, 0, true);
-    const score = ensureScore();
-    const audio = whole ? score : Md.excerpt(score, first.start, first.seconds);
+    let audio = null;
+    if (audioConfig) {
+      const score = ensureScore();
+      audio = whole ? score : Md.excerpt(score, first.start, first.seconds);
+    }
     const canvas = document.createElement("canvas");
     canvas.width = Sc.W; canvas.height = Sc.H;
     const ctx = canvas.getContext("2d", {alpha: false});
     const frames = Math.round(seconds * FPS), o = opts();
-    const parts = await Md.encodeMp4({
-      canvas, frames, fps: FPS, audio, signal: controller.signal,
+    const {parts, sound, soundError} = await Md.encodeMp4({
+      canvas, frames, fps: FPS, audio, audioConfig, signal: controller.signal,
       draw: (cv, i) => {
         const t = i / FPS + (whole ? 0 : first.start);
         const k = chapterAt(Math.min(t, R.tl.seconds - 0.0001)), c = R.tl.chapters[k];
@@ -413,7 +418,10 @@ async function exportVideo(index) {
       onProgress: f => setStatus(`Rendering ${label}… ${Math.floor(f * 100)}%`, f, true),
     });
     setStatus("Saving…", 1, false);
-    setStatus(await save(name, new Blob(parts, {type: "video/mp4"})));
+    const saved = await save(name, new Blob(parts, {type: "video/mp4"}));
+    setStatus(sound ? saved : saved + (soundError
+      ? " It has no sound: the soundtrack couldn't be encoded (" + soundError + ")."
+      : " It has no sound: this browser can't encode audio. Chrome, Edge or Safari can."));
   } catch (e) {
     setStatus(e.name === "AbortError" ? "Cancelled." : "Couldn't save the video: " + e.message);
   } finally {

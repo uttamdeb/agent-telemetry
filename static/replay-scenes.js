@@ -647,21 +647,35 @@ function drawCounter(ctx, frame, total, ink) {
     else stillLine(ctx, shortened, compactSize, ink);
   }
 }
+/* How sure the token total is: a floor when a tool didn't record every token and
+   the rest was measured, an estimate when some came from text length, and a partial
+   estimate when both (with estimates in it, it is no longer a floor). */
+function tokenBasis(p) {
+  const c = p.token_coverage || {};
+  if (c.complete !== false) return {floor: false, estimated: false};
+  return {floor: (c.missing_tools || []).length > 0, estimated: (c.estimated_tools || []).length > 0};
+}
+function tokenLabel(p) {
+  const {floor, estimated} = tokenBasis(p);
+  return floor && estimated ? "tokens · partial estimate" : floor ? "tokens, at least"
+    : estimated ? "tokens, estimated" : "tokens";
+}
 function coverageNote(p) {
   const c = p.token_coverage || {};
   if (c.complete !== false) return "";
   const missing = c.missing_tools || [], estimated = c.estimated_tools || [];
   const list = names => names.length > 2 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join(" and ");
+  const guessed = `${list(estimated)} tokens are estimated from text length`;
+  if (missing.length && estimated.length) return `${list(missing)} didn't record every token, and ${guessed}.`;
   if (missing.length) return `${list(missing)} didn't record every token, so this is a floor.`;
-  return `Includes ${list(estimated)} tokens estimated from text length.`;
+  return `An estimate: ${guessed}.`;
 }
 function tokens(ctx, t, p) {
   const frame = Math.round(t * TIMING_FPS * 1e6) / 1e6;
   fadeText(ctx, t, .12, 90, 353, "It all adds up.", 124, WHITE, NIGHT, "black", 905);
   drawCounter(ctx, frame, p.tokens, MINT);
-  const partial = (p.token_coverage || {}).complete === false && ((p.token_coverage || {}).missing_tools || []).length;
   if (frame >= TC.EXACT) {
-    txt(ctx, W / 2, 1047, partial ? "tokens, at least" : "tokens", 71, WHITE, "black", "mt");
+    txt(ctx, W / 2, 1047, tokenLabel(p), 71, WHITE, "black", "mt", 905);
     if (p.cache_reads) txt(ctx, W / 2, 1150, "includes cache reads", 34, MUTED, "bold", "mt");
   }
   const comparison = ease(t, 3.96, 4.65);
@@ -769,17 +783,19 @@ function postcardStats(p) {
   return values;
 }
 function tokenDetail(p) {
-  const partial = (p.token_coverage || {}).complete === false && ((p.token_coverage || {}).missing_tools || []).length;
+  const {floor, estimated} = tokenBasis(p);
   const bits = [];
-  if (partial) bits.push("At least");
-  if (p.cache_reads) bits.push(partial ? "includes cache reads" : "Includes cache reads");
+  if (floor && estimated) bits.push("Partial estimate");
+  else if (floor) bits.push("At least");
+  else if (estimated) bits.push("Estimated");
+  if (p.cache_reads) bits.push(bits.length ? "includes cache reads" : "Includes cache reads");
   return bits.join(" · ");
 }
 function postcardStat(ctx, x, y, width, height, label, value, color, detail) {
   stationery(ctx, x, y, width, height, color);
   mono(ctx, x + 26, y + 31, label, 25, INK);
   txt(ctx, x + 23, y + (height < 300 ? 73 : 111), value, height < 300 ? 135 : 153, INK, "big", "lt", width - 52);
-  if (detail) txt(ctx, x + 26, y + height - 45, detail, 25, INK, "bold", "lt", width - 52);
+  if (detail) detailLine(ctx, x + 26, y + height - 45, detail, 25, INK, width - 52);
 }
 function bento(ctx, t, p, o) {
   const name = !o.sharing && o.name ? o.name : "";
@@ -870,8 +886,7 @@ function timeline(p) {
 
 /* What each chapter says, for screen readers and the chapter list. */
 function narration(key, p, o = {}) {
-  const c = p.token_coverage || {};
-  const floor = c.complete === false && (c.missing_tools || []).length;
+  const {floor, estimated} = tokenBasis(p);
   if (key === "welcome") return `Replay ${p.year || 2026}. Recorded activity from ${coverage(p)}.`;
   if (key === "days") {
     const n = p.dates.length, devices = p.devices > 1 ? `across ${p.devices} devices` : "on one device";
@@ -900,7 +915,8 @@ function narration(key, p, o = {}) {
     const short = compact(p.tokens), [title, detail] = tokenComparison(p.tokens);
     const folding = short !== comma(p.tokens) ? ` The total folds into ${short}.` : "";
     const note2 = coverageNote(p);
-    return `The counter climbs to ${floor ? "at least " : ""}${comma(p.tokens)} tokens${p.cache_reads ? ", including cache reads" : ""}.${folding} ${title} at English text length. ${detail}.${note2 ? " " + note2 : ""}`;
+    const basis = floor && estimated ? "" : floor ? "at least " : estimated ? "an estimated " : "";
+    return `The counter climbs to ${basis}${comma(p.tokens)} tokens${floor && estimated ? ", a partial estimate" : ""}${p.cache_reads ? ", including cache reads" : ""}.${folding} ${title} at English text length. ${detail}.${note2 ? " " + note2 : ""}`;
   }
   if (key === "active_time") {
     const [d, rest] = splitActiveTime(p.active_seconds);
@@ -982,13 +998,22 @@ function shareStats(p) {
   if (!supporting.length && p.tools.length) supporting.push(["Go-to tool", p.tools[0].label, CARD.PEACH, ""]);
   return [primary, supporting];
 }
+/* A "first · second · third" note in a small box: drop trailing parts until what is
+   left reads at nearly full size, rather than shrinking every part to a speck. The
+   first part (how sure a total is) always stays. */
+function detailLine(ctx, x, y, detail, size, color, fit) {
+  let parts = String(detail).split(" · ");
+  setFont(ctx, "bold", size);
+  while (parts.length > 1 && metrics(ctx, parts.join(" · ")).width > fit / 0.85) parts = parts.slice(0, -1);
+  txt(ctx, x, y, parts.join(" · "), size, color, "bold", "lt", fit);
+}
 function statTile(ctx, x, y, width, height, stat, large) {
   const [label, value, color, detail] = stat;
   cardPaper(ctx, x, y, width, height, color);
   const pad = large ? 37 : 22;
   txt(ctx, x + pad, y + (large ? 36 : 25), label.toUpperCase(), large ? 27 : 22, CARD.INK, "mono", "lt", width - 2 * pad);
   txt(ctx, x + pad - 4, y + height * (large ? .34 : .39), value, Math.min(Math.round(height * (large ? .60 : .54)), 260), CARD.INK, "big", "lt", width - 2 * pad);
-  if (detail) txt(ctx, x + pad, y + height - 34, detail, 21, CARD.INK, "bold", "lt", width - 2 * pad);
+  if (detail) detailLine(ctx, x + pad, y + height - 34, detail, 21, CARD.INK, width - 2 * pad);
 }
 function drawCard(ctx, p, layoutName) {
   const L = LAYOUTS[layoutName];
@@ -1019,7 +1044,7 @@ function drawCard(ctx, p, layoutName) {
 }
 
 const api = {W, H, SCENES, LAYOUTS, draw, drawSlide, drawCard, timeline, narration, countBeats, tokenComparison,
-             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, tokenDetail, postcardStats,
+             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, tokenDetail, tokenLabel, tokenBasis, postcardStats,
              TOKEN_CUES, TIMING_FPS, fontOf, shortName, graphScale,
              setCanvasFactory: f => { canvasFactory = f; }};
 root.ReplayScenes = api;

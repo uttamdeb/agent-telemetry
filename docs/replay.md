@@ -41,9 +41,17 @@ hashes; full paths never leave the server.
 
 A row is a floor when its tool didn't record every token: Cursor/Antigravity rows whose
 availability is partial or unavailable, and any assistant/request row with no tokens. Copilot
-rows whose exact subset is smaller than the total are estimates. When either happens the
-film says "tokens, at least", the cards say "At least", and the tokens chapter adds an ink
-note naming the tools. Nothing is invented to fill the gap.
+rows whose exact subset is smaller than the total are estimates. The film, cards and
+narration say how sure the total is:
+
+| Rows | Film | Cards |
+|---|---|---|
+| some missing, the rest measured | "tokens, at least" | "At least" |
+| some estimated | "tokens, estimated" | "Estimated" |
+| both | "tokens · partial estimate" (no longer a floor) | "Partial estimate" |
+
+The tokens chapter adds an ink note naming the tools. Nothing is invented to fill the gap.
+A card's note keeps its first part when the tile is too narrow for "· includes cache reads".
 
 ## Please and thank you
 
@@ -87,7 +95,10 @@ clocks motion from the `AudioContext`, so picture and music stay locked.
   Apple's 2112 when that isn't possible) and AAC carries a `roll` sample group. Without the
   roll group AVFoundation trims the priming twice and the music runs 44 ms early. Safari's
   `AudioEncoder` hands over Apple's whole ES-descriptor cookie; `audioSpecificConfig()`
-  takes the config out of it.
+  takes the config out of it. Audio support is asked before rendering: with no AAC or Opus
+  encoder, or when the audio encoder fails, the video is still saved, and the status says it
+  has no sound and why. Both encoders are closed however an export ends (saved, cancelled,
+  or failed), so a cancelled export never holds a hardware encoder.
 - **PNGs and ZIP:** each chapter's settled frame on the lit desk with the small
   "AgentTelemetry · Recaps 2026" mark; summary cards at 1080×1920, 1080×1080 and 1200×630.
   The ZIP is stored (PNGs are already compressed) with UTF-8 names.

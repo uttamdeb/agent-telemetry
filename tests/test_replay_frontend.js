@@ -110,7 +110,30 @@ function longNames() {
       assert(said && !/undefined|NaN|null|\[object/.test(said), `${c.key}: ${said}`);
     }
   }
-  assert(/floor|at least/i.test(Sc.coverageNote(rich())), 'partial coverage is called a floor');
+  // A floor only when what is there was measured; estimated rows make it an estimate.
+  const cover = (missing, estimated) => Object.assign(rich(), {token_coverage: {complete: !missing.length && !estimated.length,
+    missing_tools: missing, missing_days: missing.length, estimated_tools: estimated, days_with_tokens: 200}});
+  const floorOnly = cover(['Cursor'], []), estOnly = cover([], ['Copilot']), both = cover(['Cursor'], ['Copilot']), full = cover([], []);
+  assert.strictEqual(Sc.tokenLabel(floorOnly), 'tokens, at least');
+  assert.strictEqual(Sc.tokenLabel(estOnly), 'tokens, estimated');
+  assert.strictEqual(Sc.tokenLabel(both), 'tokens · partial estimate');
+  assert.strictEqual(Sc.tokenLabel(full), 'tokens');
+  assert(/so this is a floor/.test(Sc.coverageNote(floorOnly)));
+  assert(/estimated from text length/.test(Sc.coverageNote(estOnly)) && !/floor/.test(Sc.coverageNote(estOnly)));
+  assert(/didn't record every token, and Copilot tokens are estimated/.test(Sc.coverageNote(both)) && !/floor/.test(Sc.coverageNote(both)));
+  assert.strictEqual(Sc.coverageNote(full), '');
+  assert(/^At least/.test(Sc.tokenDetail(floorOnly)) && /^Estimated/.test(Sc.tokenDetail(estOnly)) && /^Partial estimate/.test(Sc.tokenDetail(both)));
+  assert(/climbs to at least /.test(Sc.narration('tokens', floorOnly)) && /climbs to an estimated /.test(Sc.narration('tokens', estOnly))
+         && /tokens, a partial estimate/.test(Sc.narration('tokens', both)) && !/at least|estimate/.test(Sc.narration('tokens', full).split('.')[0]));
+  for (const [q, word] of [[floorOnly, 'At least'], [estOnly, 'Estimated'], [both, 'Partial estimate']]) {
+    const card = fakeCanvas(1080, 1920);
+    Sc.drawCard(card.getContext('2d'), q, 'portrait');
+    assert(card.getContext('2d').texts.join(' ').includes(word), `the card says "${word}"`);
+    const film = fakeCanvas(Sc.W, Sc.H), fctx = film.getContext('2d');
+    fctx.__scale = 1;
+    Sc.draw(fctx, 'tokens', 6, q, {});
+    assert(fctx.texts.includes(Sc.tokenLabel(q)), `the token chapter says "${Sc.tokenLabel(q)}"`);
+  }
   assert(Sc.narration('project', rich(), {}).includes('tenten-ai-service'), 'actual project names');
 }
 
@@ -136,7 +159,8 @@ for (const [label, p] of [['rich', rich()], ['sparse', sparse()], ['long', longN
     Sc.drawCard(card.getContext('2d'), p, layout);
     const texts = card.getContext('2d').texts.join(' ');
     assert(!/undefined|NaN/.test(texts), `${label} ${layout} card`);
-    if (p.token_coverage && !p.token_coverage.complete && p.tokens) assert(/At least/.test(texts), 'cards keep the floor note');
+    if (p.token_coverage && !p.token_coverage.complete && p.tokens)
+      assert(/At least|Estimated|Partial estimate/.test(texts), 'cards say how sure the token total is');
   }
 }
 {
@@ -230,4 +254,84 @@ function boxes(buf, start = 0, end = buf.length, out = [], depth = 0, parent = '
   assert.strictEqual(file.readUInt32LE(dir + 16), Md.crc32(data), 'central directory carries the CRC');
 }
 
-console.log('replay frontend: ok');
+/* ------------------------------------------------------------ encodeMp4 with stubbed WebCodecs */
+// Node has no WebCodecs: these stand-ins record what the exporter asks of the browser.
+function webcodecs({audio = 'ok'} = {}) {
+  const log = {video: {configure: 0, close: 0}, audio: {configure: 0, close: 0, encode: 0}};
+  class Encoder {
+    constructor(kind, init) { this.kind = kind; this.init = init; this.state = 'unconfigured'; this.encodeQueueSize = 0; this.n = 0; }
+    configure() { log[this.kind].configure++; this.state = 'configured'; }
+    async flush() {}
+    close() { log[this.kind].close++; this.state = 'closed'; }
+  }
+  global.VideoEncoder = class extends Encoder {
+    constructor(init) { super('video', init); }
+    static async isConfigSupported(config) { return {supported: true, config}; }
+    encode(frame) {
+      const bytes = Uint8Array.of(0x65, 0x88, this.n++);
+      this.init.output({byteLength: bytes.length, copyTo: d => d.set(bytes), timestamp: frame.timestamp, type: 'key'},
+                       {decoderConfig: {description: Uint8Array.of(1, 0x64, 0, 0x33, 0xff, 0xe1, 0, 0)}});
+    }
+  };
+  global.VideoFrame = class { constructor(c, o) { this.timestamp = o.timestamp; } close() {} };
+  global.AudioData = class { constructor(o) { this.o = o; } close() {} };
+  global.AudioEncoder = class extends Encoder {
+    constructor(init) { super('audio', init); }
+    static async isConfigSupported() { return {supported: audio !== 'unsupported'}; }
+    encode(data) {
+      log.audio.encode++;
+      if (audio === 'throws') throw new Error('stub audio failure');
+      const bytes = Uint8Array.of(0x21, 0x10);
+      this.init.output({byteLength: 2, copyTo: d => d.set(bytes), duration: Math.round(data.o.numberOfFrames * 1e6 / 48000),
+                        timestamp: data.o.timestamp}, {decoderConfig: {description: Uint8Array.of(0x11, 0x90)}});
+    }
+  };
+  return log;
+}
+const hasBox = (parts, type) => Buffer.concat(parts.map(x => Buffer.from(x))).includes(Buffer.from(type));
+const soundtrack = {left: new Float32Array(800), right: new Float32Array(800), rate: 48000};
+const encodeOnce = extra => Md.encodeMp4(Object.assign({canvas: {width: 1080, height: 1920}, frames: 2, fps: 60,
+                                                        draw: () => {}, audio: soundtrack}, extra));
+(async () => {
+  {
+    // HAL's repro 1: no AAC or Opus encoder. The video is still made, and says it has no sound.
+    const log = webcodecs({audio: 'unsupported'});
+    assert.strictEqual(await Md.pickAudioConfig(), null);
+    const out = await encodeOnce({});
+    assert.strictEqual(out.sound, false);
+    assert.strictEqual(out.soundError, null);
+    assert(hasBox(out.parts, 'vide') && !hasBox(out.parts, 'soun'), 'video only');
+    assert.deepStrictEqual([log.video.close, log.audio.configure], [1, 0]);
+  }
+  {
+    // HAL's repro 2: cancelled before the first frame. Both encoders are closed.
+    const log = webcodecs();
+    await assert.rejects(encodeOnce({signal: AbortSignal.abort()}), e => e.name === 'AbortError');
+    assert.deepStrictEqual([log.video.configure, log.video.close, log.audio.configure, log.audio.close], [1, 1, 1, 1]);
+  }
+  {
+    // A frame that fails to draw still releases both encoders.
+    const log = webcodecs();
+    await assert.rejects(encodeOnce({draw: () => { throw new Error('draw failed'); }}), /draw failed/);
+    assert.deepStrictEqual([log.video.close, log.audio.close], [1, 1]);
+  }
+  {
+    // The audio encoder fails: the video is kept, without sound, and says why.
+    const log = webcodecs({audio: 'throws'});
+    const out = await encodeOnce({});
+    assert.strictEqual(out.sound, false);
+    assert(/stub audio failure/.test(out.soundError));
+    assert(!hasBox(out.parts, 'soun'));
+    assert.deepStrictEqual([log.video.close, log.audio.close], [1, 1]);
+  }
+  {
+    // The normal path carries the soundtrack and closes both, once.
+    const log = webcodecs();
+    const out = await encodeOnce({});
+    assert.strictEqual(out.sound, true);
+    assert(hasBox(out.parts, 'soun') && hasBox(out.parts, 'mp4a'));
+    assert.deepStrictEqual([log.video.close, log.audio.close], [1, 1]);
+  }
+  for (const k of ['VideoEncoder', 'VideoFrame', 'AudioData', 'AudioEncoder']) delete global[k];
+  console.log('replay frontend: ok');
+})().catch(e => { console.error(e); process.exit(1); });
