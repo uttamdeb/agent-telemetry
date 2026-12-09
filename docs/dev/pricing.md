@@ -100,7 +100,11 @@ Other tools' spellings (OpenCode, Hermes, Cursor, a Copilot model id) go through
 whose Claude tier list must name every tier: Fable and Mythos were missing until 5.2, so those
 tools priced them at $0. Adding them needed no `CACHE_VERSION` bump: `price_of()` canonicalizes
 at request time, so costs were right at once, and the store-based sources reparse whole on
-their next change, which renames their rows. Check the vendor's fast-mode table too
+their next change, which renames their rows. Until that change, though, an unchanged session
+keeps the old spelling beside the new one, so the same model shows twice (Meta Muse in Copilot
+and OpenCode, 2026-12-09). So when `_canonicalize` renames ids that a tool already logged, bump
+`_MODEL_NAMES_VERSION`. It makes Copilot, OpenCode, Cursor, Hermes and OpenClaw entries read
+once more, keeping what each parser carries over; Claude and Codex name models themselves. Check the vendor's fast-mode table too
 (`FAST_PRICING`): a model without a row there prices its fast requests at $0.
 
 **A vendor changed a price** → the new tuple goes in `PRICING` (always today's rate) and the old one moves into `PRICE_HISTORY` with
