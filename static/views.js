@@ -1805,6 +1805,67 @@ document.addEventListener("click", e => {
   e.preventDefault(); updateAction(b.dataset.upd);
 });
 
+/* The update channel (Settings › Updates): stable or beta, for a packaged copy. Saving it
+   contacts nothing; what the channel offers shows at the next clicked check. A git
+   checkout follows its branch instead. */
+let CHANNEL = null;          // the last /api/release-notes answer the section showed
+async function loadUpdateChannel(){
+  const box = document.getElementById("chanBox"); if(!box) return;
+  const v = (RAW && RAW.version) || {};
+  if(v.git){
+    box.innerHTML = `<div class="stg-note">This copy runs from a git checkout, so <b>Check for updates</b> follows its
+      branch${v.branch ? ` (<code>${esc(v.branch)}</code>)` : ""}. Switch branches with git to change channel.</div>`;
+    return;
+  }
+  try{
+    const r = await fetch("/api/release-notes", {cache:"no-store"});
+    const out = await r.json();
+    if(!r.ok) throw new Error(out.error || "The update channel could not be read.");
+    renderUpdateChannel(out);
+  }catch(e){
+    if(document.getElementById("chanBox")) document.getElementById("chanBox").innerHTML =
+      `<div class="stg-msg err">${esc(String(e.message || e))}</div>`;
+  }
+}
+function renderUpdateChannel(st, message){
+  const box = document.getElementById("chanBox"); if(!box || !st) return;
+  CHANNEL = st;
+  const ch = st.channel === "beta" ? "beta" : "stable";
+  const name = c => c === "beta" ? "Beta" : "Stable";
+  const notice = message ? message.text : (st.channel_error || "");
+  box.innerHTML = `
+    <div class="stg-note"><b>Stable</b> gets tested releases. <b>Beta</b> gets new features first and can have
+      rough edges. Switch any time. Nothing is downloaded for you, and GitHub is asked only when you click
+      <b>Check for updates</b>.</div>
+    <div class="seg" id="chanSeg" role="group" aria-label="Update channel" style="margin-top:14px">${
+      ["stable","beta"].map(c => `<button data-chan="${c}" aria-pressed="${c === ch}"${c === ch ? ' class="on"' : ""}>${name(c)}</button>`).join("")}</div>
+    ${st.channel_choice ? "" : `<div class="stg-hint" style="margin-top:8px">${ch === "beta"
+      ? "Beta, because this copy is a beta release. Pick Stable to leave it."
+      : "Stable until you pick Beta."}</div>`}
+    ${ch === "stable" && st.ahead_of_stable ? `<div class="stg-note" style="margin-top:12px">This copy (${esc(st.running_version || "")}) is newer
+      than the latest stable release${st.stable_version ? ` (${esc(st.stable_version)})` : ""}, so it stays until a newer stable
+      release is out. An older version is never offered: going back to one can lose usage history this one kept.</div>` : ""}
+    <div class="stg-msg${message && message.err ? " err" : ""}" id="chanMsg">${esc(notice)}${
+      message && message.check ? ` <button class="link" data-upd="check">Check for updates</button>` : ""}</div>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-chan]"); if(!b) return;
+  e.preventDefault();
+  const seg = document.getElementById("chanSeg"); if(!seg || seg.dataset.busy) return;
+  seg.dataset.busy = "1";
+  seg.querySelectorAll("button").forEach(x => x.disabled = true);
+  try{
+    const r = await fetch("/api/release-notes", {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"channel", channel:b.dataset.chan})});
+    const out = await r.json();
+    if(!r.ok) throw new Error(out.error || "The update channel could not be saved.");
+    UPD = null; renderVersion();        // what the footer offered came from the other channel
+    renderUpdateChannel(out, {text:`${out.channel === "beta" ? "Beta" : "Stable"} saved.`, check:true});
+  }catch(err){
+    renderUpdateChannel(CHANNEL, {text:String(err.message || err), err:true});
+  }
+});
+
 /* ---------------- STORAGE ---------------- */
 function viewStorage(){
   if(!STORAGE){ document.getElementById("stHero").innerHTML='<div class="empty">Measuring…</div>'; return; }
@@ -2092,6 +2153,9 @@ function renderSettings(cfg){
         String(pollMs())===v?' class="on"':''}>${l}</button>`).join("")}</div>
     <div class="stg-msg" id="pollMsg"></div>
 
+    <h2 class="stg-h stg-sec">Updates</h2>
+    <div id="chanBox"><div class="stg-hint">Loading…</div></div>
+
     <h2 class="stg-h stg-sec">Your devices</h2>
     <div id="devBox"><div class="stg-hint">Loading…</div></div>
 
@@ -2118,6 +2182,7 @@ function renderSettings(cfg){
     <div class="stg-path"><b>Cache file</b><span>${esc(cfg.cache_path||"")}</span></div>
   `);
   loadNativeSettings();
+  loadUpdateChannel();
   for(const p of EXT.panels) if(typeof p.load==="function") p.load();
   renderMaintenance();
   nativeSettingsTimer=setInterval(()=>{
