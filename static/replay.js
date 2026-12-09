@@ -139,7 +139,7 @@ const making = (() => {
     const root = shell();
     if (on) root.dataset.making = "true"; else delete root.dataset.making;
     $("replayFilm").toggleAttribute("aria-busy", on);
-    for (const node of root.querySelectorAll(".rp-toolbar, .rp-side, .rp-offer, .rp-name")) {
+    for (const node of root.querySelectorAll(".rp-toolbar, .rp-side, .rp-name")) {
       node.inert = on || (root.dataset.rendering === "true" && node.classList.contains("rp-toolbar"));
     }
   }
@@ -333,34 +333,8 @@ function renderIntro() {
   $("replayScope").textContent = `${p.devices} ${p.devices === 1 ? "device" : "devices"} · ${R.tl.chapters.length} chapters · ${R.tl.seconds} seconds`;
   const made = R.data && R.data.generated_at ? new Date(R.data.generated_at * 1000) : null;
   $("replayFresh").textContent = made ? "Up to date as of " + made.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : "";
-  const note = Sc.coverageNote(p);
-  $("replayTokenNote").hidden = !note;
-  $("replayTokenNote").textContent = note ? "Token totals: " + note : "";
-  renderOffer();
-}
-
-function renderOffer() {
-  const box = $("replayOffer"), info = (R.data && R.data.open_source) || {};
-  box.replaceChildren();
-  const checked = Boolean(info.checked_at);
-  if (!info.candidates && !checked) { box.hidden = true; return; }
-  box.hidden = false;
-  const text = document.createElement("p");
-  const action = document.createElement("button");
-  action.type = "button";
-  action.className = "rp-link";
-  if (!checked) {
-    text.textContent = `${info.candidates} of your 2026 projects ${info.candidates === 1 ? "is a GitHub repository" : "are GitHub repositories"}. Check which are public to add “You built in the open”.`;
-    action.textContent = "Check GitHub…";
-    action.onclick = checkOpenSource;
-  } else {
-    const n = ((R.profile.open_source || {}).repositories || []).length;
-    text.textContent = n ? `${n} public, licensed ${n === 1 ? "repository" : "repositories"} found on GitHub.`
-                         : "None of your GitHub projects is public with a license, so that chapter is skipped.";
-    action.textContent = "Check again…";
-    action.onclick = checkOpenSource;
-  }
-  box.append(text, action);
+  const info = R.data && R.data.open_source;
+  $("replayOpenSource").hidden = !(info && (info.candidates || info.checked_at));
 }
 
 async function checkOpenSource() {
@@ -368,7 +342,7 @@ async function checkOpenSource() {
   const ok = await askConfirm({
     title: "Check your repositories on GitHub?",
     body: `<p>AgentTelemetry will ask GitHub about the ${esc(info.candidates || 0)} repositories your 2026 projects push to. GitHub receives their names (owner/repository) and this computer's address; nothing else leaves this machine.</p><p>Public repositories with a license become the “You built in the open” chapter.</p>`,
-    ok: "Check GitHub",
+    ok: "Check repositories",
   });
   if (!ok) return;
   setStatus("Asking GitHub…");
@@ -378,7 +352,9 @@ async function checkOpenSource() {
     if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
     R.data = null;
     await load();
-    setStatus(body.partial ? "GitHub stopped answering partway; the rest can be checked later." : "");
+    const status = body.partial ? "GitHub stopped answering partway. You can check again." :
+      body.public ? "" : "No public repositories with a license were found.";
+    setStatus(status);
     paint();
   } catch (e) {
     setStatus(e.message);
@@ -897,6 +873,7 @@ function wire() {
   $("replayShare").addEventListener("cancel", e => { e.preventDefault(); history.back(); });
   $("replayShareBack").addEventListener("click", () => history.back());
   $("replayShareOpen").addEventListener("click", openShare);
+  $("replayOpenSource").addEventListener("click", checkOpenSource);
   $("replaySlidePack").addEventListener("click", savePack);
   $("replayPlayBig").addEventListener("click", () => (R.t >= R.tl.seconds - 0.01 ? go(0) : toggle()));
   $("replayToggle").addEventListener("click", toggle);

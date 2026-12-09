@@ -76,8 +76,9 @@ have no text left to read.
 
 ## Open source (explicit only)
 
-The player offers "Check GitHub…" when this device's 2026 projects push to GitHub (origin
-read from each folder's own `.git/config`, worktrees included). After `askConfirm()`,
+Under **All chapters**, **Open-source projects** is available when this device's 2026
+projects push to GitHub (origin read from each folder's own `.git/config`, worktrees
+included). After `askConfirm()`,
 `POST /api/replay/open-source {"action":"check"}` asks `api.github.com/repos/{owner/repo}`
 for at most 80 repositories, unauthenticated, no proxy, no redirects. GitHub sees the
 repository names and this computer's address. Results live in
