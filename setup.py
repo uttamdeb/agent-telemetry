@@ -22,6 +22,7 @@ ALLOWED_MODULES = {
     "native",
     "parser",
     "release_notes",
+    "replay",
     "session_names",
 }
 

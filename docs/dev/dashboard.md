@@ -15,6 +15,11 @@ display acknowledgement and explicit GitHub check. Never fetch on startup or pol
 The first open seeds the baseline, and a later version is acknowledged only after display.
 See [docs/release-notes.md](../release-notes.md).
 
+Replay 2026 reads `GET /api/replay` (facts only, no paths). Its two writes are loopback and
+`_csrf_ok()`: `POST /api/replay/open-source` (the explicit GitHub check) and
+`POST /api/replay/save`, which the native apps use because their web views can't download a
+blob. See [docs/replay.md](../replay.md).
+
 ## Tabs, the URL, the controls and extensions
 
 Eight tabs in the sidebar: Overview · Cost · Models · Tools · Projects · Sessions ·

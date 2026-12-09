@@ -696,6 +696,7 @@ def _blank_agg(source, path):
         if source in ("claude", "codex"):
             agg["account_metadata_version"] = A.METADATA_VERSION
         agg["compactions"] = {}
+        agg["courtesy_version"] = _COURTESY_VERSION
         _reasoning_effort_init(agg)
     if source == "codex":
         _codex_timing_state(agg)  # empty logs need no repeated timing backfill
@@ -1134,6 +1135,37 @@ def _classify_turn(tr):
     return "plan" if intent == "plan" else "chat"
 
 
+# Replay's "Please and thank you" chapter: per local day, how many typed prompts had
+# readable text, and how many of those said please / thank you. Counts only; the text
+# itself is never stored. Bump the version to re-read available Claude/Codex logs.
+_COURTESY_VERSION = 1
+_PLEASE = re.compile(r"\bplease\b", re.I)
+_THANK_YOU = re.compile(r"\bthank\s+you\b", re.I)
+# Text that reaches a session as a "prompt" but wasn't typed by the person: tool
+# wrappers, slash commands, and messages relayed from other agents and sessions.
+_RELAYED = ("<local-command-caveat>", "<command-name>", "<command-message>", "<local-command-stdout>",
+            "<task-notification>", "[Request interrupted by user", "<ide_", "<system-reminder",
+            "<environment_context>", "<user_instructions>", "<cross-session-message", "[subagent notification",
+            "[Message from the session ", "[reply from agent ", "[message from agent ",
+            "[Your instructions, from AgentTelemetry]", "[AgentTelemetry · ")
+_SLASH_COMMAND = re.compile(r"/[a-z][\w:.-]*(?:\s|$)", re.I)
+_AGENT_REPLY = re.compile(r'^\[\s*"?[^"\n\]]+"?[^\]\n]*(?:answered your message|sent you a message)', re.I)
+
+
+def _courtesy(agg, dt, text):
+    if not isinstance(text, str):
+        return
+    text = text.lstrip()
+    if (not text or text.startswith(_RELAYED) or _SLASH_COMMAND.match(text)
+            or _AGENT_REPLY.match(text)):
+        return
+    day = _buckets(dt)[0]
+    row = agg.setdefault("courtesy", {}).setdefault(day, [0, 0, 0])
+    row[0] += 1
+    row[1] += 1 if _PLEASE.search(text) else 0
+    row[2] += 1 if _THANK_YOU.search(text) else 0
+
+
 def _turn_open(agg, dt, text, implicit=False):
     """A typed prompt: close the running turn and start a new one. `implicit` is the
     work a session does before its first counted prompt (it opened with a slash
@@ -1141,6 +1173,8 @@ def _turn_open(agg, dt, text, implicit=False):
     it isn't a prompt, so it adds nothing to turn, edit or one-shot counts."""
     if agg.get("subagent"):      # a subagent's whole file is one delegated task
         return
+    if not implicit:
+        _courtesy(agg, dt, text)
     _turn_close(agg)
     agg["state"]["turn"] = {"d": _buckets(dt)[0], "iv": _prompt_intents(text), "n": {},
                             "cmd": {}, "fk": {}, "ed": {}, "rw": 0, "tok": {}}
@@ -5431,6 +5465,7 @@ def _codex_stale(agg):
             or agg.get("state", {}).get("compaction_timing", {}).get("version")
             != _CODEX_COMPACTION_TIMING_VERSION
             or agg.get("account_metadata_version") != A.METADATA_VERSION
+            or agg.get("courtesy_version") != _COURTESY_VERSION
             or "compactions" not in agg)
 
 
@@ -5660,6 +5695,11 @@ def update_file(agg, source, path, editor_hint, proj_map):
         agg = None
     if source == "codex" and agg and agg.get("codex_tier_version") != _CODEX_TIER_VERSION:
         # Fast-tier turns move to their own "(fast)" rows: read the log again in full.
+        # The caller keeps the old entry and signature if that fails.
+        agg = None
+    if (source in ("claude", "claude-desktop", "codex") and agg
+            and agg.get("courtesy_version") != _COURTESY_VERSION):
+        # Replay's courtesy counts come from prompt text: read the log again in full.
         # The caller keeps the old entry and signature if that fails.
         agg = None
     if (source in ("claude", "claude-desktop", "codex") and agg

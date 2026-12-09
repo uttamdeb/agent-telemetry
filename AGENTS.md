@@ -96,6 +96,7 @@ on Linux, macOS and Windows. For UI changes, sweep every tab in headless Chrome 
 | `static/tool-icons/` | Bundled tool/provider SVG marks, pinned sources and licenses. |
 | `session_names.py` | Warning previews, private title backups and verified original-tool renames. |
 | `accounts.py` | Private account observations, optional read-only CLI account queries and Claude status-line capture. |
+| `replay.py` | Replay 2026's facts: project identity, token coverage, chapters, the opt-in GitHub check, saving into Downloads. Drawing and export are in `static/replay*.js`. |
 | `release_notes.py` | Private cached GitHub release metadata and one-time first-open acknowledgement state; network access is explicit. |
 | `static/charts.js` | Chart.js theming, `mk()`/`hbar()`/`areaDS()`, calendar + heatmap SVG. |
 | `static/views.js` | The eight views, controls, events, boot. |
@@ -118,4 +119,4 @@ on Linux, macOS and Windows. For UI changes, sweep every tab in headless Chrome 
 | [docs/dev/devices.md](docs/dev/devices.md) | sharing with your other devices, peer exports |
 
 Feature references sit beside them in `docs/` (`release-notes.md`, `cursor.md`, `copilot-sdk.md`, `antigravity.md`,
-`recorded-effort.md`, `account-limits.md`, `local-servers.md`, `project-relocations.md`, `subagent-sessions.md`, …).
+`recorded-effort.md`, `account-limits.md`, `local-servers.md`, `project-relocations.md`, `subagent-sessions.md`, `replay.md`, …).

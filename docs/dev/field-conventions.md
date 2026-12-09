@@ -88,6 +88,10 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
   dedupe against `user` records by text: the same words seconds apart are usually the
   user pressing enter twice, and `source_uuid` does not link the two. Codex needs none
   of this — it logs a steer as an ordinary `UserMessage`.
+- **Replay's courtesy counts are a subset of prompts.** `courtesy[day] = [readable,
+  please, thank_you]` counts Claude Code/Codex prompts whose text could be read, minus
+  slash commands and messages relayed from other agents or sessions, so `readable` can be
+  below `user` for the same day. It is local only; see [docs/replay.md](../replay.md).
 - **User turns** land in two different places: Claude/Claude Desktop/Codex write them
   to a `(user)` marker row in `records`; Copilot/Cursor write them onto the model row.
   Neither writes both, so summing `r.user` across all records is correct — but a check

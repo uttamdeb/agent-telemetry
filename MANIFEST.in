@@ -17,6 +17,7 @@ include parser.py
 include antigravity.py
 include cursor_data.py
 include release_notes.py
+include replay.py
 include native.py
 include accounts.py
 include session_names.py
@@ -28,6 +29,7 @@ include docs/python-package.md
 include docs/release-notes.md
 include docs/native-activity.md
 include docs/antigravity.md
+include docs/replay.md
 include static/app.css
 include static/apple-touch-icon.png
 include static/charts.js
@@ -36,6 +38,10 @@ include static/icon-192.png
 include static/icon-512.png
 include static/maintenance.js
 include static/release-notes.js
+include static/replay.css
+include static/replay.js
+include static/replay-media.js
+include static/replay-scenes.js
 include static/timeline.js
 include static/tool-icons/LICENSE.hermes.txt
 include static/tool-icons/LICENSE.antigravity.txt

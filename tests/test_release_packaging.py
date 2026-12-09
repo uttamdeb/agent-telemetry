@@ -122,7 +122,9 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual((payload / "release_notes.py").read_bytes(), (ROOT / "release_notes.py").read_bytes())
             self.assertEqual((payload / "static" / "release-notes.js").read_bytes(),
                              (ROOT / "static" / "release-notes.js").read_bytes())
-            for name in ("cursor_data.py", "ledger_backups.py", "session_timeline.py", "native_activity.py", "diagnostics.py", "editor_snapshot.py"):
+            for name in ("cursor_data.py", "ledger_backups.py", "session_timeline.py", "native_activity.py", "diagnostics.py",
+                         "editor_snapshot.py", "replay.py", "static/replay.js", "static/replay-media.js",
+                         "static/replay-scenes.js", "static/replay.css"):
                 self.assertEqual((payload / name).read_bytes(), (ROOT / name).read_bytes())
             self.assertEqual((payload / "local_servers.py").read_bytes(), (ROOT / "local_servers.py").read_bytes())
             self.assertEqual((payload / "local_servers_windows.py").read_bytes(), (ROOT / "local_servers_windows.py").read_bytes())

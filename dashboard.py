@@ -17,6 +17,8 @@ moment); results are cached, and subsequent refreshes are incremental & instant.
 """
 import os, re, sys, json, time, glob, threading, argparse, shutil, mimetypes, platform, subprocess, copy, hashlib, math
 import gzip, hmac, io, ipaddress, secrets, socket, uuid, signal, urllib.parse, urllib.request, urllib.error, unicodedata
+import datetime as _dt
+import base64, binascii
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if __package__:
@@ -31,6 +33,7 @@ if __package__:
     from . import native_activity as NA
     from . import editor_snapshot as ES
     from . import release_notes as RN
+    from . import replay as RP
     from .local_servers import LocalServerInventory
 else:
     # Source checkouts and native app payloads retain their top-level scripts.
@@ -45,12 +48,13 @@ else:
     import native_activity as NA
     import editor_snapshot as ES
     import release_notes as RN
+    import replay as RP
     from local_servers import LocalServerInventory
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = HERE
 CACHE_PATH = os.path.join(DATA_DIR, ".usage_cache.json")
-CACHE_VERSION = 65
+CACHE_VERSION = 66
 
 
 def _configure_data_dir(path):
@@ -68,7 +72,7 @@ def _peer_cache_ok(version):
     # Cursor/Antigravity optional metadata does not invalidate retained history.
     # A v63 device simply has not read compressed Codex rollouts yet; its archived
     # plain entries are the same conversations and deduplicate here.
-    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, CACHE_VERSION)
+    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, CACHE_VERSION)
 
 # ---------------------------------------------------------------------------
 # In-memory store of per-file aggregates, refreshed on a background interval.
@@ -331,13 +335,15 @@ def load_cache():
     if data.get("version") == CACHE_VERSION:
         _state["files"] = files
         return
-    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64):
-        # Keep all compatible entries through v65. Cursor backfills available
+    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65):
+        # Keep all compatible entries through v66. Cursor backfills available
         # stores transactionally via its parser marker; archives cannot be re-read.
         # v64 only adds discovery of compressed Codex rollouts: new entries beside the
         # plain ones (now archived), deduplicated per conversation. Nothing is dropped.
         # v65 moves Codex Fast-tier turns to "(fast)" rows: available Codex logs reparse
         # through their codex_tier_version marker; archived entries stay as they were.
+        # v66 adds Replay's per-day "please"/"thank you" counts to available Claude and
+        # Codex logs through their courtesy_version marker; archives stay unknown.
         _state["files"] = files
         _dirty["v"] = True
         sys.stderr.write("[cache] retaining compatible entries during migration; existing ledger retained\n")
@@ -838,6 +844,90 @@ def build_payload():
     # as refresh so a response is consistent and iteration cannot race an append.
     with _refresh_lock:
         return _build_payload_locked()
+
+
+# ---------------------------------------------------------------------------
+# Replay 2026 (replay.py builds the facts; static/replay.js draws them)
+# ---------------------------------------------------------------------------
+def _replay_files():
+    """The same de-duplicated aggregates /api/data reads, this device's and paired ones'."""
+    with _lock:
+        items = list(_state["files"].items())
+    local = _local_id()
+    preferences, _ = _project_preferences()
+    items += _peer_items()
+    items = N.project_items(items, local, preferences)
+    return _one_per_conversation(items), local
+
+
+def _replay_open_source_path():
+    return os.path.join(N.support_dir(), RP.OPEN_SOURCE_FILE)
+
+
+def _replay_slugs(folders):
+    return {pid: slug for pid, folder in folders.items() if (slug := RP.git_origin(folder))}
+
+
+def build_replay():
+    """Replay's facts, from the logs as they are now: the background refresh runs every
+    --interval seconds, so read once more first and the film includes the last minute too."""
+    with _refresh_lock:
+        try:
+            _refresh_locked(verbose=False)
+        except Exception as e:      # Replay still opens, with the ledger as it stood
+            sys.stderr.write(f"[replay] reading the latest logs: {e}\n")
+        files, local = _replay_files()
+        today = _dt.date.today()
+        data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(today))
+    devices = _devices_meta()
+    stored = RP.load_open_source(_replay_open_source_path()) or {}
+    slugs = _replay_slugs(data["folders"])
+    active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}
+    candidates = sorted({slugs[p] for p in active if p in slugs})
+    open_source = RP.open_source_activity(data["rows"], slugs, stored.get("repos") or {})
+    profile = RP.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
+                         devices, local, today, open_source=open_source)
+    name = re.match(r"\s*([^\W\d_][\w.\-]{0,30})['’]s\b", DEVICE.get("name") or "")
+    return {"profile": profile, "generated_at": time.time(),
+            "name_hint": name.group(1) if name else "",
+            "open_source": {"candidates": len(candidates), "checked_at": stored.get("checked_at"),
+                            "checked": len([s for s in candidates if s.casefold() in
+                                            {k.casefold() for k in (stored.get("repos") or {})}])}}
+
+
+def replay_open_source(body):
+    """Ask GitHub which of this device's 2026 project repositories are public."""
+    action = body.get("action")
+    if action not in ("check", "forget") or set(body) != {"action"}:
+        raise ValueError("Invalid Replay open-source action.")
+    path = _replay_open_source_path()
+    if action == "forget":
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return {"ok": True, "checked": 0}
+    with _refresh_lock:
+        files, local = _replay_files()
+        data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(_dt.date.today()))
+    slugs = _replay_slugs(data["folders"])
+    active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}
+    wanted = sorted({slugs[p] for p in active if p in slugs})[:80]
+    results, error = {}, ""
+    for slug in wanted:
+        try:
+            info = RP.check_repository(slug)
+        except RuntimeError as exc:
+            error = str(exc)
+            break
+        if info is not None:
+            results[slug] = info
+    if not results and error:
+        raise ValueError("GitHub didn't answer (" + error + "). Try again later.")
+    RP.save_open_source(path, {"version": 1, "checked_at": time.time(), "repos": results})
+    return {"ok": True, "checked": len(results), "public": sum(1 for v in results.values()
+                                                               if v.get("public") and v.get("license")),
+            "partial": bool(error)}
 
 
 def set_session_name(body):
@@ -3538,6 +3628,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 import traceback; traceback.print_exc()
                 self._send(500, json.dumps({"error": str(e)}))
+        elif route == "/api/replay":
+            try:
+                self._send(200, json.dumps(build_replay(), allow_nan=False))
+            except Exception as e:
+                import traceback; traceback.print_exc()
+                self._send(500, json.dumps({"error": "Replay couldn't be prepared: " + type(e).__name__}))
         elif route == "/api/devices":
             try:
                 self._send(200, json.dumps(devices_status()))
@@ -3651,6 +3747,50 @@ class Handler(BaseHTTPRequestHandler):
             "/api/local-servers/start",
             "/api/local-servers/restart",
         }
+        if route in ("/api/replay/open-source", "/api/replay/save"):
+            # Both act for this machine (a GitHub lookup, a file in Downloads), so
+            # only this machine's own page may ask, through the usual JSON guard.
+            if not self._loopback_client():
+                self._discard_small_post_body()
+                self._send(403, json.dumps({"error": "Replay files are saved only on this machine"}))
+                return
+            if not self._csrf_ok():
+                self._discard_small_post_body()
+                self._send(403, json.dumps({"error": "cross-site request refused"}))
+                return
+            try:
+                raw_length = self.headers.get("Content-Length", "") or ""
+                if self.headers.get("Transfer-Encoding") or not raw_length.isascii() or not raw_length.isdecimal():
+                    raise ValueError("invalid request body length")
+                length = int(raw_length)
+                limit = 16384 if route == "/api/replay/open-source" else (RP.SAVE_LIMIT * 4) // 3 + 4096
+                if not 0 < length <= limit:
+                    self._send(413, json.dumps({"error": "That file is too large to save."}))
+                    return
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError("expected a JSON object")
+            except (ValueError, UnicodeDecodeError):
+                self._send(400, json.dumps({"error": "invalid JSON body"}))
+                return
+            try:
+                if route == "/api/replay/open-source":
+                    result = replay_open_source(body)
+                else:
+                    if set(body) != {"name", "data"} or not isinstance(body.get("data"), str):
+                        raise ValueError("Invalid Replay save request.")
+                    try:
+                        data = base64.b64decode(body["data"], validate=True)
+                    except (binascii.Error, ValueError):
+                        raise ValueError("That isn't a finished Replay file.") from None
+                    saved = RP.save_file(body.get("name"), data)
+                    result = {"ok": True, "name": os.path.basename(saved), "folder": os.path.dirname(saved)}
+                self._send(200, json.dumps(result))
+            except ValueError as e:
+                self._send(400, json.dumps({"error": str(e)}))
+            except OSError as e:
+                self._send(500, json.dumps({"error": "Couldn't save the file: " + (e.strerror or type(e).__name__)}))
+            return
         if route in ("/api/settings", "/api/cache", "/api/update", "/api/devices", "/api/refresh", "/api/native", "/api/shutdown", "/api/sync", "/api/session-name", "/api/accounts", "/api/backups", "/api/release-notes") or route in local_server_routes:
             if route in local_server_routes and not self._loopback_client():
                 self._discard_small_post_body()

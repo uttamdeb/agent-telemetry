@@ -1,0 +1,422 @@
+"""Replay 2026: the facts behind each chapter, project identity and saving."""
+from collections import Counter
+from datetime import date, timedelta
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import parser as P
+import replay as R
+
+HERE = "this-device"
+PC = "pc-device"
+LAPTOP = "laptop-device"
+DEVICES = [{"id": HERE, "name": "Studio Mac", "os": "macOS 27", "local": True},
+           {"id": PC, "name": "Desk PC", "os": "Windows 11"},
+           {"id": LAPTOP, "name": "Travel laptop", "os": "Ubuntu"}]
+TODAY = date(2026, 12, 9)
+
+
+def agg(source="claude", project="", cwd=None, device=None, records=None, **extra):
+    out = {"source": source, "project": project, "records": records or {}, **extra}
+    if cwd is not None:
+        out["cwd"] = cwd
+    if device:
+        out["_device"] = device
+    return out
+
+
+def prompts(day, n, model="Claude Sonnet 5.5", tokens=0, **row):
+    out = {f"{day}\t(user)": {"user": n}}
+    if tokens or row:
+        out[f"{day}\t{model}"] = {"in": tokens, "out": tokens // 10, "asst": max(1, n), **row}
+    return out
+
+
+def build(files, today=TODAY, open_source=None):
+    data = R.collect(files, HERE, home="/Users/me", through=R.window(today))
+    return data, R.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
+                           DEVICES, HERE, today, open_source=open_source)
+
+
+def per_project(data):
+    counts = Counter()
+    for row in data["rows"]:
+        if row["project"]:
+            counts[row["project"]] += row["user"]
+    return counts
+
+
+class ProjectIdentity(unittest.TestCase):
+    def test_three_unrelated_api_projects_across_devices_keep_separate_counts(self):
+        files = [
+            agg(project="api", cwd="/Users/me/work/payments/api", records=prompts("2026-03-02", 3)),
+            agg(source="codex", project="api", cwd="/Users/me/side/weather/api",
+                records=prompts("2026-03-03", 5)),
+            agg(project="api", device=PC, records=prompts("2026-03-04", 7)),
+        ]
+        data, profile = build(files)
+        counts = per_project(data)
+        self.assertEqual(profile["prompts"], 15)
+        self.assertEqual(sorted(counts.values()), [3, 5, 7])
+        self.assertEqual(len(counts), 3)
+        labels = {pid: data["labels"][pid] for pid in counts}
+        self.assertEqual({v["label"] for v in labels.values()}, {"api"})
+        details = sorted(v.get("detail") or v.get("device") for v in labels.values())
+        self.assertEqual(details, sorted([PC, "payments", "weather"]))
+        shown = profile["projects"][profile["project"]["id"]]
+        self.assertEqual(shown["label"], "api")
+        self.assertIn(shown["detail"], ("payments", "weather", "Desk PC"))
+
+    def test_a_peer_project_is_named_with_its_device(self):
+        files = [agg(project="api", cwd="/Users/me/api", records=prompts("2026-03-02", 3)),
+                 agg(project="api", device=PC, records={**prompts("2026-03-03", 1), **prompts("2026-03-04", 1)})]
+        _, profile = build(files)
+        self.assertEqual(profile["projects"][profile["project"]["id"]], {"label": "api", "detail": "Desk PC"})
+        files[1]["records"] = prompts("2026-03-03", 1)
+        files[0]["records"] = {**prompts("2026-03-02", 3), **prompts("2026-03-05", 3)}
+        _, profile = build(files)
+        self.assertEqual(profile["projects"][profile["project"]["id"]], {"label": "api", "detail": "Studio Mac"})
+
+    def test_peer_projects_never_join_local_or_each_other(self):
+        files = [agg(project="web", cwd="/Users/me/web", records=prompts("2026-04-01", 2)),
+                 agg(project="web", device=PC, records=prompts("2026-04-01", 4)),
+                 agg(project="web", device=LAPTOP, records=prompts("2026-04-02", 6)),
+                 agg(source="codex", project="web", device=PC, records=prompts("2026-04-03", 1))]
+        data, _ = build(files)
+        self.assertEqual(sorted(per_project(data).values()), [2, 5, 6])
+
+    def test_same_folder_from_two_tools_is_one_project(self):
+        files = [agg(project="site", cwd="/Users/me/site/", records=prompts("2026-05-01", 2)),
+                 agg(source="codex", project="site", cwd="/Users/me/site", records=prompts("2026-05-02", 3))]
+        data, _ = build(files)
+        self.assertEqual(list(per_project(data).values()), [5])
+
+    def test_windows_paths_compare_case_insensitively(self):
+        files = [agg(project="Tool", cwd="C:\\Users\\me\\Tool", records=prompts("2026-05-01", 2)),
+                 agg(source="codex", project="Tool", cwd="c:/users/ME/tool/", records=prompts("2026-05-02", 3))]
+        data, _ = build(files)
+        self.assertEqual(list(per_project(data).values()), [5])
+
+    def test_folderless_local_rows_join_only_a_unique_folder(self):
+        unique = [agg(project="app", cwd="/Users/me/app", records=prompts("2026-06-01", 2)),
+                  agg(source="cursor", project="app", records=prompts("2026-06-02", 4))]
+        data, _ = build(unique)
+        self.assertEqual(list(per_project(data).values()), [6])
+        ambiguous = [agg(project="app", cwd="/Users/me/a/app", records=prompts("2026-06-01", 2)),
+                     agg(project="app", cwd="/Users/me/b/app", records=prompts("2026-06-01", 3)),
+                     agg(source="cursor", project="app", records=prompts("2026-06-02", 4))]
+        data, _ = build(ambiguous)
+        self.assertEqual(sorted(per_project(data).values()), [2, 3, 4])
+
+    def test_explicit_alias_joins_but_renamed_twins_stay_apart(self):
+        joined = [agg(project="api", cwd="/Users/me/api", records=prompts("2026-07-01", 2)),
+                  agg(project="api", cwd="/Users/me/old/api-v1", records=prompts("2026-07-02", 3))]
+        data, _ = build(joined)
+        self.assertEqual(list(per_project(data).values()), [5])
+        twins = [agg(project="core", cwd="/Users/me/a/server", records=prompts("2026-07-01", 2)),
+                 agg(project="core", cwd="/Users/me/b/server", records=prompts("2026-07-02", 3))]
+        data, _ = build(twins)
+        self.assertEqual(sorted(per_project(data).values()), [2, 3])
+
+    def test_home_folder_and_placeholder_labels_are_not_projects(self):
+        files = [agg(project="me", cwd="/Users/me", records=prompts("2026-08-01", 2)),
+                 agg(project="(unknown)", cwd="/tmp/x", records=prompts("2026-08-01", 1)),
+                 agg(source="claude-desktop", project="Claude Desktop", records=prompts("2026-08-01", 1))]
+        data, profile = build(files)
+        self.assertEqual(per_project(data), Counter())
+        self.assertEqual(profile["prompts"], 4)
+        self.assertIsNone(profile["project"])
+
+    def test_multi_session_files_split_by_session_project(self):
+        files = [agg(source="opencode", sessions=[
+            {"project": "alpha", "cwd": "/Users/me/alpha", "records": prompts("2026-02-01", 2)},
+            {"project": "beta", "cwd": "/Users/me/beta", "records": prompts("2026-02-01", 3)}])]
+        data, _ = build(files)
+        self.assertEqual(sorted(per_project(data).values()), [2, 3])
+
+    def test_long_and_mixed_script_names_are_one_clean_line(self):
+        name = "প্রকল্প-日本語-api\u200b\nserver " + "x" * 200
+        files = [agg(project=name, cwd="/Users/me/" + name, records=prompts("2026-09-01", 1))]
+        data, _ = build(files)
+        (label,) = data["labels"].values()
+        self.assertLessEqual(len(label["label"]), R.LABEL_LIMIT)
+        self.assertTrue(label["label"].startswith("প্রকল্প-日本語-api"))
+        self.assertNotIn("\n", label["label"])
+        self.assertTrue(all(ch.isprintable() for ch in label["label"]))
+
+    def test_rows_outside_2026_and_past_every_time_zone_are_ignored(self):
+        records = {**prompts("2025-12-31", 9), **prompts("2026-01-01", 1),
+                   **prompts("2026-12-08", 2), **prompts("2026-12-12", 50)}
+        _, profile = build([agg(records=records)])
+        self.assertEqual(profile["prompts"], 3)
+        self.assertEqual(profile["dates"], ["2026-01-01", "2026-12-08"])
+
+
+class Coverage(unittest.TestCase):
+    """Replay reaches the day it is watched, and paired devices' later dates."""
+
+    def test_a_quiet_today_still_counts_as_covered(self):
+        _, profile = build([agg(records=prompts("2026-12-06", 2))])
+        self.assertEqual(profile["through"], TODAY.isoformat())
+        self.assertEqual(profile["dates"], ["2026-12-06"])
+
+    def test_todays_prompts_are_in(self):
+        _, profile = build([agg(records={**prompts("2026-12-08", 1), **prompts(TODAY.isoformat(), 4)})])
+        self.assertEqual(profile["prompts"], 5)
+        self.assertEqual(profile["dates"][-1], TODAY.isoformat())
+
+    def test_a_paired_device_already_on_tomorrow_is_kept(self):
+        # A device a few time zones east of this one has already started its next day.
+        files = [agg(records=prompts(TODAY.isoformat(), 1)),
+                 agg(project="tokyo", device=PC, records=prompts("2026-12-10", 3))]
+        _, profile = build(files)
+        self.assertEqual(profile["prompts"], 4)
+        self.assertEqual(profile["dates"], [TODAY.isoformat(), "2026-12-10"])
+        self.assertEqual(profile["through"], "2026-12-10")
+
+    def test_the_window_is_two_dates_ahead_and_stops_at_year_end(self):
+        self.assertEqual(R.window(TODAY), date(2026, 12, 11))
+        self.assertEqual(R.window(date(2026, 12, 30)), R.END)
+        self.assertEqual(R.window(date(2027, 1, 20)), R.END)
+        _, profile = build([agg(records=prompts("2026-12-31", 1))], today=date(2027, 1, 20))
+        self.assertEqual(profile["through"], "2026-12-31")
+
+    def test_the_dashboard_reads_the_logs_again_before_building(self):
+        import dashboard as D
+        calls = []
+        files = [agg(records=prompts(TODAY.isoformat(), 2))]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(D, "_refresh_locked", side_effect=lambda **kw: calls.append("refresh")), \
+                mock.patch.object(D, "_replay_files", side_effect=lambda: calls.append("files") or (files, HERE)), \
+                mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+            day.today.return_value = TODAY
+            body = D.build_replay()
+        self.assertEqual(calls, ["refresh", "files"])
+        self.assertEqual(body["profile"]["prompts"], 2)
+        self.assertEqual(body["profile"]["through"], TODAY.isoformat())
+
+    def test_a_failed_read_still_builds_from_the_ledger(self):
+        import dashboard as D
+        files = [agg(records=prompts(TODAY.isoformat(), 2))]
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(D, "_refresh_locked", side_effect=OSError("disk asleep")), \
+                mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
+                mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                mock.patch.object(D.sys, "stderr", err):
+            body = D.build_replay()
+        self.assertFalse(body["profile"]["empty"])
+        self.assertIn("disk asleep", err.getvalue())
+
+
+class TokenCoverage(unittest.TestCase):
+    def test_complete_when_every_row_has_tokens(self):
+        _, profile = build([agg(records=prompts("2026-03-01", 2, tokens=1000))])
+        self.assertTrue(profile["token_coverage"]["complete"])
+        self.assertEqual(profile["tokens"], 1100)
+
+    def test_cursor_partial_and_requests_without_tokens_are_floors(self):
+        files = [agg(records=prompts("2026-03-01", 2, tokens=1000)),
+                 agg(source="cursor", project="app", records={
+                     "2026-03-02\tComposer 2": {"in": 50, "asst": 1, "usage_status": "partial"},
+                     "2026-03-03\tComposer 2": {"asst": 2, "usage_status": "unavailable"}}),
+                 agg(source="hermes", records={"2026-03-04\tHermes 4": {"req": 3}})]
+        _, profile = build(files)
+        coverage = profile["token_coverage"]
+        self.assertFalse(coverage["complete"])
+        self.assertEqual(coverage["missing_tools"], ["Cursor", "Hermes Agent"])
+        self.assertEqual(coverage["missing_days"], 3)
+        self.assertEqual(coverage["days_with_tokens"], 2)
+        self.assertEqual(profile["tokens"], 1150)          # what was recorded, never invented
+
+    def test_antigravity_status_comes_from_its_availability_map(self):
+        files = [agg(source="antigravity", project="ag", records={
+            "2026-04-01\tGemini 4 Pro": {"in": 10, "asst": 1}, "2026-04-02\tGemini 4 Pro": {"in": 10, "asst": 1}},
+            antigravity={"usage_status": "recorded", "record_availability": {
+                "2026-04-02\tGemini 4 Pro": {"input": "partial", "output": "recorded"}}})]
+        _, profile = build(files)
+        self.assertEqual(profile["token_coverage"]["missing_tools"], ["Antigravity"])
+        self.assertEqual(profile["token_coverage"]["missing_days"], 1)
+
+    def test_copilot_estimates_are_flagged(self):
+        files = [agg(source="copilot", records={"2026-05-01\tGPT-6": {
+            "in": 900, "out": 100, "asst": 1, "exact": {"in": 300, "out": 100}}})]
+        _, profile = build(files)
+        self.assertEqual(profile["token_coverage"]["estimated_tools"], ["Copilot"])
+        self.assertFalse(profile["token_coverage"]["complete"])
+
+
+class Chapters(unittest.TestCase):
+    def test_empty_ledger_has_no_chapters(self):
+        _, profile = build([])
+        self.assertTrue(profile["empty"])
+        self.assertEqual(profile["chapters"], [])
+
+    def test_sparse_year_uses_the_tool_chapter(self):
+        _, profile = build([agg(source="codex", project="x", cwd="/Users/me/x",
+                                records=prompts("2026-11-30", 2, model="GPT-6", tokens=500))])
+        self.assertEqual(profile["chapters"], ["welcome", "days", "tool", "tokens", "bento"])
+        self.assertIsNone(profile["week"])
+        self.assertIsNone(profile["rhythm"])
+
+    def rich(self):
+        files, hourly = [], {}
+        start = date(2026, 1, 5)
+        for i in range(300):
+            day = (start + timedelta(days=i)).isoformat()
+            proj = "atlas" if i % 3 else "beacon"
+            records = prompts(day, 4 + (i % 5), tokens=20000, active=600.0)
+            files.append(agg(project=proj, cwd=f"/Users/me/code/{proj}", records=records,
+                             hourly={f"{day}\t{9 + i % 3}": {"tokens": 100, "msgs": 2}},
+                             courtesy={day: [4, 1 if i % 4 == 0 else 0, 1 if i % 7 == 0 else 0]}))
+            if i % 10 == 0:
+                files.append(agg(project="atlas", device=PC, records=prompts(day, 3, tokens=1000)))
+        return files
+
+    def test_rich_year_has_every_chapter(self):
+        data, profile = build(self.rich())
+        self.assertEqual(profile["chapters"], ["welcome", "days", "project", "week", "streak", "tokens",
+                                               "active_time", "courtesy", "bento"])
+        self.assertEqual(profile["devices"], 2)
+        self.assertEqual(profile["device_names"], ["Desk PC", "Studio Mac"])
+        self.assertEqual(profile["streak"]["days"], 300)
+        self.assertEqual(profile["courtesy"]["scope"], "this Mac")
+        self.assertEqual(profile["rhythm"]["band"], "mornings")
+        week = profile["week"]
+        self.assertEqual(sum(d["prompts"] for d in week["days"]), week["prompts"])
+        self.assertIn(week["project"], profile["projects"])
+        top = profile["project"]["id"]
+        self.assertEqual(profile["projects"][top]["label"], "atlas")
+
+    def test_week_needs_four_complete_weeks(self):
+        files = [agg(project="a", cwd="/Users/me/a", records=prompts((date(2026, 11, 9) + timedelta(days=i)).isoformat(), 2))
+                 for i in range(21)]
+        _, profile = build(files)
+        self.assertIsNone(profile["week"])
+
+    def test_courtesy_only_counts_this_devices_readable_prompts(self):
+        files = [agg(records=prompts("2026-03-01", 5), courtesy={"2026-03-01": [5, 2, 1]}),
+                 agg(device=PC, records=prompts("2026-03-01", 10), courtesy={"2026-03-01": [10, 10, 10]})]
+        _, profile = build(files)
+        self.assertEqual(profile["courtesy"], {"prompts": 5, "please": 2, "thank_you": 1, "scope": "this Mac"})
+
+
+class OpenSource(unittest.TestCase):
+    def test_activity_lists_each_repositorys_projects(self):
+        files = [agg(project="lib", cwd="/Users/me/lib", records=prompts("2026-03-01", 2)),
+                 agg(project="app", cwd="/Users/me/app", records=prompts("2026-03-02", 2)),
+                 agg(project="secret", cwd="/Users/me/secret", records=prompts("2026-03-03", 2))]
+        data = R.collect(files, HERE, home="/Users/me", through=TODAY)
+        ids = {data["labels"][p]["label"]: p for p in data["labels"]}
+        slugs = {ids["lib"]: "me/lib", ids["app"]: "me/app", ids["secret"]: "me/secret"}
+        results = {"me/lib": {"public": True, "license": "MIT", "name": "lib", "slug": "me/lib"},
+                   "me/app": {"public": True, "license": "", "name": "app", "slug": "me/app"},
+                   "me/secret": {"public": False}}
+        activity = R.open_source_activity(data["rows"], slugs, results)
+        self.assertEqual([r["slug"] for r in activity["repositories"]], ["me/lib"])
+        self.assertEqual(activity["repositories"][0]["projects"], [ids["lib"]])
+        self.assertIsNone(R.open_source_activity(data["rows"], slugs, {"me/secret": {"public": False}}))
+
+    def test_github_slugs(self):
+        good = {"git@github.com:me/repo.git": "me/repo", "https://github.com/me/repo": "me/repo",
+                "https://token@github.com/me/repo.git/": "me/repo", "ssh://git@github.com:22/me/re.po.git": "me/re.po"}
+        for url, slug in good.items():
+            self.assertEqual(R.github_slug(url), slug, url)
+        for url in ("https://gitlab.com/me/repo", "https://github.com/me", "https://github.com/me/repo/extra",
+                    "https://evil.example/github.com/me/repo", None):
+            self.assertIsNone(R.github_slug(url), url)
+
+    def test_git_origin_reads_checkouts_and_worktrees(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            (repo / ".git" / "worktrees" / "feature").mkdir(parents=True)
+            (repo / ".git" / "config").write_text(
+                '[core]\n\tbare = false\n[remote "upstream"]\n\turl = https://github.com/other/x\n'
+                '[remote "origin"]\n\turl = git@github.com:me/repo.git\n', encoding="utf-8")
+            (repo / "src").mkdir()
+            self.assertEqual(R.git_origin(str(repo / "src")), "me/repo")
+            work = Path(tmp, "feature")
+            work.mkdir()
+            (work / ".git").write_text(f"gitdir: {repo / '.git' / 'worktrees' / 'feature'}\n", encoding="utf-8")
+            (repo / ".git" / "worktrees" / "feature" / "commondir").write_text("../..\n", encoding="utf-8")
+            self.assertEqual(R.git_origin(str(work)), "me/repo")
+            self.assertIsNone(R.git_origin(str(Path(tmp, "missing"))))
+
+
+class Saving(unittest.TestCase):
+    MP4 = b"\0\0\0\x20ftypisom" + b"\0" * 20
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 8
+
+    def test_saves_without_replacing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = R.save_file("AgentTelemetry Replay 2026.mp4", self.MP4, tmp)
+            second = R.save_file("AgentTelemetry Replay 2026.mp4", self.MP4, tmp)
+            self.assertEqual(os.path.basename(first), "AgentTelemetry Replay 2026.mp4")
+            self.assertEqual(os.path.basename(second), "AgentTelemetry Replay 2026 (2).mp4")
+            R.save_file("AgentTelemetry Recaps 2026 - 03 Your top project.png", self.PNG, tmp)
+
+    def test_rejects_other_names_and_wrong_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("evil.mp4", "AgentTelemetry Replay 2026/../x.mp4", "AgentTelemetry Replay 2026.exe",
+                         "AgentTelemetry Replay 2026..mp4", "../AgentTelemetry Replay 2026.mp4"):
+                with self.assertRaises(ValueError, msg=name):
+                    R.save_file(name, self.MP4, tmp)
+            with self.assertRaises(ValueError):
+                R.save_file("AgentTelemetry Replay 2026.mp4", self.PNG, tmp)
+            with self.assertRaises(ValueError):
+                R.save_file("AgentTelemetry Recaps 2026 - Slides.zip", b"", tmp)
+            self.assertEqual(os.listdir(tmp), [])
+
+
+class CourtesyParser(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="replay-courtesy-")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "session.jsonl"
+
+    def line(self, n, text, ts="2026-10-10T12:00:00Z"):
+        return json.dumps({"uuid": str(uuid.uuid5(uuid.NAMESPACE_OID, str(n))), "type": "user",
+                           "timestamp": ts, "cwd": "/Users/me/x", "sessionId": "s1",
+                           "message": {"role": "user", "content": text}}) + "\n"
+
+    def test_claude_prompts_count_please_and_thanks_without_keeping_text(self):
+        lines = [self.line(1, "Please fix the build"), self.line(2, "thanks, that worked"),
+                 self.line(3, "pleased with it? thankful."), self.line(4, "Thank   you! pls ship"),
+                 # Not typed by the person: a slash command and relayed agent messages.
+                 self.line(5, "/review please"),
+                 self.line(6, "[Message from the session Builder. Your reply goes back to it.]\nplease check"),
+                 self.line(7, '<cross-session-message from="x">thank you</cross-session-message>'),
+                 self.line(8, '["Builder" answered your message. Your next reply goes to you]\nthank you')]
+        self.path.write_text("".join(lines), encoding="utf-8")
+        agg = P.update_file(None, "claude", str(self.path), None, {})
+        day = next(iter(agg["courtesy"]))
+        self.assertEqual(agg["courtesy"][day], [4, 1, 1])
+        self.assertEqual(agg["courtesy_version"], P._COURTESY_VERSION)
+        self.assertNotIn("Please fix", json.dumps(agg["courtesy"]))
+
+    def test_entries_without_the_marker_are_read_again(self):
+        self.path.write_text(self.line(1, "please"), encoding="utf-8")
+        agg = P.update_file(None, "claude", str(self.path), None, {})
+        agg.pop("courtesy_version")
+        agg.pop("courtesy")
+        again = P.update_file(agg, "claude", str(self.path), None, {})
+        self.assertEqual(list(again["courtesy"].values()), [[1, 1, 0]])
+
+    def test_courtesy_never_leaves_this_device(self):
+        import dashboard as D
+        self.assertNotIn("courtesy", D._EXPORT_KEYS)
+
+
+if __name__ == "__main__":
+    unittest.main()

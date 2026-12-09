@@ -63,6 +63,12 @@ so that file stops being a cache and becomes the sole record. Two consequences:
   gone. Totals do not change; usage only moves between rows. A v64 device refuses a v65
   export with "update both". Its `FAST_PRICING` has no OpenAI rows, so it would price these
   rows at $0. Never rebuild. See "Codex's Fast tier" in [sources.md](sources.md).
+- Cache **66** adds Replay's per-day courtesy counts (`courtesy`: readable prompts, "please",
+  "thank you") to Claude Code and Codex entries. Every v53–65 entry is kept, live and
+  archived, and peers on versions 52–65 remain readable. Available logs without
+  `courtesy_version` reparse once in full; the caller keeps the old entry if that fails.
+  Archives keep no counts: their text is gone. Counts only, never text, and never exported
+  to peers. See [docs/replay.md](../replay.md).
 - **`--rebuild` destroys archived sessions too**, not just the Settings buttons — it
   skips the cache entirely and re-parses from disk, and an archived session has no
   disk to parse. Back up `.usage_cache.json` before running it on a machine whose
