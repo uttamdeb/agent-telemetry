@@ -869,10 +869,16 @@ def _replay_slugs(folders):
 
 
 def build_replay():
+    """Replay's facts, from the logs as they are now: the background refresh runs every
+    --interval seconds, so read once more first and the film includes the last minute too."""
     with _refresh_lock:
+        try:
+            _refresh_locked(verbose=False)
+        except Exception as e:      # Replay still opens, with the ledger as it stood
+            sys.stderr.write(f"[replay] reading the latest logs: {e}\n")
         files, local = _replay_files()
         today = _dt.date.today()
-        data = RP.collect(files, local, home=os.path.expanduser("~"), through=today)
+        data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(today))
     devices = _devices_meta()
     stored = RP.load_open_source(_replay_open_source_path()) or {}
     slugs = _replay_slugs(data["folders"])
@@ -903,7 +909,7 @@ def replay_open_source(body):
         return {"ok": True, "checked": 0}
     with _refresh_lock:
         files, local = _replay_files()
-        data = RP.collect(files, local, home=os.path.expanduser("~"), through=_dt.date.today())
+        data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(_dt.date.today()))
     slugs = _replay_slugs(data["folders"])
     active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}
     wanted = sorted({slugs[p] for p in active if p in slugs})[:80]

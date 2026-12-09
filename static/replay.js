@@ -14,6 +14,7 @@ const R = {
   t: 0, playing: false, started: false, muted: false, current: -1,
   audio: null, gain: null, source: null, clockStart: 0, raf: 0,
   name: "", busy: null, slides: new Map(), cards: new Map(), viewed: null, galleryScroll: 0,
+  loading: null, loadedOn: "",
 };
 
 function readName() {
@@ -26,6 +27,10 @@ function cleanName(v) {
 const opts = () => ({name: R.name, capturedAt: R.profile && R.profile.through});
 const fmtClock = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const pad2 = n => String(n).padStart(2, "0");
+const localDay = d => d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const frames2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+const reducedMotion = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
 /* ------------------------------------------------------------ open / close */
 async function open(fromHistory) {
@@ -33,7 +38,9 @@ async function open(fromHistory) {
   if (!shell.open) shell.showModal();
   if (!fromHistory) history.pushState(Object.assign({}, history.state || {}, {replay: true, replayShare: null}), "");
   document.documentElement.classList.add("replay-open");
-  if (!R.data) await load();
+  resize();
+  // Every opening reads the ledger again, so the film always reaches the day it's watched.
+  await load();
   resize();
   paint();
 }
@@ -54,21 +61,242 @@ function onPop() {
   } else if ($("replayShell").open) close();
 }
 
-async function load() {
-  setStatus("Preparing your Replay…");
+function load() {
+  if (!R.loading) R.loading = makeReplay().finally(() => { R.loading = null; });
+  return R.loading;
+}
+
+/* The first Replay of a visit is made in view: the logs are read, the year fills in
+   day by day, then the chapters are written. Later openings only show the screen if
+   reading takes a moment. */
+async function makeReplay() {
+  const mode = R.profile ? "update" : "first", reduced = reducedMotion();
+  let shown = false;
+  const show = () => { if (!shown && $("replayShell").open) { shown = true; making.show(mode); } };
+  const timer = mode === "first" ? (show(), 0) : setTimeout(show, 280);
+  const began = performance.now();
+  let body;
   try {
     const res = await fetch("/api/replay", {cache: "no-store"});
-    const body = await res.json();
+    body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
-    R.data = body;
+    if (!body.profile) throw new Error("the dashboard sent no Replay");
   } catch (e) {
-    setStatus("Replay couldn't load: " + e.message);
+    clearTimeout(timer);
+    if (mode === "update") {
+      await making.hide(true);
+      setStatus("Replay couldn't update: " + e.message);
+      return;
+    }
+    show();
+    making.fail("Replay couldn't load: " + e.message);
     return;
   }
-  setStatus("");
+  clearTimeout(timer);
+  R.loadedOn = localDay(new Date());
+  const changed = !R.data || JSON.stringify(R.data.profile) !== JSON.stringify(body.profile);
+  R.data = body;
   const stored = readName();
-  R.name = cleanName(stored !== null ? stored : R.data.name_hint);
-  setProfile(R.data.profile);
+  R.name = cleanName(stored !== null ? stored : body.name_hint);
+  const film = mode === "first" && !reduced;
+  if (shown) {
+    if (film) await wait(Math.max(0, 520 - (performance.now() - began)));
+    await making.found(body.profile, film);
+    making.step("write");
+    await frames2();          // let "Writing your chapters" show before the score is made
+  }
+  if (changed) setProfile(body.profile);
+  else renderIntro();
+  if (shown) await making.done(mode, reduced);
+  if (mode === "first" && (document.activeElement === $("replayShell") || document.activeElement === document.body)
+      && !$("replayOverlay").hidden && $("replayLayout").hidden === false) {
+    $("replayPlayBig").focus({preventScroll: true});
+  }
+}
+
+/* ------------------------------------------------------------ making the Replay */
+const MONTH_TAGS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const YEAR_COLS = 27;
+/* Every date of the year as a dot: two half-year bands of week columns, Monday on top. */
+function yearCells(year) {
+  const out = [], day = new Date(year, 0, 1), offset = (day.getDay() + 6) % 7;
+  for (let i = 0; day.getFullYear() === year; i++, day.setDate(day.getDate() + 1)) {
+    const week = Math.floor((i + offset) / 7), band = week >= YEAR_COLS ? 1 : 0;
+    // A month is named over its first Monday's column, so July opens the second band.
+    const row = (i + offset) % 7;
+    out.push({key: localDay(day), i, band, col: week - band * YEAR_COLS, row,
+              month: row === 0 && day.getDate() <= 7 ? day.getMonth() : -1});
+  }
+  return out;
+}
+const making = (() => {
+  const M = {raf: 0, cells: null, year: 0, active: null, through: "", end: 0, sweepStart: 0, sweepMs: 1150,
+             sweeping: false, shownCount: -1, devices: 1, failed: false};
+  const el = () => $("replayMaking");
+  const shell = () => $("replayShell");
+  const say = text => { $("replayMakingSay").textContent = text; };
+  function lock(on) {
+    const root = shell();
+    if (on) root.dataset.making = "true"; else delete root.dataset.making;
+    $("replayFilm").toggleAttribute("aria-busy", on);
+    for (const node of root.querySelectorAll(".rp-toolbar, .rp-side, .rp-offer, .rp-name")) {
+      node.inert = on || (root.dataset.rendering === "true" && node.classList.contains("rp-toolbar"));
+    }
+  }
+  function step(name) {
+    const order = ["read", "gather", "write"], at = order.indexOf(name);
+    for (const li of $("replayMakingSteps").children) {
+      const i = order.indexOf(li.dataset.step);
+      li.dataset.state = name === "done" || i < at ? "done" : i === at ? "active" : "";
+    }
+  }
+  function count(n) {
+    if (n === M.shownCount) return;
+    M.shownCount = n;
+    const box = $("replayMakingCount");
+    box.firstElementChild.textContent = n < 0 ? "" : n.toLocaleString("en-US");
+    box.lastElementChild.textContent = n < 0 ? "" : (n === 1 ? "active day" : "active days")
+      + (M.devices > 1 ? ` · ${M.devices} devices` : "");
+  }
+  function show(mode) {
+    const year = (R.profile && R.profile.year) || 2026;
+    if (!M.cells || M.year !== year) { M.cells = yearCells(year); M.year = year; }
+    M.active = null; M.sweeping = false; M.shownCount = -2; M.failed = false;
+    const box = el();
+    box.classList.remove("is-leaving");
+    box.hidden = false;
+    $("replayMakingTitle").textContent = mode === "update" ? "Updating your Replay" : "Making your Replay";
+    $("replayMakingError").hidden = true;
+    $("replayMakingRetry").hidden = true;
+    $("replayMakingSteps").hidden = false;
+    $("replayMakingSteps").children[1].lastElementChild.textContent = "Gathering your " + year;
+    count(-1);
+    step("read");
+    lock(true);
+    say(mode === "update" ? "Updating your Replay with your latest activity." : "Making your Replay from this device's logs.");
+    if (!M.raf) M.raf = requestAnimationFrame(frame);
+  }
+  function found(p, animate) {
+    const dates = (p && p.dates) || [];
+    M.active = new Set(dates);
+    M.devices = (p && p.devices) || 1;
+    M.through = (p && p.through) || localDay(new Date());
+    const last = M.cells.filter(c => c.key <= M.through);
+    M.end = last.length ? last[last.length - 1].i : 0;
+    M.sweepStart = performance.now();
+    M.sweeping = animate;
+    $("replayMakingSteps").children[1].lastElementChild.textContent = M.devices > 1
+      ? `Gathering ${M.year} from ${M.devices} devices` : `Gathering your ${M.year}`;
+    step("gather");
+    if (!animate) { count(dates.length); return Promise.resolve(); }
+    return wait(M.sweepMs + 80).then(() => { M.sweeping = false; count(dates.length); });
+  }
+  async function done(mode, reduced) {
+    step("done");
+    const p = R.profile, empty = !p || p.empty;
+    $("replayMakingTitle").textContent = empty ? "Nothing to replay yet"
+      : mode === "update" ? "Your Replay is up to date" : "Your Replay is ready";
+    say(empty ? "There's no activity to replay yet." : `Your Replay is ready: ${p.dates.length.toLocaleString("en-US")} active ${p.dates.length === 1 ? "day" : "days"}, ${Sc.coverage(p)}.`);
+    if (!empty) await wait(mode === "first" ? (reduced ? 900 : 620) : 320);
+    await hide(reduced || empty);
+  }
+  async function hide(instant) {
+    const box = el();
+    if (!box.hidden && !instant && !reducedMotion()) {
+      box.classList.add("is-leaving");
+      await wait(430);
+    }
+    box.hidden = true;
+    box.classList.remove("is-leaving");
+    lock(false);
+    if (M.raf) cancelAnimationFrame(M.raf);
+    M.raf = 0;
+  }
+  function fail(message) {
+    M.failed = true;
+    $("replayMakingTitle").textContent = "Replay couldn't load";
+    $("replayMakingSteps").hidden = true;
+    count(-1);
+    const err = $("replayMakingError");
+    const reason = message.replace(/^Replay couldn't load: /, "").trim();
+    err.textContent = reason.charAt(0).toUpperCase() + reason.slice(1) + (/[.!?]$/.test(reason) ? "" : ".")
+      + " Your usage is safe; nothing was changed.";
+    err.hidden = false;
+    $("replayMakingRetry").hidden = false;
+    $("replayMakingRetry").focus({preventScroll: true});
+    say(message);
+  }
+  const easeInOut = q => q < .5 ? 4 * q * q * q : 1 - Math.pow(-2 * q + 2, 3) / 2;
+  function frame(now) {
+    M.raf = 0;
+    const box = el();
+    if (box.hidden || !shell().open) return;
+    draw(now);
+    M.raf = requestAnimationFrame(frame);
+  }
+  function draw(now) {
+    const cv = $("replayMakingYear"), w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h || !M.cells) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const cell = w / YEAR_COLS, label = cell * 1.3, gap = cell * 1.0, r = cell * .3;
+    const top = band => band * (label + 7 * cell + gap) + label;
+    ctx.font = `400 ${Math.max(7, cell * .58)}px Menlo, "Cascadia Mono", Consolas, monospace`;
+    ctx.fillStyle = "#7f9993";
+    ctx.textBaseline = "alphabetic";
+    for (const c of M.cells) if (c.month >= 0) ctx.fillText(MONTH_TAGS[c.month], c.col * cell + cell * .14, top(c.band) - cell * .42);
+    const reduced = reducedMotion(), t = now / 1000;
+    let reach = -1;
+    if (M.active) {
+      if (!M.sweeping) reach = Infinity;
+      else {
+        const q = Math.min(1, (now - M.sweepStart) / M.sweepMs);
+        reach = q >= 1 ? Infinity : easeInOut(q) * M.end;
+      }
+    }
+    // Waiting: a soft light runs through the year, left to right, band by band.
+    const span = YEAR_COLS * 2 + 14, wave = reduced || M.failed ? -99 : (t * 19) % span - 7;
+    let lit = 0;
+    for (const c of M.cells) {
+      const x = c.col * cell + cell / 2, y = top(c.band) + c.row * cell + cell / 2;
+      ctx.beginPath();
+      if (c.i <= reach) {
+        if (c.key > M.through) {
+          ctx.arc(x, y, r * .34, 0, 6.2832);
+          ctx.fillStyle = "#294245";
+          ctx.fill();
+        } else if (M.active.has(c.key)) {
+          lit++;
+          const head = Number.isFinite(reach) ? Math.max(0, 1 - (reach - c.i) / 9) : 0;
+          ctx.arc(x, y, r * (1 + head * .35), 0, 6.2832);
+          ctx.fillStyle = head > 0 ? mixHex("#a8ecce", "#ffffff", head * .7) : "#a8ecce";
+          ctx.fill();
+        } else {
+          ctx.arc(x, y, r * .78, 0, 6.2832);
+          ctx.lineWidth = Math.max(1, cell * .09);
+          ctx.strokeStyle = "#48615e";
+          ctx.stroke();
+        }
+        continue;
+      }
+      const pos = c.col + c.band * YEAR_COLS + c.row * .4;
+      const b = reduced ? 0 : Math.exp(-((pos - wave) ** 2) / 9);
+      ctx.arc(x, y, r * (.5 + .42 * b), 0, 6.2832);
+      ctx.fillStyle = mixHex("#2c4649", "#a8ecce", b * .85);
+      ctx.fill();
+    }
+    if (M.active && M.sweeping) count(lit);
+  }
+  return {show, found, step, done, hide, fail};
+})();
+function mixHex(a, b, q) {
+  const x = [1, 3, 5].map(i => parseInt(a.slice(i, i + 2), 16)), y = [1, 3, 5].map(i => parseInt(b.slice(i, i + 2), 16));
+  return "rgb(" + x.map((v, i) => Math.round(v + (y[i] - v) * q)).join(",") + ")";
 }
 
 function setProfile(p) {
@@ -103,6 +331,8 @@ function renderIntro() {
   $("replayNameLabel").textContent = R.name ? "Change the name on the greeting" : "Add your name to the greeting";
   $("replayCoverage").textContent = Sc.coverage(p);
   $("replayScope").textContent = `${p.devices} ${p.devices === 1 ? "device" : "devices"} · ${R.tl.chapters.length} chapters · ${R.tl.seconds} seconds`;
+  const made = R.data && R.data.generated_at ? new Date(R.data.generated_at * 1000) : null;
+  $("replayFresh").textContent = made ? "Up to date as of " + made.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : "";
   const note = Sc.coverageNote(p);
   $("replayTokenNote").hidden = !note;
   $("replayTokenNote").textContent = note ? "Token totals: " + note : "";
@@ -219,8 +449,11 @@ function sync(force) {
   $("replaySound").querySelector("use").setAttribute("href", R.muted ? "#i-mute" : "#i-sound");
   $("replaySound").setAttribute("aria-label", R.muted ? "Unmute music" : "Mute music");
   $("replayClock").textContent = fmtClock(R.t) + " / " + fmtClock(R.tl.seconds);
+  fillSegments(R.t);
+}
+function fillSegments(t) {
   Array.from($("replaySegments").children).forEach((seg, i) => {
-    const ch = R.tl.chapters[i], f = Math.max(0, Math.min(1, (R.t - ch.start) / ch.seconds));
+    const ch = R.tl.chapters[i], f = Math.max(0, Math.min(1, (t - ch.start) / ch.seconds));
     seg.firstElementChild.style.width = Math.round(f * 1000) / 10 + "%";
   });
 }
@@ -309,6 +542,7 @@ function stopSound() {
 
 /* ------------------------------------------------------------ transport */
 function play() {
+  if (R.busy) return;       // the film shows the frames being saved
   if (!R.tl) return;
   if (R.t >= R.tl.seconds - 0.01) R.t = 0;
   R.started = true;
@@ -383,6 +617,23 @@ async function save(name, blob) {
 
 const chapterFile = (c, ext, kind) => `AgentTelemetry ${kind} 2026 - ${pad2(c.index + 1)} ${c.title}.${ext}`;
 
+/* While a video is made, the film plays the frames as they're rendered, with progress on top. */
+function renderView(on, title) {
+  const shell = $("replayShell");
+  if (on) shell.dataset.rendering = "true"; else delete shell.dataset.rendering;
+  $("replayRender").hidden = !on;
+  shell.querySelector(".rp-toolbar").inert = on;
+  $("replaySaveClip").disabled = on;
+  $("replaySaveAll").disabled = on;
+  if (on) {
+    $("replayRenderTitle").textContent = title;
+    $("replayRenderPct").textContent = "0%";
+    $("replayRenderFill").style.width = "0%";
+    $("replayRenderChapter").textContent = "";
+    $("replayRenderCancel").hidden = false;
+  }
+}
+
 /* index: a chapter, or undefined for the full Replay. */
 async function exportVideo(index) {
   if (R.busy) { setStatus("One save at a time: wait for the current one to finish."); return; }
@@ -393,12 +644,17 @@ async function exportVideo(index) {
   const controller = new AbortController();
   R.busy = controller;
   $("replayCancel").onclick = () => controller.abort();
+  $("replayRenderCancel").onclick = () => controller.abort();
   const label = whole ? "the full Replay" : `“${first.title}”`;
+  const film = $("replayCanvas"), filmCtx = film.getContext("2d");
+  const offset = whole ? 0 : first.start;
+  let shownChapter = -1;
   try {
     if (!(await Md.canExport())) throw new Error("This browser can't make MP4 video. Open the dashboard in Chrome, Edge or Safari to save it.");
     // Ask about sound first: without an audio encoder there is no soundtrack to make.
     const audioConfig = await Md.pickAudioConfig();
-    setStatus(`Rendering ${label}…`, 0, true);
+    setStatus("");
+    renderView(true, whole ? "Saving your Replay" : `Saving “${first.title}”`);
     let audio = null;
     if (audioConfig) {
       const score = ensureScore();
@@ -411,13 +667,27 @@ async function exportVideo(index) {
     const {parts, sound, soundError} = await Md.encodeMp4({
       canvas, frames, fps: FPS, audio, audioConfig, signal: controller.signal,
       draw: (cv, i) => {
-        const t = i / FPS + (whole ? 0 : first.start);
+        const t = i / FPS + offset;
         const k = chapterAt(Math.min(t, R.tl.seconds - 0.0001)), c = R.tl.chapters[k];
         Sc.draw(ctx, c.key, t - c.start, R.profile, o);
+        if (i % 3 === 0) filmCtx.drawImage(canvas, 0, 0, film.width, film.height);
+        if (k !== shownChapter) {
+          shownChapter = k;
+          $("replayRenderChapter").textContent = whole
+            ? `Chapter ${k + 1} of ${R.tl.chapters.length} · ${c.title}` : `Chapter ${k + 1} · ${c.title}`;
+        }
       },
-      onProgress: f => setStatus(`Rendering ${label}… ${Math.floor(f * 100)}%`, f, true),
+      onProgress: f => {
+        const pct = Math.floor(f * 100) + "%";
+        $("replayRenderPct").textContent = pct;
+        $("replayRenderFill").style.width = Math.round(f * 1000) / 10 + "%";
+        fillSegments(offset + f * seconds);
+      },
     });
-    setStatus("Saving…", 1, false);
+    $("replayRenderTitle").textContent = NATIVE ? "Saving to Downloads…" : "Saving…";
+    $("replayRenderPct").textContent = "100%";
+    $("replayRenderFill").style.width = "100%";
+    $("replayRenderCancel").hidden = true;
     const saved = await save(name, new Blob(parts, {type: "video/mp4"}));
     setStatus(sound ? saved : saved + (soundError
       ? " It has no sound: the soundtrack couldn't be encoded (" + soundError + ")."
@@ -426,6 +696,9 @@ async function exportVideo(index) {
     setStatus(e.name === "AbortError" ? "Cancelled." : "Couldn't save the video: " + e.message);
   } finally {
     R.busy = null;
+    renderView(false);
+    sync();
+    paint();
   }
 }
 
@@ -477,6 +750,7 @@ async function renderGallery() {
     view.dataset.image = "slide:" + c.key;
     const img = document.createElement("img");
     img.alt = ""; img.decoding = "async";
+    img.addEventListener("load", () => { view.dataset.ready = ""; }, {once: true});
     view.append(img);
     view.addEventListener("click", () => navigateCard("slide:" + c.key));
     const cap = document.createElement("span");
@@ -651,7 +925,12 @@ function wire() {
     else if (e.code === "Space" && !e.target.closest("button")) { e.preventDefault(); toggle(); }
     else if (e.key === "m" || e.key === "M") sound();
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+  $("replayMakingRetry").addEventListener("click", () => load().then(() => { resize(); paint(); }));
+  // Left open overnight, the film moves on to the new day when its tab comes back.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { pause(); return; }
+    if ($("replayShell").open && !R.busy && R.loadedOn && R.loadedOn !== localDay(new Date())) load().then(paint);
+  });
   if ((history.state || {}).replay) open(true).then(() => showShare(history.state.replayShare || null));
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);

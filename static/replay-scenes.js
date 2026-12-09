@@ -50,7 +50,9 @@ const comma = n => Math.round(n).toLocaleString("en-US");
 const dayOf = s => new Date(s + "T12:00:00");
 const weekday = d => (d.getDay() + 6) % 7;
 const coverDate = s => { const d = dayOf(s.slice(0, 10)); return MONTHS[d.getMonth()] + " " + d.getDate(); };
-const coverage = p => coverDate(p.dates[0]) + " – " + coverDate(p.dates[p.dates.length - 1]) + ", " + (p.year || 2026);
+/* The film covers the year up to the day it is watched (p.through), even when that day was quiet. */
+const lastDay = p => { const last = p.dates[p.dates.length - 1]; return p.through && p.through > last ? p.through : last; };
+const coverage = p => coverDate(p.dates[0]) + " – " + coverDate(lastDay(p)) + ", " + (p.year || 2026);
 const addDays = (s, n) => { const d = dayOf(s); d.setDate(d.getDate() + n); return iso(d); };
 const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 
@@ -288,7 +290,7 @@ function strip(ctx, t, p, mode = "all", highlight = [], reveal = [.18, 1.44]) {
   const [substrate, hollow, focus] = mode === "quiet" ? ["#293E40", "#395356", "#536867"]
     : mode === "bento" ? ["#E0E7D8", "#98AAA2", MINT_INK] : ["#213A3E", OUTLINE, MINT];
   stationery(ctx, x0, y, width, 188, substrate, 5);
-  const dates = p.dates, cells = cellsBetween(dates[0], dates[dates.length - 1]);
+  const dates = p.dates, cells = cellsBetween(dates[0], lastDay(p));
   const selected = new Set(highlight);
   if (cells.length < 36 && dates.length <= 5) {
     dates.forEach((day, i) => {

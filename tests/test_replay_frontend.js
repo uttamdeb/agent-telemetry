@@ -136,6 +136,17 @@ function longNames() {
   }
   assert(Sc.narration('project', rich(), {}).includes('tenten-ai-service'), 'actual project names');
 }
+// The film covers the year up to the day it's watched, even after a quiet stretch,
+// and reaches a paired device's later date.
+{
+  const quiet = Object.assign(sparse(), {dates: ['2026-12-02'], through: '2026-12-09'});
+  assert.strictEqual(Sc.coverage(quiet), 'Dec 2 – Dec 9, 2026');
+  const ahead = Object.assign(sparse(), {dates: ['2026-12-02', '2026-12-10'], through: '2026-12-10'});
+  assert.strictEqual(Sc.coverage(ahead), 'Dec 2 – Dec 10, 2026');
+  const unknown = Object.assign(sparse(), {through: undefined});
+  assert.strictEqual(Sc.coverage(unknown), 'Dec 2 – Dec 2, 2026');
+  assert(/Dec 2 – Dec 9, 2026/.test(Sc.narration('welcome', quiet, {name: 'Uttam'})));
+}
 
 /* ------------------------------------------------------------ every scene, slide and card draws */
 for (const [label, p] of [['rich', rich()], ['sparse', sparse()], ['long', longNames()]]) {

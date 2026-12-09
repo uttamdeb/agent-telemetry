@@ -500,7 +500,7 @@
             <button class="rp-btn sm" type="submit">Save</button>
           </form>
         </div>
-        <p class="rp-coverage"><strong id="replayCoverage"></strong><span id="replayScope"></span></p>
+        <p class="rp-coverage"><strong id="replayCoverage"></strong><span id="replayScope"></span><span class="rp-fresh" id="replayFresh"></span></p>
         <p class="rp-note" id="replayTokenNote" hidden></p>
         <div class="rp-offer" id="replayOffer" hidden></div>
       </section>
@@ -512,6 +512,31 @@
           <button class="rp-tap right" id="replayTapNext" type="button" aria-label="Next chapter" tabindex="-1"></button>
           <div class="rp-overlay" id="replayOverlay"><button type="button" id="replayPlayBig" autofocus><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span id="replayPlayCaption">Play with sound</span></button></div>
           <div class="sr-only" id="replayNow" aria-live="polite"></div>
+          <div class="rp-making" id="replayMaking" hidden>
+            <div class="rp-making-glow" aria-hidden="true"></div>
+            <div class="rp-making-head" aria-hidden="true"><span>AgentTelemetry</span><span>Replay 2026</span></div>
+            <p class="rp-making-title" id="replayMakingTitle">Making your Replay</p>
+            <p class="rp-making-sub" aria-hidden="true">Your year with AI Agents</p>
+            <canvas class="rp-making-year" id="replayMakingYear" aria-hidden="true"></canvas>
+            <p class="rp-making-count" id="replayMakingCount" aria-hidden="true"><b></b><span></span></p>
+            <ol class="rp-making-steps" id="replayMakingSteps">
+              <li data-step="read"><i aria-hidden="true"></i><span>Reading your latest logs</span></li>
+              <li data-step="gather"><i aria-hidden="true"></i><span>Gathering your 2026</span></li>
+              <li data-step="write"><i aria-hidden="true"></i><span>Writing your chapters</span></li>
+            </ol>
+            <p class="rp-making-error" id="replayMakingError" hidden></p>
+            <button class="rp-making-retry" id="replayMakingRetry" type="button" hidden>Try again</button>
+            <p class="rp-making-foot" aria-hidden="true">Made on this device · no AI calls</p>
+            <div class="sr-only" id="replayMakingSay" role="status"></div>
+          </div>
+          <div class="rp-render" id="replayRender" hidden>
+            <div class="rp-render-card">
+              <div class="rp-render-top"><span class="rp-render-dot" aria-hidden="true"></span><span class="rp-render-title" id="replayRenderTitle">Saving your Replay</span><span class="rp-render-pct" id="replayRenderPct" aria-hidden="true">0%</span></div>
+              <div class="rp-render-chapter" id="replayRenderChapter" aria-live="polite"></div>
+              <div class="rp-render-bar" aria-hidden="true"><span id="replayRenderFill"></span></div>
+              <button class="rp-render-cancel" id="replayRenderCancel" type="button">Cancel</button>
+            </div>
+          </div>
         </div>
         <div class="rp-toolbar">
           <button type="button" class="rp-icon" id="replayPrev" aria-label="Previous chapter" title="Previous chapter"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg></button>

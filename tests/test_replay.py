@@ -1,12 +1,14 @@
 """Replay 2026: the facts behind each chapter, project identity and saving."""
 from collections import Counter
 from datetime import date, timedelta
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -39,7 +41,7 @@ def prompts(day, n, model="Claude Sonnet 5.5", tokens=0, **row):
 
 
 def build(files, today=TODAY, open_source=None):
-    data = R.collect(files, HERE, home="/Users/me", through=today)
+    data = R.collect(files, HERE, home="/Users/me", through=R.window(today))
     return data, R.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
                            DEVICES, HERE, today, open_source=open_source)
 
@@ -150,12 +152,72 @@ class ProjectIdentity(unittest.TestCase):
         self.assertNotIn("\n", label["label"])
         self.assertTrue(all(ch.isprintable() for ch in label["label"]))
 
-    def test_rows_outside_2026_and_after_today_are_ignored(self):
+    def test_rows_outside_2026_and_past_every_time_zone_are_ignored(self):
         records = {**prompts("2025-12-31", 9), **prompts("2026-01-01", 1),
-                   **prompts("2026-12-08", 2), **prompts("2026-12-10", 50)}
+                   **prompts("2026-12-08", 2), **prompts("2026-12-12", 50)}
         _, profile = build([agg(records=records)])
         self.assertEqual(profile["prompts"], 3)
         self.assertEqual(profile["dates"], ["2026-01-01", "2026-12-08"])
+
+
+class Coverage(unittest.TestCase):
+    """Replay reaches the day it is watched, and paired devices' later dates."""
+
+    def test_a_quiet_today_still_counts_as_covered(self):
+        _, profile = build([agg(records=prompts("2026-12-06", 2))])
+        self.assertEqual(profile["through"], TODAY.isoformat())
+        self.assertEqual(profile["dates"], ["2026-12-06"])
+
+    def test_todays_prompts_are_in(self):
+        _, profile = build([agg(records={**prompts("2026-12-08", 1), **prompts(TODAY.isoformat(), 4)})])
+        self.assertEqual(profile["prompts"], 5)
+        self.assertEqual(profile["dates"][-1], TODAY.isoformat())
+
+    def test_a_paired_device_already_on_tomorrow_is_kept(self):
+        # A device a few time zones east of this one has already started its next day.
+        files = [agg(records=prompts(TODAY.isoformat(), 1)),
+                 agg(project="tokyo", device=PC, records=prompts("2026-12-10", 3))]
+        _, profile = build(files)
+        self.assertEqual(profile["prompts"], 4)
+        self.assertEqual(profile["dates"], [TODAY.isoformat(), "2026-12-10"])
+        self.assertEqual(profile["through"], "2026-12-10")
+
+    def test_the_window_is_two_dates_ahead_and_stops_at_year_end(self):
+        self.assertEqual(R.window(TODAY), date(2026, 12, 11))
+        self.assertEqual(R.window(date(2026, 12, 30)), R.END)
+        self.assertEqual(R.window(date(2027, 1, 20)), R.END)
+        _, profile = build([agg(records=prompts("2026-12-31", 1))], today=date(2027, 1, 20))
+        self.assertEqual(profile["through"], "2026-12-31")
+
+    def test_the_dashboard_reads_the_logs_again_before_building(self):
+        import dashboard as D
+        calls = []
+        files = [agg(records=prompts(TODAY.isoformat(), 2))]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(D, "_refresh_locked", side_effect=lambda **kw: calls.append("refresh")), \
+                mock.patch.object(D, "_replay_files", side_effect=lambda: calls.append("files") or (files, HERE)), \
+                mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+            day.today.return_value = TODAY
+            body = D.build_replay()
+        self.assertEqual(calls, ["refresh", "files"])
+        self.assertEqual(body["profile"]["prompts"], 2)
+        self.assertEqual(body["profile"]["through"], TODAY.isoformat())
+
+    def test_a_failed_read_still_builds_from_the_ledger(self):
+        import dashboard as D
+        files = [agg(records=prompts(TODAY.isoformat(), 2))]
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(D, "_refresh_locked", side_effect=OSError("disk asleep")), \
+                mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
+                mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                mock.patch.object(D.sys, "stderr", err):
+            body = D.build_replay()
+        self.assertFalse(body["profile"]["empty"])
+        self.assertIn("disk asleep", err.getvalue())
 
 
 class TokenCoverage(unittest.TestCase):

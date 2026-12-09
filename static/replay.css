@@ -122,6 +122,72 @@ html.replay-open{overflow:hidden}
 .rp-empty h2{margin:0 0 10px;font-size:1.6rem;letter-spacing:-.03em}
 .rp-empty p{margin:0;color:var(--mid);line-height:1.6}
 
+/* ---------- making the Replay: the film's own screen while the facts load ---------- */
+.rp-making{position:absolute;z-index:6;inset:0;display:flex;flex-direction:column;container-type:size;overflow:hidden;
+  padding:7.5% 8% 6.5%;box-sizing:border-box;color:#fff4df;text-align:left;
+  background:radial-gradient(130% 72% at 28% 26%,#21474a 0%,#14302f 46%,#0d1c21 100%);
+  transition:opacity .42s ease,transform .42s ease}
+.rp-making[hidden]{display:none}
+.rp-making.is-leaving{opacity:0;transform:scale(1.025)}
+.rp-making>*{position:relative}
+.rp-making-glow{position:absolute;left:28%;top:24%;width:150cqw;height:150cqw;margin:-75cqw 0 0 -75cqw;border-radius:50%;pointer-events:none;
+  background:radial-gradient(closest-side,#a8ecce30,#a8ecce12 42%,transparent 72%);animation:rp-pulsar 3.4s ease-in-out infinite}
+@keyframes rp-pulsar{0%,100%{transform:scale(.8);opacity:.5}50%{transform:scale(1.05);opacity:1}}
+.rp-making-head{display:flex;justify-content:space-between;gap:4cqw;font:400 2.6cqw/1 Menlo,"Cascadia Mono",Consolas,monospace;
+  letter-spacing:.09em;text-transform:uppercase;color:#a1b8b0}
+.rp-making-title{margin:12cqw 0 0;max-width:86cqw;color:#fff4df;text-wrap:balance;letter-spacing:-.005em;
+  font:800 12.6cqw/.94 "Avenir Next Condensed","Bahnschrift","Arial Narrow","Roboto Condensed","Helvetica Neue",Arial,sans-serif;font-stretch:condensed}
+.rp-making-sub{margin:3.2cqw 0 0;color:#a8ecce;font:700 6.2cqw/1.1 "Bradley Hand","Segoe Print","Ink Free","Comic Sans MS",cursive}
+.rp-film .rp-making-year{position:relative;inset:auto;display:block;width:100%;height:auto;aspect-ratio:27/17.6;margin:auto 0 0}
+.rp-making-count{display:flex;align-items:baseline;gap:2.4cqw;min-height:11.5cqw;margin:3.6cqw 0 0;color:#fff4df;
+  font:700 4.1cqw/1 "Avenir Next","Segoe UI","Helvetica Neue",Arial,sans-serif}
+.rp-making-count b{color:#a8ecce;font-variant-numeric:tabular-nums;
+  font:800 11.5cqw/1 "Avenir Next Condensed","Bahnschrift","Arial Narrow","Roboto Condensed","Helvetica Neue",Arial,sans-serif;font-stretch:condensed}
+.rp-making-steps{list-style:none;display:grid;gap:2.5cqw;margin:4.4cqw 0 0;padding:0;color:#8ea7a0;
+  font:600 3.75cqw/1.25 "Avenir Next","Segoe UI","Helvetica Neue",Arial,sans-serif}
+.rp-making-steps[hidden]{display:none}
+.rp-making-steps li{display:flex;align-items:center;gap:3cqw;transition:color .3s}
+.rp-making-steps i{position:relative;flex:none;width:3.7cqw;height:3.7cqw;border-radius:50%;box-shadow:inset 0 0 0 .55cqw #48615e}
+.rp-making-steps li[data-state="active"]{color:#fff4df}
+.rp-making-steps li[data-state="active"] i{background:#a8ecce;box-shadow:0 0 0 0 #a8ecce80;animation:rp-step 1.15s ease-out infinite}
+@keyframes rp-step{from{box-shadow:0 0 0 0 #a8ecce80}to{box-shadow:0 0 0 2cqw #a8ecce00}}
+.rp-making-steps li[data-state="done"]{color:#cfe9dc}
+.rp-making-steps li[data-state="done"] i{background:#a8ecce;box-shadow:none}
+.rp-making-steps li[data-state="done"] i::after{position:absolute;left:1.3cqw;top:.62cqw;width:.85cqw;height:1.75cqw;content:"";
+  border:solid #132925;border-width:0 .55cqw .55cqw 0;transform:rotate(45deg)}
+.rp-making-error{margin:4.4cqw 0 0;color:#ffd7a0;font:600 3.7cqw/1.45 "Avenir Next","Segoe UI","Helvetica Neue",Arial,sans-serif}
+.rp-making-error[hidden],.rp-making-retry[hidden]{display:none}
+.rp .rp-making-retry{align-self:flex-start;min-height:36px;margin:3.4cqw 0 0;padding:1.8cqw 5cqw;border:2px solid #164734;border-radius:999px;
+  background:#e4f2e0;color:#16322a;font-size:max(13px,3.7cqw);font-weight:740}
+.rp .rp-making-retry:hover{background:#f2ffe9}
+.rp-making-foot{margin:5.6cqw 0 0;color:#7f9993;font:400 2.45cqw/1.3 Menlo,"Cascadia Mono",Consolas,monospace;letter-spacing:.08em;text-transform:uppercase}
+.replay-shell[data-making="true"] .rp-overlay,.replay-shell[data-making="true"] .rp-segments,
+.replay-shell[data-making="true"] .rp-tap,.replay-shell[data-rendering="true"] .rp-overlay,
+.replay-shell[data-rendering="true"] .rp-tap{display:none}
+.replay-shell[data-making="true"] .rp-toolbar,.replay-shell[data-making="true"] .rp-side,
+.replay-shell[data-making="true"] .rp-offer,.replay-shell[data-making="true"] .rp-name{opacity:.38;transition:opacity .3s}
+.replay-shell[data-rendering="true"] .rp-toolbar{opacity:.38}
+.rp-fresh{display:block;color:#8fd9b9;font-size:.82rem}
+.rp-fresh:empty{display:none}
+
+/* ---------- saving a video: the frames being rendered play in the film, with progress on top ---------- */
+.rp-render{position:absolute;z-index:5;inset:auto 0 0;padding:0 4.6% 5.4%;container-type:inline-size}
+.rp-render[hidden]{display:none}
+.rp-render-card{padding:3.8cqw 4.6cqw 2.8cqw;border:1px solid #a8ecce45;border-radius:4.4cqw;color:#fff4df;
+  background:#0c1a1fe8;-webkit-backdrop-filter:blur(12px) saturate(1.25);backdrop-filter:blur(12px) saturate(1.25);box-shadow:0 12px 34px #000a}
+.rp-render-top{display:flex;align-items:center;gap:2.6cqw;font:740 4.5cqw/1.15 "Avenir Next","Segoe UI","Helvetica Neue",Arial,sans-serif}
+.rp-render-dot{flex:none;width:2.6cqw;height:2.6cqw;border-radius:50%;background:#ff7a66;animation:rp-rec 1.3s ease-in-out infinite}
+@keyframes rp-rec{0%,100%{opacity:1;box-shadow:0 0 0 0 #ff7a6670}50%{opacity:.55;box-shadow:0 0 0 1.4cqw #ff7a6600}}
+.rp-render-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-render-pct{color:#a8ecce;font:400 3.8cqw/1 Menlo,"Cascadia Mono",Consolas,monospace;font-variant-numeric:tabular-nums}
+.rp-render-chapter{margin:1.5cqw 0 0 5.2cqw;overflow:hidden;color:#a1b8b0;text-overflow:ellipsis;white-space:nowrap;
+  font:600 3.5cqw/1.3 "Avenir Next","Segoe UI","Helvetica Neue",Arial,sans-serif}
+.rp-render-bar{height:1.4cqw;margin:3.2cqw 0 0;border-radius:1cqw;background:#ffffff21;overflow:hidden}
+.rp-render-bar span{display:block;width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,#6fcfaa,#a8ecce 60%,#e6fff2);transition:width .2s linear}
+.rp .rp-render-cancel{min-height:32px;margin:1.4cqw 0 0 -1cqw;padding:1cqw;border:0;background:none;color:#d6eee2;
+  font:600 max(12px,3.5cqw)/1.2 "Avenir Next","Segoe UI","Helvetica Neue",Arial,sans-serif;text-decoration:underline;text-underline-offset:3px}
+.rp .rp-render-cancel:hover{color:#fff}
+
 /* ---------- share cards ---------- */
 .rp-share{width:min(900px,calc(100vw - 24px));max-height:calc(100dvh - 28px);padding:0;border:1px solid #588378;border-radius:16px;
   background:#13272d;color:#f6f3e7;box-shadow:0 24px 80px #000a;overflow:auto;font-family:"Avenir Next",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -143,6 +209,9 @@ html.replay-open{overflow:hidden}
 .rp-card:hover,.rp-card:focus-within{background:#254341;border-color:#8dbea9}
 .rp-card-view{display:block;width:100%;padding:0;border:0;border-radius:5px;background:#10262b;aspect-ratio:9/16;overflow:hidden}
 .rp-card-view img{display:block;width:100%;height:100%;object-fit:contain}
+.rp-card-view:not([data-ready]){background:linear-gradient(105deg,#10262b 35%,#1f3f43 50%,#10262b 65%) 0 0/300% 100%;animation:rp-shimmer 1.5s linear infinite}
+@keyframes rp-shimmer{from{background-position:100% 0}to{background-position:0 0}}
+.rp-card-view:not([data-ready]) img{visibility:hidden}
 .rp-card-cap{display:flex;align-items:start;justify-content:space-between;gap:5px;min-height:28px;padding:2px 3px;font-size:.74rem;line-height:1.25}
 .rp-fmt{flex:none;padding:3px 5px;border:0;border-radius:4px;background:transparent;color:#adefd3;font:.64rem ui-monospace,Menlo,monospace}
 .rp-fmt:hover{background:#13272d}
@@ -186,4 +255,5 @@ html.replay-open{overflow:hidden}
   .rp-share-grid{grid-template-columns:repeat(3,minmax(0,1fr));padding:10px;gap:7px}
   .rp-card-cap{display:block;font-size:.68rem}
 }
-@media(prefers-reduced-motion:reduce){.replay-shell[open]{animation:none}.rp-bar span{transition:none}}
+@media(prefers-reduced-motion:reduce){.replay-shell[open]{animation:none}.rp-bar span,.rp-render-bar span,.rp-making,.rp-making-steps li{transition:none}
+  .rp-making-glow,.rp-making-steps li[data-state="active"] i,.rp-render-dot,.rp-card-view:not([data-ready]){animation:none}}

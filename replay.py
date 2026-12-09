@@ -26,6 +26,9 @@ import urllib.request
 YEAR = 2026
 START = date(YEAR, 1, 1)
 END = date(YEAR, 12, 31)
+# Every ledger date is its own device's local date. Time zones lie up to 26 hours
+# apart, so a paired device can already be two dates past this one's today.
+AHEAD_DAYS = 2
 TOKEN_FIELDS = ("in", "out", "cr", "cc")
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 BANDS = ("nights", "mornings", "afternoons", "evenings")
@@ -118,6 +121,12 @@ def _buckets(agg):
         return [(s.get("project") or agg.get("project") or "", s.get("cwd") or agg.get("cwd"),
                  s["records"]) for s in sessions]
     return [(agg.get("project") or "", agg.get("cwd"), agg.get("records", {}))]
+
+
+def window(today):
+    """The last date Replay reads on `today`: this device's today, plus the dates a
+    paired device in a later time zone may already have reached."""
+    return min(END, today + timedelta(days=AHEAD_DAYS))
 
 
 def collect(files, local_device, home=None, through=None):
@@ -335,8 +344,12 @@ def _rhythm(hourly):
 
 def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_source=None):
     """The facts each chapter and share card shows. Plain data, no wording."""
-    through = min(END, today)
+    # Replay covers the year up to the day it is watched, or later where a paired
+    # device's own date already is.
     dates = sorted({r["date"] for r in rows})
+    through = min(END, today)
+    if dates:
+        through = max(through, date.fromisoformat(dates[-1]))
     if not dates:
         return {"year": YEAR, "empty": True, "through": through.isoformat(), "chapters": []}
     names = {pid: v["label"] for pid, v in labels.items()}

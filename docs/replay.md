@@ -10,9 +10,20 @@ the person asks for the open-source check.
 
 `GET /api/replay` → `dashboard.build_replay()` → `replay.collect()` + `replay.profile()`.
 
+- **Fresh every time.** `build_replay()` runs one incremental refresh (`_refresh_locked`)
+  before reading, so the film includes the last minute too, not just the last background
+  refresh (about 20 ms on a warm ledger). A refresh that fails is written to stderr and the
+  Replay is built from the ledger as it stood. The page fetches `/api/replay` on every
+  opening, and again when a Replay left open comes back to view on a new day.
 - **Rows.** The same de-duplicated aggregates `/api/data` reads (`_replay_files()`: this
   device's ledger plus paired devices' mirrors, display aliases and relocations applied),
-  flattened to one row per day, tool, device and project. Only 2026, only through today.
+  flattened to one row per day, tool, device and project. Archived and retained usage is in
+  them, as it is in `/api/data`. Only 2026, up to `replay.window(today)`: today plus
+  `AHEAD_DAYS` (2), because each device dates its rows in its own time zone and a paired
+  device can already be up to two dates ahead (time zones span 26 hours).
+- **The covered range** runs from the first active day to `profile.through`: the day the
+  Replay is watched, or a paired device's later date. A quiet today still counts as covered,
+  so the welcome card, the coverage line and the year strip end on the viewing day.
 - **Prompts** are the `user` counts, the dashboard's "Your prompts". **Tokens** are
   input + output + cache read + cache write, as recorded.
 - **Chapters adapt to the data** (`replay.chapters()`, the prototype's rules): the project
@@ -85,6 +96,22 @@ whole grapheme clusters (CJK counts double).
 token-counter ticks on the counter's beats. It matches `score.py` sample for sample except
 the hi-hat/snare noise, which is a seeded generator here rather than NumPy's. The player
 clocks motion from the `AudioContext`, so picture and music stay locked.
+
+## Making it, in view
+
+The film's own screen covers the wait (`making` in `static/replay.js`, `.rp-making` in
+`replay.css`). On the first opening of a visit it reads in three real steps: "Reading your
+latest logs" while `/api/replay` answers, then "Gathering 2026 from N devices" while the
+year fills in day by day on a dot calendar (active days lit, quiet ones hollow, the days
+still ahead faint) and the active-day count runs up, then "Writing your chapters" while the
+timeline and score are made. "Your Replay is ready" fades into the poster frame. Later
+openings show "Updating your Replay" only if reading takes more than 280 ms. A failed read
+says why, says nothing was changed, and offers Try again. With reduced motion there is no
+sweep, glow or pulse. While it shows, the player controls are inert.
+
+While a video saves, the film plays the frames being encoded (every third one), the chapter
+bars fill, and a card on the film shows the chapter, percent and Cancel. Share cards
+shimmer until each PNG is drawn.
 
 ## Saving
 
