@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.7 (pre-release)
+
+- Replay 2026 from the editor: an Agent desk button and the "AgentTelemetry: Open Replay 2026" command open the local dashboard straight into Replay.
+
 ## 2.3.6 (pre-release)
 
 - The bundled AgentTelemetry 2.3.6 backend, which reports version 2.3.6. Nothing else changed since 2.3.5: this pre-release keeps the extension's version in step with the app and AgentTelemetry Pro 2.3.6.
