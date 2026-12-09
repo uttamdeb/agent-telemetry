@@ -37,8 +37,8 @@ this machine (`POST /api/release-notes` with `{"action":"channel","channel":…}
   draft never), so a stable release newer than every beta still wins.
 
 Until the user picks one, a copy follows **Beta** when it is a beta build (its version ends
-in `-beta.N`) or is newer than the latest stable release (the Windows installer, the
-editor's backend and the Python package report a bare version, beta or not), and
+in `-beta.N`) or is newer than the latest stable release (the editor's backend and the
+Python package report a bare version, beta or not), and
 **Stable** otherwise. On Stable, a beta newer than the latest stable release stays until a
 newer stable one is out: an older version is never offered, because an older app reads a
 newer ledger as an unknown version and keeps only its archived sessions, dropping the

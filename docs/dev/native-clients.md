@@ -110,7 +110,11 @@ folder BEFORE `python315.zip`: a
 the stdlib's xkcd module (it opens a browser), so the backend could not start. Keep it first, and keep
 `antigravity` the only top-level module named like a stdlib one (`test_release_packaging.py`). `windows/installer/register_install.py` registers app
 controls, preserves an existing owned login opt-in, and guards installation/uninstall
-against a live or closing client; it never deletes the ledger or preferences. Run
+against a live or closing client; it never deletes the ledger or preferences. The tray starts the
+backend with the version `build.py` wrote into `BUILD-INFO.json` (`build_version()` in
+`windows/monitor.py`), so a beta EXE reports `2.3.7-beta.2`, not `2.3.7`; with the bare number the
+update check took a beta for the finished release and never offered that version's later builds.
+A source install has no `BUILD-INFO.json` and reports `APP_VERSION`, which the version bump updates. Run
 `tests/run_windows_installer.py` on Windows to verify install, packaged Win32 UI, upgrade,
 running-client refusal and uninstall against mock archived data; supply the release
 version, source commit and cache version as expected values. CI reads all three from the
