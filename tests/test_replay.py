@@ -343,11 +343,11 @@ class Chapters(unittest.TestCase):
         _, profile = build([agg(records=prompts("2026-03-01", 5)), agg(device=PC, records=prompts("2026-03-02", 2))],
                            devices=meta)
         self.assertEqual(profile["device_list"], [
-            {"name": "Studio Mac", "local": True, "included": True, "last_day": "2026-03-01", "synced": None,
-             "unreachable": False, "status": None},
-            {"name": "Desk PC", "local": False, "included": True, "last_day": "2026-03-02", "synced": 1796704586.5,
+            {"id": HERE, "name": "Studio Mac", "local": True, "included": True, "last_day": "2026-03-01",
+             "synced": None, "unreachable": False, "status": None},
+            {"id": PC, "name": "Desk PC", "local": False, "included": True, "last_day": "2026-03-02", "synced": 1796704586.5,
              "unreachable": True, "status": None},
-            {"name": "Travel laptop", "local": False, "included": False, "last_day": None, "synced": None,
+            {"id": LAPTOP, "name": "Travel laptop", "local": False, "included": False, "last_day": None, "synced": None,
              "unreachable": False, "status": None}])
 
 
@@ -447,7 +447,7 @@ class DashboardDeviceSources(unittest.TestCase):
         def copies(self):
             return self._copies
 
-    def run_build(self, local_files, copies, peers=None):
+    def run_build(self, local_files, copies, peers=None, paired=True):
         import dashboard as D
         source = self.Source(copies)
         peer_mirrors = peers or {}
@@ -455,7 +455,7 @@ class DashboardDeviceSources(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(D, "REPLAY_SOURCES", [source]), \
                 mock.patch.object(D, "_refresh_locked"), \
-                mock.patch.object(D, "sync_peers_now"), \
+                mock.patch.object(D, "sync_peers_now") as self.synced, \
                 mock.patch.dict(D._state, state), \
                 mock.patch.dict(D._peer, {"mirrors": peer_mirrors}), \
                 mock.patch.object(D, "_local_id", return_value=HERE), \
@@ -465,7 +465,7 @@ class DashboardDeviceSources(unittest.TestCase):
                 mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
                 mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
             day.today.return_value = TODAY
-            body = D.build_replay()
+            body = D.build_replay(paired=paired)
         return source, body["profile"]
 
     def copy_of(self, files, device=ACCOUNT_PC, **meta):
@@ -514,6 +514,37 @@ class DashboardDeviceSources(unittest.TestCase):
         _, profile = self.run_build(mac, [stale], peers=lan)
         self.assertEqual(profile["prompts"], 6 + 20)
         self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac", "LAN PC"])
+
+    def test_a_copy_names_its_device_so_logs_without_ids_count_once(self):
+        mac = [session("claude", n) for n in range(1, 4)]
+        cursor = [agg(source="cursor", project="api", path="/Users/me/.cursor/state.vscdb",
+                      records=prompts("2026-12-08", 9, tokens=500))]
+        lan = {"lanpc": {a["path"]: dict(a, _device="lanpc") for a in cursor}}
+        same = self.copy_of(cursor)
+        same["data"]["device"] = "lanpc"
+        self.assertEqual(same["data"]["seen"], [], "nothing to recognise the logs by")
+        _, profile = self.run_build(mac, [same], peers=lan)
+        self.assertEqual(profile["prompts"], 6 + 9)
+        self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac", "Desk PC"])
+        mine = self.copy_of(cursor)
+        mine["data"]["device"] = HERE
+        _, profile = self.run_build(mac, [mine])
+        self.assertEqual(profile["prompts"], 6, "a copy of this very device is left out")
+
+    def test_a_portable_year_names_its_device(self):
+        self.assertEqual(R.portable([session("claude", 1)], HERE, through=TODAY)["device"], HERE)
+
+    def test_without_paired_devices_a_copy_stands_in_for_the_paired_one(self):
+        mac = [session("claude", n) for n in range(1, 4)]
+        pc = [session("codex", n, day="2026-12-08") for n in range(100, 110)]
+        lan = {"lanpc": {a["path"]: dict(a, _device="lanpc") for a in pc},
+               "lanonly": {a["path"]: dict(a, _device="lanonly") for a in [session("copilot", 300)]}}
+        stale = self.copy_of([session("codex", n, day="2026-05-05") for n in range(100, 104)])
+        stale["data"]["through"] = "2026-05-05"
+        _, profile = self.run_build(mac, [stale], peers=lan, paired=False)
+        self.synced.assert_not_called()
+        self.assertEqual(profile["prompts"], 6 + 8, "the account's copy counts, no paired device's logs do")
+        self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac", "Desk PC"])
 
     def test_a_device_without_a_copy_is_listed_with_its_status(self):
         mac = [session("claude", n) for n in range(1, 4)]

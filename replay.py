@@ -276,7 +276,8 @@ def portable(files, local_device, home=None, through=None):
     """This device's own year as another of the owner's devices adds it to its
     Replay: counts per day, tool and project, the hours and the please/thank-you
     counts. No folders, file names, session titles, branches or prompts: a project
-    travels as its label only, under an id that means nothing outside this copy."""
+    travels as its label only, under an id that means nothing outside this copy.
+    `device` is this device's pairing id, so a device paired here too isn't counted twice."""
     last = min(END, through or END)
     data = collect(files, local_device, home=home, through=last)
     labels = data["labels"]
@@ -296,7 +297,7 @@ def portable(files, local_device, home=None, through=None):
         rows.append({"date": day, "source": source, "project": project, "missing": missing,
                      "estimated": estimated, **{k: v for k, v in counts.items() if v}})
     rate, seen = seen_sample(conversation_ids(files))
-    return {"format": PORTABLE_FORMAT, "through": last.isoformat(),
+    return {"format": PORTABLE_FORMAT, "through": last.isoformat(), "device": local_device,
             "projects": {ids[p]: labels[p]["label"] for p in order},
             "rows": rows[:PORTABLE_MAX_ROWS],
             "hourly": {f"{d}\t{h}": v for (d, h), v in sorted(data["hourly"].items())},
@@ -509,7 +510,8 @@ def _devices_shown(devices, local_device, last_days):
         # ("off"), it didn't answer although it was online lately ("update"), or it
         # hasn't been online ("offline").
         status = d.get("status") if d.get("status") in DEVICE_STATES and not local else None
-        out.append({"name": display_text(d.get("name") or "", 40) or ("This device" if local else "Other device"),
+        out.append({"id": d["id"],
+                    "name": display_text(d.get("name") or "", 40) or ("This device" if local else "Other device"),
                     "local": local, "included": d["id"] in last_days, "last_day": last_days.get(d["id"]),
                     "synced": synced if isinstance(synced, (int, float)) and not local else None,
                     "unreachable": bool(d.get("error")) and not local, "status": status})

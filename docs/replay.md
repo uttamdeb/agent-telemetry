@@ -71,8 +71,8 @@ which lists its devices with their status and, when one shared, its year in
   and relocations applied.
 - **What a copy holds** (`portable()`, format 1): rows per day, tool and project (tokens,
   prompts, responses, requests, active time, and the missing/estimated flags), hourly
-  activity, the please/thank-you counts, the last day it covers, and a sample of
-  conversation fingerprints. No folders, file names, session titles, branches or prompt
+  activity, the please/thank-you counts, the last day it covers, the device's pairing id,
+  and a sample of conversation fingerprints. No folders, file names, session titles, branches or prompt
   text: a project is its label, under an id (`p1`, `p2`, …) that means nothing outside the
   copy. `collect(copies=…)` checks every field again, because a copy comes over a network.
 - **Nothing counts twice.** `conversation_ids()` fingerprints each conversation by its tool
@@ -83,7 +83,13 @@ which lists its devices with their status and, when one shared, its year in
   - a copy of this device's own logs (another app on the same machine) is left out;
   - of two copies of the same logs, the one covering later days is kept;
   - a copy and a paired device's mirror of the same logs: the later one is kept, and a
-    paired device that gives way is left off the device list too.
+    paired device that gives way is left off the device list too;
+  - a copy also names the device it came from (`device`, its pairing id), which settles it
+    when the logs carry no ids to compare (Cursor's database, say): a copy of this device
+    is left out, and one naming a device paired here is that device.
+- **Without paired devices.** `build_replay(paired=False)` neither asks nor counts the
+  devices paired here; the sources' copies still count. Pro's web view uses it when its
+  owner doesn't share other devices' usage there.
 - **Statuses.** A source reports each device as `ok`, `stale` (didn't answer now; its last
   copy is used), `off` (it shares nothing), `update` (online lately but didn't answer: it may
   need a newer version) or `offline`. The page names a device that isn't in and says why.

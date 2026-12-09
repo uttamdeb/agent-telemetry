@@ -897,10 +897,12 @@ def _replay_source_refresh(source, budget):
         sys.stderr.write(f"[replay] asking other devices: {type(e).__name__}: {e}\n")
 
 
-def _replay_copies():
+def _replay_copies(paired=True):
     """The copies registered sources hold, newest first, without any that repeat
     this device's logs or another copy's. A paired device's copy gives way to a
-    newer copy of the same logs; it returns the ids of paired devices left out."""
+    newer copy of the same logs, or of the same device (the pairing id a copy names);
+    it returns the ids of paired devices left out.
+    `paired=False`: the paired devices are left out anyway, so no copy gives way."""
     copies = []
     for source in REPLAY_SOURCES:
         try:
@@ -913,12 +915,13 @@ def _replay_copies():
         return [], set()
     with _lock:
         local_ids = RP.conversation_ids(a for _, a in _state["files"].items())
-    paired = {}
-    for key, agg in _peer_items():
-        paired.setdefault(key.split(":", 2)[1], []).append(agg)
-    paired_ids = {pid: RP.conversation_ids(aggs) for pid, aggs in paired.items()}
+    local = _local_id()
+    paired_aggs = {d["id"]: [] for d in (_devices_meta() if paired else ()) if not d["local"]}
+    for key, agg in (_peer_items() if paired else ()):
+        paired_aggs.setdefault(key.split(":", 2)[1], []).append(agg)
+    paired_ids = {pid: RP.conversation_ids(aggs) for pid, aggs in paired_aggs.items()}
     paired_last = {pid: max((k.split("\t", 1)[0] for a in aggs for k in (a.get("records") or {})), default="")
-                   for pid, aggs in paired.items()}
+                   for pid, aggs in paired_aggs.items()}
 
     def through(c):
         data = c.get("data")
@@ -928,13 +931,13 @@ def _replay_copies():
     for c in sorted(copies, key=lambda c: (through(c), c.get("synced") or 0), reverse=True):
         data = c.get("data")
         if isinstance(data, dict):
-            seen, rate = data.get("seen"), data.get("seen_rate")
-            if RP.same_logs(seen, rate, local_ids):
+            seen, rate, origin = data.get("seen"), data.get("seen_rate"), data.get("device")
+            if origin == local or RP.same_logs(seen, rate, local_ids):
                 continue                    # this machine, read by another app
             if any(RP.same_logs(seen, rate, k["data"].get("seen"), k["data"].get("seen_rate"))
                    for k in kept if isinstance(k.get("data"), dict)):
                 continue                    # an older copy of logs already in
-            older = [pid for pid, ids in paired_ids.items() if RP.same_logs(seen, rate, ids)]
+            older = [pid for pid, ids in paired_ids.items() if pid == origin or RP.same_logs(seen, rate, ids)]
             if any(through(c) < paired_last[pid] for pid in older):
                 continue                    # the paired device's own copy is newer
             skip.update(older)
@@ -950,13 +953,16 @@ def _replay_slugs(folders):
     return {pid: slug for pid, folder in folders.items() if (slug := RP.git_origin(folder))}
 
 
-def build_replay():
+def build_replay(paired=True):
     """Replay's facts, from the logs as they are now: the background refresh runs every
-    --interval seconds, so read once more first and the film includes the last minute too."""
+    --interval seconds, so read once more first and the film includes the last minute too.
+    `paired=False` leaves out the devices paired here (a source's copies still count):
+    Pro's web view uses it when its owner doesn't share other devices' usage."""
     # Paired devices are asked again meanwhile, so their latest days are in it too;
     # one that doesn't answer within a few seconds keeps its last copy, and the
     # coverage line says from when.
-    pulling = [threading.Thread(target=sync_peers_now, name="replay-peers", daemon=True)]
+    pulling = [threading.Thread(target=sync_peers_now, name="replay-peers", daemon=True)] if paired else []
+    left_out = set() if paired else {d["id"] for d in _devices_meta() if not d["local"]}
     pulling += [threading.Thread(target=_replay_source_refresh, args=(source, REPLAY_PEER_BUDGET),
                                  name="replay-devices", daemon=True) for source in REPLAY_SOURCES]
     for thread in pulling:
@@ -970,7 +976,8 @@ def build_replay():
     for thread in pulling:
         thread.join(max(0.0, waited - time.monotonic()))
     with _refresh_lock:
-        copies, skip = _replay_copies()
+        copies, skip = _replay_copies(paired)
+        skip |= left_out
         files, local = _replay_files(skip)
         today = _dt.date.today()
         data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(today),
