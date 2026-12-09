@@ -51,11 +51,48 @@ Two folders with the same name are two projects. The identity is:
 | This device, no directory (editors that record only a workspace name) | joins this device's folder of that name **only if there is exactly one** |
 | A folder renamed by a display alias (its folder name differs from its label) | joins the one folder that really has that name; two renamed folders that shared a name stay apart |
 | A paired device | `("label", device, label)`: peer exports carry no working directory, so peers never join this device's projects or each other |
+| A device reached another way (below) | `("copy", device, id)`: its copy names each project by label only, under an id that means nothing outside that copy |
 
 The home folder and placeholder labels ("(unknown)", "Claude Desktop", …) are not projects.
 When two shown projects share a name, the one with a folder gets its shortest
 distinguishing parent folder and a peer's gets its device name. Ids sent to the page are
 hashes; full paths never leave the server.
+
+## Devices reached another way
+
+Pairing is one way to reach the owner's other devices; a downstream build can add others
+through `dashboard.REPLAY_SOURCES` (Pro asks the devices on its account). Each source has
+`refresh(budget)`, run beside `sync_peers_now()` while Replay is made, and `copies()`,
+which lists its devices with their status and, when one shared, its year in
+`replay.portable()` form.
+
+- **A device's own copy** comes from `dashboard.replay_portable()`: one incremental refresh,
+  then this device's own aggregates only (never a paired device's mirror), display aliases
+  and relocations applied.
+- **What a copy holds** (`portable()`, format 1): rows per day, tool and project (tokens,
+  prompts, responses, requests, active time, and the missing/estimated flags), hourly
+  activity, the please/thank-you counts, the last day it covers, the device's pairing id,
+  and a sample of conversation fingerprints. No folders, file names, session titles, branches or prompt
+  text: a project is its label, under an id (`p1`, `p2`, …) that means nothing outside the
+  copy. `collect(copies=…)` checks every field again, because a copy comes over a network.
+- **Nothing counts twice.** `conversation_ids()` fingerprints each conversation by its tool
+  and the id in its log's file name, which is the same on every device that holds the log.
+  A copy carries every `rate`-th fingerprint, chosen by value (`seen_sample()`: at least 64
+  when there are that many). `_replay_copies()` compares the samples (`same_logs()`: a
+  quarter of the smaller side shared):
+  - a copy of this device's own logs (another app on the same machine) is left out;
+  - of two copies of the same logs, the one covering later days is kept;
+  - a copy and a paired device's mirror of the same logs: the later one is kept, and a
+    paired device that gives way is left off the device list too;
+  - a copy also names the device it came from (`device`, its pairing id), which settles it
+    when the logs carry no ids to compare (Cursor's database, say): a copy of this device
+    is left out, and one naming a device paired here is that device.
+- **Without paired devices.** `build_replay(paired=False)` neither asks nor counts the
+  devices paired here; the sources' copies still count. Pro's web view uses it when its
+  owner doesn't share other devices' usage there.
+- **Statuses.** A source reports each device as `ok`, `stale` (didn't answer now; its last
+  copy is used), `off` (it shares nothing), `update` (online lately but didn't answer: it may
+  need a newer version) or `offline`. The page names a device that isn't in and says why.
 
 ## Token coverage
 

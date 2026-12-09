@@ -34,6 +34,10 @@ local network. Both switches are off until the user turns them on, and each asks
   version-59 reader explicitly accepts versions 52–58, whose missing optional
   precision/attribution/compaction/pricing fields retain the older detail limits; other
   versions are refused.
+- **Replay can reach devices another way too** (`dashboard.REPLAY_SOURCES`, see
+  [docs/replay.md](../replay.md), "Devices reached another way"). A source's copy of the
+  same logs as a paired device's mirror is compared by conversation fingerprints: the one
+  covering later days counts, never both.
 - `build_payload` adds the copies to its file loop as `peer:<id>:<path>` with
   `agg["_device"]`, keys everything by device the way it already does by IDE, and prices
   them with THIS machine's `PRICING`. Setup data (MCP inventory and calls, installed-skill

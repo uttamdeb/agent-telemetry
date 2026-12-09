@@ -851,17 +851,98 @@ def build_payload():
 # ---------------------------------------------------------------------------
 # How long making a Replay waits for paired devices, in all.
 REPLAY_PEER_BUDGET = 6.0
+# Other ways to reach the owner's devices for Replay, registered by a downstream
+# build (Pro asks the devices on its account). Each source has
+#   refresh(budget)  ask its devices again, returning within `budget` seconds
+#   copies()         [{"device": id, "name": str, "os": str, "synced": time or None,
+#                      "status": "ok" | "stale" | "off" | "update" | "offline",
+#                      "data": RP.portable(...) or None}]
+# Copies of the same logs as this device or a paired one are left out (two apps on
+# one machine), so nothing counts twice. See docs/replay.md.
+REPLAY_SOURCES = []
 
 
-def _replay_files():
+def _replay_files(skip_peers=()):
     """The same de-duplicated aggregates /api/data reads, this device's and paired ones'."""
     with _lock:
         items = list(_state["files"].items())
     local = _local_id()
     preferences, _ = _project_preferences()
-    items += _peer_items()
+    items += [(k, a) for k, a in _peer_items() if k.split(":", 2)[1] not in skip_peers]
     items = N.project_items(items, local, preferences)
     return _one_per_conversation(items), local
+
+
+def replay_portable():
+    """This device's own year for another of the owner's devices (RP.portable): its
+    own logs only, never a paired device's copy, read once more first as
+    build_replay does."""
+    with _refresh_lock:
+        try:
+            _refresh_locked(verbose=False)
+        except Exception as e:      # the year as the ledger stands
+            sys.stderr.write(f"[replay] reading the latest logs: {e}\n")
+        with _lock:
+            items = list(_state["files"].items())
+        local = _local_id()
+        preferences, _ = _project_preferences()
+        files = _one_per_conversation(N.project_items(items, local, preferences))
+        return RP.portable(files, local, home=os.path.expanduser("~"), through=_dt.date.today())
+
+
+def _replay_source_refresh(source, budget):
+    try:
+        source.refresh(budget)
+    except Exception as e:      # Replay still opens with the copies it has
+        sys.stderr.write(f"[replay] asking other devices: {type(e).__name__}: {e}\n")
+
+
+def _replay_copies(paired=True):
+    """The copies registered sources hold, newest first, without any that repeat
+    this device's logs or another copy's. A paired device's copy gives way to a
+    newer copy of the same logs, or of the same device (the pairing id a copy names);
+    it returns the ids of paired devices left out.
+    `paired=False`: the paired devices are left out anyway, so no copy gives way."""
+    copies = []
+    for source in REPLAY_SOURCES:
+        try:
+            got = source.copies()
+        except Exception as e:
+            sys.stderr.write(f"[replay] other devices' copies: {type(e).__name__}: {e}\n")
+            continue
+        copies += [c for c in got or () if isinstance(c, dict) and isinstance(c.get("device"), str)]
+    if not copies:
+        return [], set()
+    with _lock:
+        local_ids = RP.conversation_ids(a for _, a in _state["files"].items())
+    local = _local_id()
+    paired_aggs = {d["id"]: [] for d in (_devices_meta() if paired else ()) if not d["local"]}
+    for key, agg in (_peer_items() if paired else ()):
+        paired_aggs.setdefault(key.split(":", 2)[1], []).append(agg)
+    paired_ids = {pid: RP.conversation_ids(aggs) for pid, aggs in paired_aggs.items()}
+    paired_last = {pid: max((k.split("\t", 1)[0] for a in aggs for k in (a.get("records") or {})), default="")
+                   for pid, aggs in paired_aggs.items()}
+
+    def through(c):
+        data = c.get("data")
+        return data["through"] if isinstance(data, dict) and isinstance(data.get("through"), str) else ""
+
+    kept, skip = [], set()
+    for c in sorted(copies, key=lambda c: (through(c), c.get("synced") or 0), reverse=True):
+        data = c.get("data")
+        if isinstance(data, dict):
+            seen, rate, origin = data.get("seen"), data.get("seen_rate"), data.get("device")
+            if origin == local or RP.same_logs(seen, rate, local_ids):
+                continue                    # this machine, read by another app
+            if any(RP.same_logs(seen, rate, k["data"].get("seen"), k["data"].get("seen_rate"))
+                   for k in kept if isinstance(k.get("data"), dict)):
+                continue                    # an older copy of logs already in
+            older = [pid for pid, ids in paired_ids.items() if pid == origin or RP.same_logs(seen, rate, ids)]
+            if any(through(c) < paired_last[pid] for pid in older):
+                continue                    # the paired device's own copy is newer
+            skip.update(older)
+        kept.append(c)
+    return kept, skip
 
 
 def _replay_open_source_path():
@@ -872,25 +953,39 @@ def _replay_slugs(folders):
     return {pid: slug for pid, folder in folders.items() if (slug := RP.git_origin(folder))}
 
 
-def build_replay():
+def build_replay(paired=True):
     """Replay's facts, from the logs as they are now: the background refresh runs every
-    --interval seconds, so read once more first and the film includes the last minute too."""
+    --interval seconds, so read once more first and the film includes the last minute too.
+    `paired=False` leaves out the devices paired here (a source's copies still count):
+    Pro's web view uses it when its owner doesn't share other devices' usage."""
     # Paired devices are asked again meanwhile, so their latest days are in it too;
     # one that doesn't answer within a few seconds keeps its last copy, and the
     # coverage line says from when.
-    pulling = threading.Thread(target=sync_peers_now, name="replay-peers", daemon=True)
-    pulling.start()
+    pulling = [threading.Thread(target=sync_peers_now, name="replay-peers", daemon=True)] if paired else []
+    left_out = set() if paired else {d["id"] for d in _devices_meta() if not d["local"]}
+    pulling += [threading.Thread(target=_replay_source_refresh, args=(source, REPLAY_PEER_BUDGET),
+                                 name="replay-devices", daemon=True) for source in REPLAY_SOURCES]
+    for thread in pulling:
+        thread.start()
     with _refresh_lock:
         try:
             _refresh_locked(verbose=False)
         except Exception as e:      # Replay still opens, with the ledger as it stood
             sys.stderr.write(f"[replay] reading the latest logs: {e}\n")
-    pulling.join(REPLAY_PEER_BUDGET + 1)
+    waited = time.monotonic() + REPLAY_PEER_BUDGET + 1
+    for thread in pulling:
+        thread.join(max(0.0, waited - time.monotonic()))
     with _refresh_lock:
-        files, local = _replay_files()
+        copies, skip = _replay_copies(paired)
+        skip |= left_out
+        files, local = _replay_files(skip)
         today = _dt.date.today()
-        data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(today))
-    devices = _devices_meta()
+        data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(today),
+                          copies=[c for c in copies if isinstance(c.get("data"), dict)])
+    devices = [d for d in _devices_meta() if d["id"] not in skip]
+    devices += [{"id": c["device"], "name": c.get("name") or "Other device", "os": c.get("os") or "",
+                 "local": False, "synced": c.get("synced"), "status": c.get("status"),
+                 "error": c.get("status") in ("stale", "update", "offline") or None} for c in copies]
     stored = RP.load_open_source(_replay_open_source_path()) or {}
     slugs = _replay_slugs(data["folders"])
     active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}

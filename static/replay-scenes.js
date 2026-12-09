@@ -674,7 +674,9 @@ function devicesNote(p, when, now) {
   const line = names.length > 1 ? "From " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : "";
   const warn = [];
   for (const d of others) {
-    if (!d.synced) warn.push(`${d.name} hasn’t shared its usage yet, so it isn’t in this Replay.`);
+    if (d.status === "off") warn.push(`${d.name} doesn’t share its usage with your other devices, so it isn’t in this Replay.`);
+    else if (!d.synced && d.status === "update") warn.push(`${d.name} didn’t answer, so it isn’t in this Replay. It may need the latest AgentTelemetry.`);
+    else if (!d.synced) warn.push(`${d.name} hasn’t shared its usage yet, so it isn’t in this Replay.`);
     else if (d.unreachable || now - d.synced > STALE_AFTER) {
       const through = d.last_day ? `its usage is in through ${coverDate(d.last_day)}, from` : "it’s in as of";
       warn.push(`${d.name} didn’t answer just now; ${through} its last copy (${when(d.synced)}).`);

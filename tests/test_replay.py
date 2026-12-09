@@ -197,7 +197,7 @@ class Coverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(D, "_refresh_locked", side_effect=lambda **kw: calls.append("refresh")), \
                 mock.patch.object(D, "sync_peers_now", side_effect=lambda: calls.append("peers")), \
-                mock.patch.object(D, "_replay_files", side_effect=lambda: calls.append("files") or (files, HERE)), \
+                mock.patch.object(D, "_replay_files", side_effect=lambda *a: calls.append("files") or (files, HERE)), \
                 mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
                 mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
                 mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
@@ -343,12 +343,255 @@ class Chapters(unittest.TestCase):
         _, profile = build([agg(records=prompts("2026-03-01", 5)), agg(device=PC, records=prompts("2026-03-02", 2))],
                            devices=meta)
         self.assertEqual(profile["device_list"], [
-            {"name": "Studio Mac", "local": True, "included": True, "last_day": "2026-03-01", "synced": None,
-             "unreachable": False},
-            {"name": "Desk PC", "local": False, "included": True, "last_day": "2026-03-02", "synced": 1796704586.5,
-             "unreachable": True},
-            {"name": "Travel laptop", "local": False, "included": False, "last_day": None, "synced": None,
-             "unreachable": False}])
+            {"id": HERE, "name": "Studio Mac", "local": True, "included": True, "last_day": "2026-03-01",
+             "synced": None, "unreachable": False, "status": None},
+            {"id": PC, "name": "Desk PC", "local": False, "included": True, "last_day": "2026-03-02", "synced": 1796704586.5,
+             "unreachable": True, "status": None},
+            {"id": LAPTOP, "name": "Travel laptop", "local": False, "included": False, "last_day": None, "synced": None,
+             "unreachable": False, "status": None}])
+
+
+ACCOUNT_PC = "account:5d0f1c2e-0000-4000-8000-000000000001"
+
+
+def session(source, n, project="api", cwd="/Users/me/work/api", day="2026-05-04", **extra):
+    """One conversation's aggregate, named the way its tool names the log."""
+    sid = str(uuid.UUID(int=n))
+    return agg(source=source, project=project, cwd=cwd, path=f"/Users/me/.{source}/projects/x/{sid}.jsonl",
+               records=prompts(day, 2, tokens=1000), title=f"Fix the login bug {n}", branch="feat/login",
+               **extra)
+
+
+class DevicesReachedAnotherWay(unittest.TestCase):
+    """A downstream build's copies of other devices' years (RP.portable)."""
+
+    def test_a_portable_copy_counts_like_the_device_itself(self):
+        pc_files = [session("claude", n, day=f"2026-05-{n:02d}") for n in range(1, 6)]
+        pc_files.append(agg(source="codex", project="notes", records=prompts("2026-06-01", 3),
+                            hourly={"2026-06-01\t09": {"tokens": 50, "msgs": 3}},
+                            courtesy={"2026-06-01": [3, 2, 1]}))
+        copy = R.portable(pc_files, "pc-local-id", home="/Users/me", through=date(2026, 12, 9))
+        here = [agg(project="site", cwd="/Users/me/site", records=prompts("2026-03-02", 4))]
+        _, profile = build(here + [dict(a, _device=PC) for a in pc_files])
+        copied = R.collect(here, HERE, home="/Users/me", through=R.window(TODAY),
+                           copies=[{"device": PC, "data": copy}])
+        from_copy = R.profile(copied["rows"], copied["hourly"], copied["courtesy"], copied["labels"], DEVICES,
+                              HERE, TODAY, hourly_devices=copied["hourly_devices"],
+                              courtesy_devices=copied["courtesy_devices"])
+        for key in ("prompts", "tokens", "devices"):
+            self.assertEqual(from_copy[key], profile[key], key)
+        self.assertEqual(sorted(v["label"] for v in copied["labels"].values()), ["api", "notes", "site"])
+        self.assertIn(PC, copied["hourly_devices"])
+        self.assertIn(PC, copied["courtesy_devices"])
+        self.assertEqual(copy["through"], "2026-12-09")
+
+    def test_a_portable_copy_carries_no_paths_titles_or_branches(self):
+        files = [session("claude", n, cwd="/Users/uttam/secret-client/api") for n in range(1, 4)]
+        text = json.dumps(R.portable(files, "pc", home="/Users/uttam"))
+        for leaked in ("/Users", "secret-client", "Fix the login", "feat/login", ".jsonl", str(uuid.UUID(int=1))):
+            self.assertNotIn(leaked, text)
+        self.assertIn('"api"', text)
+
+    def test_a_copy_from_the_network_is_checked_field_by_field(self):
+        copy = {"format": 1, "projects": {"p1": "api\u0000\n<b>", "p2": ""},
+                "rows": [{"date": "2026-02-01", "source": "claude", "project": "p1", "user": 2, "in": 10},
+                         {"date": "2025-12-31", "source": "claude", "user": 9},
+                         {"date": "2026-02-02", "source": "../x", "user": 9},
+                         {"date": "2026-02-03", "source": "codex", "user": -4, "in": "7", "out": 1.5},
+                         "not a row",
+                         {"date": "2026-02-04", "source": "codex", "project": "p9", "user": 1}],
+                "hourly": {"2026-02-01\t25": [1, 1], "2026-02-01\t10": [5, 1], "x": [1]},
+                "courtesy": {"2026-02-01": [2, 1, 0], "2026-02-02": [1]}}
+        data = R.collect([], HERE, through=R.window(TODAY), copies=[{"device": PC, "data": copy},
+                                                                     {"device": LAPTOP, "data": "nope"},
+                                                                     {"data": copy}])
+        self.assertEqual(sum(r["user"] for r in data["rows"]), 3)
+        self.assertEqual({r["device"] for r in data["rows"]}, {PC})
+        self.assertEqual([v["label"] for v in data["labels"].values()], ["api <b>"])
+        self.assertEqual(data["hourly"], {("2026-02-01", 10): [5, 1]})
+        self.assertEqual(data["courtesy"], {"2026-02-01": [2, 1, 0]})
+
+    def test_the_same_logs_are_recognised_from_a_sample(self):
+        mac = [session("claude", n) for n in range(1, 400)]
+        pc = [session("claude", n) for n in range(1000, 1400)]
+        rate, seen = R.seen_sample(R.conversation_ids(mac))
+        self.assertGreater(rate, 1)
+        self.assertLess(len(seen), 399)
+        self.assertTrue(R.same_logs(seen, rate, R.conversation_ids(mac)))
+        self.assertTrue(R.same_logs(seen, rate, R.conversation_ids(mac[:200])), "an older copy of the same logs")
+        self.assertFalse(R.same_logs(seen, rate, R.conversation_ids(pc)))
+        self.assertFalse(R.same_logs(seen, "16", R.conversation_ids(mac)))
+        small_rate, small = R.seen_sample(R.conversation_ids(mac[:3]))
+        self.assertEqual((small_rate, len(small)), (1, 3))
+        self.assertTrue(R.same_logs(small, small_rate, R.conversation_ids(mac)))
+
+    def test_devices_reached_another_way_say_why_they_are_missing(self):
+        meta = [dict(DEVICES[0]), {"id": ACCOUNT_PC, "name": "Desk PC", "status": "update"},
+                {"id": "account:2", "name": "Old laptop", "status": "offline", "error": True},
+                {"id": "account:3", "name": "Work Mac", "status": "off"},
+                {"id": HERE + "x", "name": "Odd", "status": "<script>"}]
+        _, profile = build([agg(records=prompts("2026-03-01", 5))], devices=meta)
+        self.assertEqual([d["status"] for d in profile["device_list"]], [None, "update", "offline", "off", None])
+
+
+class DashboardDeviceSources(unittest.TestCase):
+    """dashboard.REPLAY_SOURCES: asked while Replay is made, copies de-duplicated."""
+
+    class Source:
+        def __init__(self, copies):
+            self.asked, self._copies = [], copies
+
+        def refresh(self, budget):
+            self.asked.append(budget)
+
+        def copies(self):
+            return self._copies
+
+    def run_build(self, local_files, copies, peers=None, paired=True):
+        import dashboard as D
+        source = self.Source(copies)
+        peer_mirrors = peers or {}
+        state = {"files": {a["path"]: a for a in local_files}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(D, "REPLAY_SOURCES", [source]), \
+                mock.patch.object(D, "_refresh_locked"), \
+                mock.patch.object(D, "sync_peers_now") as self.synced, \
+                mock.patch.dict(D._state, state), \
+                mock.patch.dict(D._peer, {"mirrors": peer_mirrors}), \
+                mock.patch.object(D, "_local_id", return_value=HERE), \
+                mock.patch.object(D, "_project_preferences", return_value=({}, None)), \
+                mock.patch.object(D, "_devices_meta", return_value=[dict(DEVICES[0])] + [
+                    {"id": pid, "name": "LAN PC", "local": False, "synced": 1.0} for pid in peer_mirrors]), \
+                mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+            day.today.return_value = TODAY
+            body = D.build_replay(paired=paired)
+        return source, body["profile"]
+
+    def copy_of(self, files, device=ACCOUNT_PC, **meta):
+        return {"device": device, "name": "Desk PC", "os": "Windows 11", "synced": 1796704586.5, "status": "ok",
+                "data": R.portable(files, "x", through=TODAY), **meta}
+
+    def test_sources_are_asked_and_their_devices_counted(self):
+        mac = [session("claude", n) for n in range(1, 5)]
+        pc = [session("codex", n, day="2026-05-05") for n in range(100, 103)]
+        source, profile = self.run_build(mac, [self.copy_of(pc)])
+        self.assertEqual(source.asked, [6.0])
+        self.assertEqual(profile["prompts"], 14)
+        self.assertEqual(profile["devices"], 2)
+        listed = {d["name"]: d for d in profile["device_list"]}
+        self.assertTrue(listed["Desk PC"]["included"])
+
+    def test_a_copy_of_this_machines_logs_is_left_out(self):
+        mac = [session("claude", n) for n in range(1, 30)]
+        _, profile = self.run_build(mac, [self.copy_of(mac[:20], name="Studio Mac (Beta)")])
+        self.assertEqual(profile["prompts"], 58)
+        self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac"])
+
+    def test_two_copies_of_one_device_count_once_newest_first(self):
+        mac = [session("claude", n) for n in range(1, 4)]
+        pc = [session("codex", n, day="2026-05-05") for n in range(100, 110)]
+        older = self.copy_of(pc[:6], device="account:old", name="Desk PC (old app)")
+        older["data"]["through"] = "2026-12-01"
+        _, profile = self.run_build(mac, [older, self.copy_of(pc)])
+        self.assertEqual(profile["prompts"], 6 + 20)
+        self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac", "Desk PC"])
+
+    def test_a_newer_copy_replaces_a_paired_devices_copy_of_the_same_logs(self):
+        mac = [session("claude", n) for n in range(1, 4)]
+        pc = [session("codex", n, day="2026-05-05") for n in range(100, 110)]
+        lan = {"lanpc": {a["path"]: dict(a, _device="lanpc") for a in pc[:6]}}
+        _, profile = self.run_build(mac, [self.copy_of(pc)], peers=lan)
+        self.assertEqual(profile["prompts"], 6 + 20)
+        self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac", "Desk PC"])
+
+    def test_a_paired_devices_newer_copy_wins_over_an_older_one(self):
+        mac = [session("claude", n) for n in range(1, 4)]
+        pc = [session("codex", n, day="2026-12-08") for n in range(100, 110)]
+        lan = {"lanpc": {a["path"]: dict(a, _device="lanpc") for a in pc}}
+        stale = self.copy_of([session("codex", n, day="2026-05-05") for n in range(100, 104)])
+        stale["data"]["through"] = "2026-05-05"
+        _, profile = self.run_build(mac, [stale], peers=lan)
+        self.assertEqual(profile["prompts"], 6 + 20)
+        self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac", "LAN PC"])
+
+    def test_a_copy_names_its_device_so_logs_without_ids_count_once(self):
+        mac = [session("claude", n) for n in range(1, 4)]
+        cursor = [agg(source="cursor", project="api", path="/Users/me/.cursor/state.vscdb",
+                      records=prompts("2026-12-08", 9, tokens=500))]
+        lan = {"lanpc": {a["path"]: dict(a, _device="lanpc") for a in cursor}}
+        same = self.copy_of(cursor)
+        same["data"]["device"] = "lanpc"
+        self.assertEqual(same["data"]["seen"], [], "nothing to recognise the logs by")
+        _, profile = self.run_build(mac, [same], peers=lan)
+        self.assertEqual(profile["prompts"], 6 + 9)
+        self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac", "Desk PC"])
+        mine = self.copy_of(cursor)
+        mine["data"]["device"] = HERE
+        _, profile = self.run_build(mac, [mine])
+        self.assertEqual(profile["prompts"], 6, "a copy of this very device is left out")
+
+    def test_a_portable_year_names_its_device(self):
+        self.assertEqual(R.portable([session("claude", 1)], HERE, through=TODAY)["device"], HERE)
+
+    def test_without_paired_devices_a_copy_stands_in_for_the_paired_one(self):
+        mac = [session("claude", n) for n in range(1, 4)]
+        pc = [session("codex", n, day="2026-12-08") for n in range(100, 110)]
+        lan = {"lanpc": {a["path"]: dict(a, _device="lanpc") for a in pc},
+               "lanonly": {a["path"]: dict(a, _device="lanonly") for a in [session("copilot", 300)]}}
+        stale = self.copy_of([session("codex", n, day="2026-05-05") for n in range(100, 104)])
+        stale["data"]["through"] = "2026-05-05"
+        _, profile = self.run_build(mac, [stale], peers=lan, paired=False)
+        self.synced.assert_not_called()
+        self.assertEqual(profile["prompts"], 6 + 8, "the account's copy counts, no paired device's logs do")
+        self.assertEqual([d["name"] for d in profile["device_list"]], ["Studio Mac", "Desk PC"])
+
+    def test_a_device_without_a_copy_is_listed_with_its_status(self):
+        mac = [session("claude", n) for n in range(1, 4)]
+        _, profile = self.run_build(mac, [{"device": ACCOUNT_PC, "name": "Desk PC", "synced": None,
+                                           "status": "update", "data": None}])
+        pc = profile["device_list"][1]
+        self.assertEqual((pc["name"], pc["included"], pc["status"], pc["unreachable"]),
+                         ("Desk PC", False, "update", True))
+
+    def test_this_devices_portable_year_holds_only_its_own_logs(self):
+        import dashboard as D
+        mine = [session("claude", n) for n in range(1, 4)]
+        lan = {"lanpc": {a["path"]: dict(a, _device="lanpc") for a in [session("codex", n) for n in range(50, 60)]}}
+        with mock.patch.object(D, "_refresh_locked") as refreshed, \
+                mock.patch.dict(D._state, {"files": {a["path"]: a for a in mine}}), \
+                mock.patch.dict(D._peer, {"mirrors": lan}), \
+                mock.patch.object(D, "_local_id", return_value=HERE), \
+                mock.patch.object(D, "_project_preferences", return_value=({}, None)):
+            year = D.replay_portable()
+        refreshed.assert_called_once()
+        self.assertEqual(sum(r.get("user", 0) for r in year["rows"]), 6)
+        self.assertEqual({r["source"] for r in year["rows"]}, {"claude"})
+        self.assertTrue(R.same_logs(year["seen"], year["seen_rate"], R.conversation_ids(mine)))
+
+    def test_a_failing_source_does_not_stop_replay(self):
+        import dashboard as D
+
+        class Broken:
+            def refresh(self, budget):
+                raise OSError("relay down")
+
+            def copies(self):
+                raise ValueError("bad mirror")
+
+        err = io.StringIO()
+        files = [session("claude", 1)]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(D, "REPLAY_SOURCES", [Broken()]), \
+                mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
+                mock.patch.object(D, "_devices_meta", return_value=[dict(DEVICES[0])]), \
+                mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                mock.patch.object(D.sys, "stderr", err):
+            body = D.build_replay()
+        self.assertEqual(body["profile"]["prompts"], 2)
+        self.assertIn("relay down", err.getvalue())
+        self.assertIn("bad mirror", err.getvalue())
 
 
 class OpenSource(unittest.TestCase):

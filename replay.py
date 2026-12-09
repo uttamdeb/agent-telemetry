@@ -41,6 +41,7 @@ TOOL_NAMES = {
 NOT_PROJECTS = {"", "(unknown)", "unknown", "(other)", "(user)", "user", "(none)", "none",
                 "(no cwd)", "(no folder)", "unassigned", "claude desktop", "opencode"}
 _STATES = ("recorded", "partial", "unavailable")
+DEVICE_STATES = ("off", "update", "offline")
 LABEL_LIMIT = 100
 
 
@@ -129,14 +130,16 @@ def window(today):
     return min(END, today + timedelta(days=AHEAD_DAYS))
 
 
-def collect(files, local_device, home=None, through=None):
+def collect(files, local_device, home=None, through=None, copies=()):
     """Flatten ledger aggregates into 2026 day rows with a project identity each.
 
     `files` are aggregates after the dashboard's own de-duplication and display
-    aliases (the same list /api/data is built from). Returns the rows, the hourly
-    activity and courtesy counts of every device that shares them (each in its own
-    local time), which devices those came from, the resolved project labels and this
-    device's project folders (for the open-source lookup)."""
+    aliases (the same list /api/data is built from). `copies` are other devices'
+    years in the `portable()` form ({"device": id, "data": ...}), for devices reached
+    some other way than pairing. Returns the rows, the hourly activity and courtesy
+    counts of every device that shares them (each in its own local time), which
+    devices those came from, the resolved project labels and this device's project
+    folders (for the open-source lookup)."""
     through = through or END
     first, last = START.isoformat(), min(END, through).isoformat()
     home_key = _norm_path(home) if home else ""
@@ -206,11 +209,145 @@ def collect(files, local_device, home=None, through=None):
                     courtesy[day][i] += _count(counts[i])
                 if _count(counts[0]):
                     courtesy_devices.add(device)
+    for copy in copies or ():
+        _add_copy(copy, first, last, raw_rows, hourly, courtesy, hourly_devices, courtesy_devices)
     rows, labels, folders = _resolve(raw_rows, local_device)
     return {"rows": rows, "hourly": dict(hourly), "courtesy": dict(courtesy),
             "hourly_devices": sorted(d for d in hourly_devices if isinstance(d, str)),
             "courtesy_devices": sorted(d for d in courtesy_devices if isinstance(d, str)),
             "labels": labels, "folders": folders}
+
+
+# ---------------------------------------------------------------------------
+# A device's year in portable form, for devices reached some other way than
+# pairing (a downstream build reaches the devices on its own account). See
+# docs/replay.md, "Devices reached another way".
+# ---------------------------------------------------------------------------
+PORTABLE_FORMAT = 1
+PORTABLE_MAX_ROWS = 40_000
+PORTABLE_MAX_PROJECTS = 2_000
+SEEN_MIN, SEEN_MAX = 64, 4096
+_COPY_COUNTS = (*TOKEN_FIELDS, "user", "asst", "req")
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_SOURCE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_SEEN_RE = re.compile(r"[0-9a-f]{16}")
+
+
+def conversation_ids(files):
+    """A fingerprint per conversation: its tool and the id in its log's file name,
+    the same on every device that holds that log. Two copies that share many hold
+    the same logs: two apps on one machine, or one device reached two ways."""
+    out = set()
+    for agg in files:
+        if not isinstance(agg, dict) or not isinstance(agg.get("source"), str):
+            continue
+        match = _UUID_RE.search(_leaf(agg.get("path") if isinstance(agg.get("path"), str) else ""))
+        if match:
+            out.add(hashlib.sha256(f"{agg['source']}:{match.group(0).lower()}".encode()).hexdigest()[:16])
+    return out
+
+
+def _sampled(ids, rate):
+    return {i for i in ids if isinstance(i, str) and _SEEN_RE.fullmatch(i) and int(i[:8], 16) % rate == 0}
+
+
+def seen_sample(ids):
+    """Every `rate`-th fingerprint, chosen by value so any holder of the same logs
+    picks the same ones: enough to recognise them, never the whole list."""
+    rate = 1
+    while rate < 1024 and len(_sampled(ids, rate * 2)) >= SEEN_MIN:
+        rate *= 2
+    return rate, sorted(_sampled(ids, rate))[:SEEN_MAX]
+
+
+def same_logs(seen, rate, ids, ids_rate=1):
+    """Whether a sample `seen` (every `rate`-th) and the fingerprints `ids` (every
+    `ids_rate`-th) come from the same logs: a quarter of the smaller side is shared."""
+    if type(rate) is not int or type(ids_rate) is not int or not 1 <= rate <= 1024 or not 1 <= ids_rate <= 1024:
+        return False
+    step = max(rate, ids_rate)
+    mine, theirs = _sampled(ids, step), _sampled(seen if isinstance(seen, (list, set)) else (), step)
+    shared = len(mine & theirs)
+    return shared > 0 and shared * 4 >= min(len(mine), len(theirs))
+
+
+def portable(files, local_device, home=None, through=None):
+    """This device's own year as another of the owner's devices adds it to its
+    Replay: counts per day, tool and project, the hours and the please/thank-you
+    counts. No folders, file names, session titles, branches or prompts: a project
+    travels as its label only, under an id that means nothing outside this copy.
+    `device` is this device's pairing id, so a device paired here too isn't counted twice."""
+    last = min(END, through or END)
+    data = collect(files, local_device, home=home, through=last)
+    labels = data["labels"]
+    order = sorted({r["project"] for r in data["rows"] if r["project"]},
+                   key=lambda p: (labels.get(p, {}).get("label", "").casefold(), p))[:PORTABLE_MAX_PROJECTS]
+    ids = {p: f"p{n}" for n, p in enumerate(order, 1)}
+    merged = {}
+    for r in data["rows"]:
+        key = (r["date"], r["source"], ids.get(r["project"], ""), r["missing"], r["estimated"])
+        slot = merged.setdefault(key, dict.fromkeys((*_COPY_COUNTS, "active"), 0))
+        for k in _COPY_COUNTS:
+            slot[k] += r[k]
+        slot["active"] += r["active"]
+    rows = []
+    for (day, source, project, missing, estimated), counts in sorted(merged.items()):
+        counts["active"] = round(counts["active"], 1)
+        rows.append({"date": day, "source": source, "project": project, "missing": missing,
+                     "estimated": estimated, **{k: v for k, v in counts.items() if v}})
+    rate, seen = seen_sample(conversation_ids(files))
+    return {"format": PORTABLE_FORMAT, "through": last.isoformat(), "device": local_device,
+            "projects": {ids[p]: labels[p]["label"] for p in order},
+            "rows": rows[:PORTABLE_MAX_ROWS],
+            "hourly": {f"{d}\t{h}": v for (d, h), v in sorted(data["hourly"].items())},
+            "courtesy": dict(sorted(data["courtesy"].items())),
+            "seen": seen, "seen_rate": rate}
+
+
+def _add_copy(copy, first, last, raw_rows, hourly, courtesy, hourly_devices, courtesy_devices):
+    """Another device's portable year, checked field by field: it came over a network."""
+    data = copy.get("data") if isinstance(copy, dict) else None
+    device = copy.get("device") if isinstance(copy, dict) else None
+    if (not isinstance(data, dict) or data.get("format") != PORTABLE_FORMAT
+            or not isinstance(device, str) or not device):
+        return
+    projects = data.get("projects") if isinstance(data.get("projects"), dict) else {}
+    rows = data.get("rows") if isinstance(data.get("rows"), list) else []
+    for r in rows[:PORTABLE_MAX_ROWS]:
+        if not isinstance(r, dict):
+            continue
+        day, source, project = r.get("date"), r.get("source"), r.get("project", "")
+        if (not isinstance(day, str) or not _DAY_RE.fullmatch(day) or not first <= day <= last
+                or not isinstance(source, str) or not _SOURCE_RE.fullmatch(source)
+                or not isinstance(project, str) or len(project) > 16):
+            continue
+        counts = {k: _count(r.get(k)) for k in _COPY_COUNTS}
+        counts["active"] = _seconds(r.get("active"))
+        if not any(counts.values()):
+            continue
+        label = display_text(projects.get(project)) if project else ""
+        raw_rows.append({"date": day, "source": source, "device": device,
+                         "ident": ("copy", device, project) if project and _is_project(label) else None,
+                         "label": label, "cwd": "", "missing": r.get("missing") is True,
+                         "estimated": r.get("estimated") is True, **counts})
+    raw_hourly = data.get("hourly") if isinstance(data.get("hourly"), dict) else {}
+    for key, v in list(raw_hourly.items())[:20_000]:
+        day, _, hour = str(key).partition("\t")
+        if (_DAY_RE.fullmatch(day) and first <= day <= last and hour.isdigit() and int(hour) < 24
+                and isinstance(v, list) and len(v) == 2 and (_count(v[0]) or _count(v[1]))):
+            slot = hourly[(day, int(hour))]
+            slot[0] += _count(v[0])
+            slot[1] += _count(v[1])
+            hourly_devices.add(device)
+    raw_courtesy = data.get("courtesy") if isinstance(data.get("courtesy"), dict) else {}
+    for day, counts in list(raw_courtesy.items())[:400]:
+        if (isinstance(day, str) and _DAY_RE.fullmatch(day) and first <= day <= last
+                and isinstance(counts, list) and len(counts) == 3):
+            for i in range(3):
+                courtesy[day][i] += _count(counts[i])
+            if _count(counts[0]):
+                courtesy_devices.add(device)
 
 
 def _resolve(raw_rows, local_device):
@@ -369,10 +506,15 @@ def _devices_shown(devices, local_device, last_days):
             continue
         local = d["id"] == local_device
         synced = d.get("synced")
-        out.append({"name": display_text(d.get("name") or "", 40) or ("This device" if local else "Other device"),
+        # Why a device reached another way has nothing newer: it shares nothing
+        # ("off"), it didn't answer although it was online lately ("update"), or it
+        # hasn't been online ("offline").
+        status = d.get("status") if d.get("status") in DEVICE_STATES and not local else None
+        out.append({"id": d["id"],
+                    "name": display_text(d.get("name") or "", 40) or ("This device" if local else "Other device"),
                     "local": local, "included": d["id"] in last_days, "last_day": last_days.get(d["id"]),
                     "synced": synced if isinstance(synced, (int, float)) and not local else None,
-                    "unreachable": bool(d.get("error")) and not local})
+                    "unreachable": bool(d.get("error")) and not local, "status": status})
     return out
 
 
