@@ -100,12 +100,14 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
   occasionally logs `cache_creation_input_tokens: 0` alongside a non-zero
   `cache_creation.ephemeral_1h_input_tokens`. Both are recorded as-is; cost uses the
   tiered fields. Seen once in 813 rows, worth ~$0.003 — upstream, not ours.
-- **Claude request options become model rows.** `usage.speed == "fast"` appends
-  `FAST_SUFFIX` (" (fast)") and `usage.inference_geo == "us"` appends `US_SUFFIX` (" (US)").
+- **Request options become model rows.** Claude's `usage.speed == "fast"` and a Codex turn
+  on the Fast service tier append `FAST_SUFFIX` (" (fast)"); Claude's
+  `usage.inference_geo == "us"` appends `US_SUFFIX` (" (US)").
   `price_of()` strips them: fast mode reads `FAST_PRICING` (a model with no published fast
   rate prices at zero, not at a guess) and US-only multiplies every rate by 1.1. Web
   searches (`server_tool_use.web_search_requests`) land in `ws` and `_cost()` adds
-  $10 per 1,000. None of the three occur on this machine yet — they are for other users.
+  $10 per 1,000. Claude's three options do not occur on this machine yet; Codex Fast turns
+  first appeared on 2026-12-09.
 - **Cache writes with no published write rate bill at the input rate**, never $0 — `_cost()`
   falls back to it. Most OpenAI rows have cw5 = 0; GPT-5.6 and GPT-6 list 1.25x input.
 - **`req` is one billed model call**, `asst` one visible reply. Codex, Copilot and Hermes

@@ -50,7 +50,7 @@ else:
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = HERE
 CACHE_PATH = os.path.join(DATA_DIR, ".usage_cache.json")
-CACHE_VERSION = 64
+CACHE_VERSION = 65
 
 
 def _configure_data_dir(path):
@@ -68,7 +68,7 @@ def _peer_cache_ok(version):
     # Cursor/Antigravity optional metadata does not invalidate retained history.
     # A v63 device simply has not read compressed Codex rollouts yet; its archived
     # plain entries are the same conversations and deduplicate here.
-    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, CACHE_VERSION)
+    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, CACHE_VERSION)
 
 # ---------------------------------------------------------------------------
 # In-memory store of per-file aggregates, refreshed on a background interval.
@@ -331,11 +331,13 @@ def load_cache():
     if data.get("version") == CACHE_VERSION:
         _state["files"] = files
         return
-    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63):
-        # Keep all compatible entries through v64. Cursor backfills available
+    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64):
+        # Keep all compatible entries through v65. Cursor backfills available
         # stores transactionally via its parser marker; archives cannot be re-read.
         # v64 only adds discovery of compressed Codex rollouts: new entries beside the
         # plain ones (now archived), deduplicated per conversation. Nothing is dropped.
+        # v65 moves Codex Fast-tier turns to "(fast)" rows: available Codex logs reparse
+        # through their codex_tier_version marker; archived entries stay as they were.
         _state["files"] = files
         _dirty["v"] = True
         sys.stderr.write("[cache] retaining compatible entries during migration; existing ledger retained\n")
