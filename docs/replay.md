@@ -13,8 +13,17 @@ the person asks for the open-source check.
 - **Fresh every time.** `build_replay()` runs one incremental refresh (`_refresh_locked`)
   before reading, so the film includes the last minute too, not just the last background
   refresh (about 20 ms on a warm ledger). A refresh that fails is written to stderr and the
-  Replay is built from the ledger as it stood. The page fetches `/api/replay` on every
-  opening, and again when a Replay left open comes back to view on a new day.
+  Replay is built from the ledger as it stood. Meanwhile every paired device is pulled once
+  more (`sync_peers_now()`: 4 s per address, `REPLAY_PEER_BUDGET` = 6 s in all), so their
+  latest days are in it too; one that doesn't answer keeps its last copy. The page fetches
+  `/api/replay` on every opening, and again when a Replay left open comes back to view on
+  a new day.
+- **Every device is named.** `profile.device_list` holds this device and each paired one:
+  whether its usage is in, when its copy is from, whether it answered just now. Under the
+  coverage line the page says "From Studio Mac and Desk PC", and calls out a device that
+  didn't answer ("its usage is in through Dec 6, from its last copy (Dec 8, 10:36 AM)") or
+  never shared ("isn't in this Replay"); a copy older than 15 minutes counts as not
+  answering (`devicesNote`).
 - **Rows.** The same de-duplicated aggregates `/api/data` reads (`_replay_files()`: this
   device's ledger plus paired devices' mirrors, display aliases and relocations applied),
   flattened to one row per day, tool, device and project. Archived and retained usage is in
@@ -69,10 +78,22 @@ A card's note keeps its first part when the tile is too narrow for "· includes 
 `parser._courtesy()` counts, per local day, Claude Code and Codex prompts with readable text
 and how many contain `please` / `thank you` (the reference's rules: whole words, nothing
 else). Slash commands, tool wrappers and messages relayed from other agents or sessions are
-not typed prompts and are skipped. Only counts are stored, never text; they stay on this
-device (`courtesy` is not in `_EXPORT_KEYS`), so the chapter says "on this Mac" / "on this
-device". Available logs without `courtesy_version` reparse once (cache 66); archived logs
-have no text left to read.
+not typed prompts and are skipped. Only counts are stored, never text. The counts travel to
+paired devices (`courtesy` is in `_EXPORT_KEYS`: `{date: [readable, please, thanks]}`), so
+the chapter adds up every device that shares them and says where: "this Mac" / "this
+device", "your 2 devices", or "your other device". A paired device on an older version
+shares none, and is left out of the count. Available logs without `courtesy_version`
+reparse once (cache 66); archived logs have no text left to read.
+
+The rhythm ("31 Monday afternoons") counts every device's hours too, each in its own local
+time, and the days chapter says where: "on this device" or "across your 2 devices".
+
+## Opening it from the editor extension
+
+`/?replay=1` opens the player once on load. `replay.js` reads it before the dashboard
+rewrites its address, then takes it off (`replaceState`), so a reload or Back doesn't open
+it again. The VS Code / Open VSX extension's Agent desk button and the
+`agentTelemetry.openReplay` command open that address in the browser.
 
 ## Open source (explicit only)
 

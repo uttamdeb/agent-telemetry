@@ -148,6 +148,30 @@ function longNames() {
   assert(/Dec 2 – Dec 9, 2026/.test(Sc.narration('welcome', quiet, {name: 'Uttam'})));
 }
 
+// Every device is named, and one whose usage stops short says so.
+{
+  const now = 1796816125, when = s => `T${s}`;
+  const mac = {name: 'Studio Mac', local: true, included: true, synced: null, unreachable: false};
+  const pc = {name: 'Desk PC', local: false, included: true, synced: now - 60, unreachable: false};
+  const p = devices => Object.assign(sparse(), {device_list: devices});
+  assert.deepStrictEqual(Sc.devicesNote(p([mac]), when, now), {line: '', warn: ''}, 'one device: nothing to say');
+  assert.deepStrictEqual(Sc.devicesNote(p([mac, pc]), when, now), {line: 'From Studio Mac and Desk PC', warn: ''});
+  const away = Object.assign({}, pc, {synced: now - 3 * 86400, unreachable: true, last_day: '2026-12-06'});
+  assert.strictEqual(Sc.devicesNote(p([mac, away]), when, now).warn,
+    `Desk PC didn’t answer just now; its usage is in through Dec 6, from its last copy (T${now - 3 * 86400}).`);
+  const old = Object.assign({}, pc, {synced: now - 3600});
+  assert(/Desk PC didn’t answer just now/.test(Sc.devicesNote(p([mac, old]), when, now).warn), 'a copy older than 15 minutes is called out');
+  const never = {name: 'Travel laptop', local: false, included: false, synced: null, unreachable: true};
+  const both = Sc.devicesNote(p([mac, pc, never]), when, now);
+  assert.strictEqual(both.line, 'From Studio Mac and Desk PC');
+  assert.strictEqual(both.warn, 'Travel laptop hasn’t shared its usage yet, so it isn’t in this Replay.');
+  assert.deepStrictEqual(Sc.devicesNote(sparse(), when, now), {line: '', warn: ''}, 'an older server sends no list');
+  // The rhythm says where it was counted.
+  const across = Object.assign(rich(), {rhythm: {count: 31, weekday: 'Monday', band: 'afternoons', where: 'across your 2 devices'}});
+  assert(/31 monday afternoons across your 2 devices\./.test(Sc.narration('days', across)));
+  assert(/31 monday afternoons on this device\./.test(Sc.narration('days', rich())), 'an older profile still reads');
+}
+
 /* ------------------------------------------------------------ every scene, slide and card draws */
 for (const [label, p] of [['rich', rich()], ['sparse', sparse()], ['long', longNames()]]) {
   const tl = Sc.timeline(p);

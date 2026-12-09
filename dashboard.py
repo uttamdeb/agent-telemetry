@@ -849,6 +849,10 @@ def build_payload():
 # ---------------------------------------------------------------------------
 # Replay 2026 (replay.py builds the facts; static/replay.js draws them)
 # ---------------------------------------------------------------------------
+# How long making a Replay waits for paired devices, in all.
+REPLAY_PEER_BUDGET = 6.0
+
+
 def _replay_files():
     """The same de-duplicated aggregates /api/data reads, this device's and paired ones'."""
     with _lock:
@@ -871,11 +875,18 @@ def _replay_slugs(folders):
 def build_replay():
     """Replay's facts, from the logs as they are now: the background refresh runs every
     --interval seconds, so read once more first and the film includes the last minute too."""
+    # Paired devices are asked again meanwhile, so their latest days are in it too;
+    # one that doesn't answer within a few seconds keeps its last copy, and the
+    # coverage line says from when.
+    pulling = threading.Thread(target=sync_peers_now, name="replay-peers", daemon=True)
+    pulling.start()
     with _refresh_lock:
         try:
             _refresh_locked(verbose=False)
         except Exception as e:      # Replay still opens, with the ledger as it stood
             sys.stderr.write(f"[replay] reading the latest logs: {e}\n")
+    pulling.join(REPLAY_PEER_BUDGET + 1)
+    with _refresh_lock:
         files, local = _replay_files()
         today = _dt.date.today()
         data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(today))
@@ -886,7 +897,9 @@ def build_replay():
     candidates = sorted({slugs[p] for p in active if p in slugs})
     open_source = RP.open_source_activity(data["rows"], slugs, stored.get("repos") or {})
     profile = RP.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
-                         devices, local, today, open_source=open_source)
+                         devices, local, today, open_source=open_source,
+                         hourly_devices=data["hourly_devices"],
+                         courtesy_devices=data["courtesy_devices"])
     name = re.match(r"\s*([^\W\d_][\w.\-]{0,30})['’]s\b", DEVICE.get("name") or "")
     return {"profile": profile, "generated_at": time.time(),
             "name_hint": name.group(1) if name else "",
@@ -2662,7 +2675,9 @@ def _devices_meta():
 _EXPORT_KEYS = ("source", "path", "mtime", "archived", "project", "title", "branch", "editor",
                 "entry", "cliver", "subagent", "first_ts", "last_ts", "records", "tools",
                 "skills", "ctx", "hourly", "reads", "totals", "sessions", "open_ctx",
-                "opencode_ids", "opencode_messages", "compactions", "copilot_sdk", "antigravity", "cursor")
+                "opencode_ids", "opencode_messages", "compactions", "copilot_sdk", "antigravity", "cursor",
+                # per-day counts only ({date: [readable, please, thanks]}), never prompt text
+                "courtesy")
 _ANTIGRAVITY_SESSION_EXPORT_KEYS = frozenset((
     "_sid", "id", "conversation_id", "title", "project", "branch", "model", "start", "end",
     "subagent", "subagent_type", "subagent_role", "parent_id", "root_id", "nesting_depth",
@@ -3268,7 +3283,7 @@ def _alt_addrs(headers):
     return out[:4]
 
 
-def _pull(addr, code, etag=None):
+def _pull(addr, code, etag=None, timeout=30):
     """(export, etag, other addresses) from another device. export is None when
     it hasn't changed."""
     host, port = _reach(addr)
@@ -3279,7 +3294,7 @@ def _pull(addr, code, etag=None):
     if etag:
         req.add_header("If-None-Match", etag)
     try:
-        with _NO_PROXY.open(req, timeout=30) as r:
+        with _NO_PROXY.open(req, timeout=timeout) as r:
             raw = r.read(PEER_MAX_BYTES + 1)
             new_etag = r.headers.get("ETag")
             alts = _alt_addrs(r.headers)
@@ -3332,19 +3347,23 @@ def _store_mirror(pid, data):
     _set_mirror(pid, m)
 
 
-def _pull_any(p, etag):
+def _pull_any(p, etag, timeout=30, deadline=None):
     """_pull, trying the address that last worked, then the one the user typed,
     then the others the device said it answers on. An IP changes when the router
     hands out a new one, and a .local name sometimes fails to resolve, so one of
-    the others often still works."""
+    the others often still works. Past `deadline` (time.time()) no further address
+    is tried."""
     tried, first = [], None
     for a in [p.get("last_addr"), p.get("addr")] + list(p.get("alts") or []):
         k = _addr_key(a)
         if not k or k in tried:
             continue
+        left = timeout if deadline is None else min(timeout, deadline - time.time())
+        if left <= 0.2:
+            break
         tried.append(k)
         try:
-            data, etag, alts = _pull(a, p.get("code"), etag)
+            data, etag, alts = _pull(a, p.get("code"), etag, timeout=left)
         except _Unreachable as e:
             first = first or e
             continue
@@ -3355,14 +3374,15 @@ def _pull_any(p, etag):
     raise first or ValueError("This device has no address saved. Disconnect and connect again.")
 
 
-def _sync_peer(pid):
+def _sync_peer(pid, timeout=30, deadline=None):
     """Pull one connected device. Call with _sync_lock held."""
     p = _peer_cfg()["peers"].get(pid)
     if p is None:
         return
     p["last_try"] = time.time()
     try:
-        data, etag = _pull_any(p, p.get("etag") if pid in _peer["mirrors"] else None)
+        data, etag = _pull_any(p, p.get("etag") if pid in _peer["mirrors"] else None,
+                               timeout=timeout, deadline=deadline)
         if data is not None:
             if data["device_id"] != pid:
                 raise ValueError("A different device now answers at that address. "
@@ -3376,6 +3396,23 @@ def _sync_peer(pid):
         p["error"] = str(e)
     with _peer_lock:
         _save_peer_cfg()
+
+
+def sync_peers_now(budget=None, per_address=4.0):
+    """Pull every connected device once more, within `budget` seconds in all, so a
+    view made right now (Replay) includes their latest days. A device that doesn't
+    answer in time keeps its last copy and its error says so."""
+    deadline = time.time() + (REPLAY_PEER_BUDGET if budget is None else budget)
+    for pid in list(_peer_cfg()["peers"]):
+        left = deadline - time.time()
+        if left <= 0.2 or not _sync_lock.acquire(timeout=left):
+            break
+        try:
+            _sync_peer(pid, timeout=per_address, deadline=deadline)
+        except Exception as e:                 # one bad pull never stops Replay
+            sys.stderr.write(f"[devices] pulling {pid} for Replay: {e}\n")
+        finally:
+            _sync_lock.release()
 
 
 def peer_puller(stopping=None):

@@ -662,6 +662,27 @@ function tokenLabel(p) {
   return floor && estimated ? "tokens · partial estimate" : floor ? "tokens, at least"
     : estimated ? "tokens, estimated" : "tokens";
 }
+/* Which devices are in the film, and any whose usage stops short: a paired device that
+   didn't answer just now is in up to its last copy, and one that never shared isn't in.
+   `when(seconds)` formats a time; `now` is in seconds. */
+const STALE_AFTER = 15 * 60;
+function devicesNote(p, when, now) {
+  const list = (p && p.device_list) || [];
+  const others = list.filter(d => !d.local);
+  if (!others.length) return {line: "", warn: ""};
+  const names = list.filter(d => d.included).map(d => d.name);
+  const line = names.length > 1 ? "From " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : "";
+  const warn = [];
+  for (const d of others) {
+    if (!d.synced) warn.push(`${d.name} hasn’t shared its usage yet, so it isn’t in this Replay.`);
+    else if (d.unreachable || now - d.synced > STALE_AFTER) {
+      const through = d.last_day ? `its usage is in through ${coverDate(d.last_day)}, from` : "it’s in as of";
+      warn.push(`${d.name} didn’t answer just now; ${through} its last copy (${when(d.synced)}).`);
+    }
+  }
+  return {line, warn: warn.join(" ")};
+}
+
 function coverageNote(p) {
   const c = p.token_coverage || {};
   if (c.complete !== false) return "";
@@ -892,7 +913,7 @@ function narration(key, p, o = {}) {
   if (key === "welcome") return `Replay ${p.year || 2026}. Recorded activity from ${coverage(p)}.`;
   if (key === "days") {
     const n = p.dates.length, devices = p.devices > 1 ? `across ${p.devices} devices` : "on one device";
-    const local = p.rhythm ? ` That included ${rhythmCaption(p.rhythm).toLowerCase()} on this device.` : "";
+    const local = p.rhythm ? ` That included ${rhythmCaption(p.rhythm).toLowerCase()} ${p.rhythm.where || "on this device"}.` : "";
     return `${comma(n)} active ${n === 1 ? "day" : "days"} ${devices}.${local}`;
   }
   if (key === "project") return `${projectName(p, p.project.id)} was most revisited, with activity on ${comma(p.project.days)} days.`;
@@ -1046,7 +1067,7 @@ function drawCard(ctx, p, layoutName) {
 }
 
 const api = {W, H, SCENES, LAYOUTS, draw, drawSlide, drawCard, timeline, narration, countBeats, tokenComparison,
-             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, tokenDetail, tokenLabel, tokenBasis, postcardStats,
+             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, devicesNote, tokenDetail, tokenLabel, tokenBasis, postcardStats,
              TOKEN_CUES, TIMING_FPS, fontOf, shortName, graphScale,
              setCanvasFactory: f => { canvasFactory = f; }};
 root.ReplayScenes = api;

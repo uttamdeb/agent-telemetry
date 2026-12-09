@@ -133,15 +133,17 @@ def collect(files, local_device, home=None, through=None):
     """Flatten ledger aggregates into 2026 day rows with a project identity each.
 
     `files` are aggregates after the dashboard's own de-duplication and display
-    aliases (the same list /api/data is built from). Returns the rows, this device's
-    hourly activity, this device's courtesy counts, the resolved project labels and
-    this device's project folders (for the open-source lookup)."""
+    aliases (the same list /api/data is built from). Returns the rows, the hourly
+    activity and courtesy counts of every device that shares them (each in its own
+    local time), which devices those came from, the resolved project labels and this
+    device's project folders (for the open-source lookup)."""
     through = through or END
     first, last = START.isoformat(), min(END, through).isoformat()
     home_key = _norm_path(home) if home else ""
     raw_rows = []
     hourly = defaultdict(lambda: [0, 0])
     courtesy = defaultdict(lambda: [0, 0, 0])
+    hourly_devices, courtesy_devices = set(), set()
     for agg in files:
         if not isinstance(agg, dict):
             continue
@@ -186,20 +188,28 @@ def collect(files, local_device, home=None, through=None):
                 raw_rows.append({"date": day, "source": source, "device": device, "ident": ident,
                                  "label": label, "cwd": _norm_path(cwd) if isinstance(cwd, str) else "",
                                  "missing": bool(missing), "estimated": bool(estimated), **row})
-        if not remote:
-            for key, v in (agg.get("hourly") or {}).items():
-                day, _, hour = str(key).partition("\t")
-                if first <= day <= last and hour.isdigit() and 0 <= int(hour) < 24 and isinstance(v, dict):
-                    slot = hourly[(day, int(hour))]
-                    slot[0] += _count(v.get("tokens"))
-                    slot[1] += _count(v.get("msgs"))
-            for day, counts in (agg.get("courtesy") or {}).items():
-                if (isinstance(day, str) and first <= day <= last and isinstance(counts, list)
-                        and len(counts) == 3):
-                    for i in range(3):
-                        courtesy[day][i] += _count(counts[i])
+        # A paired device's copy carries these too (courtesy since this release).
+        raw_hourly = agg.get("hourly")
+        for key, v in (raw_hourly.items() if isinstance(raw_hourly, dict) else ()):
+            day, _, hour = str(key).partition("\t")
+            if first <= day <= last and hour.isdigit() and 0 <= int(hour) < 24 and isinstance(v, dict):
+                slot = hourly[(day, int(hour))]
+                slot[0] += _count(v.get("tokens"))
+                slot[1] += _count(v.get("msgs"))
+                if slot[0] or slot[1]:
+                    hourly_devices.add(device)
+        raw_courtesy = agg.get("courtesy")
+        for day, counts in (raw_courtesy.items() if isinstance(raw_courtesy, dict) else ()):
+            if (isinstance(day, str) and first <= day <= last and isinstance(counts, list)
+                    and len(counts) == 3):
+                for i in range(3):
+                    courtesy[day][i] += _count(counts[i])
+                if _count(counts[0]):
+                    courtesy_devices.add(device)
     rows, labels, folders = _resolve(raw_rows, local_device)
     return {"rows": rows, "hourly": dict(hourly), "courtesy": dict(courtesy),
+            "hourly_devices": sorted(d for d in hourly_devices if isinstance(d, str)),
+            "courtesy_devices": sorted(d for d in courtesy_devices if isinstance(d, str)),
             "labels": labels, "folders": folders}
 
 
@@ -342,7 +352,32 @@ def _rhythm(hourly):
     return {"count": weekday_counts[weekday], "weekday": WEEKDAYS[weekday], "band": BANDS[band]}
 
 
-def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_source=None):
+def _where(device_ids, local_device):
+    """Which devices a count came from, for "… on this device" and the like."""
+    ids = set(device_ids or ()) or {local_device}
+    if len(ids) > 1:
+        return "many", len(ids)
+    return ("this" if local_device in ids else "other"), 1
+
+
+def _devices_shown(devices, local_device, last_days):
+    """Every device Replay knows of, whether its usage is in the film and its last
+    active day there: a paired device that didn't answer is in up to its last copy."""
+    out = []
+    for d in devices or ():
+        if not isinstance(d, dict) or not isinstance(d.get("id"), str):
+            continue
+        local = d["id"] == local_device
+        synced = d.get("synced")
+        out.append({"name": display_text(d.get("name") or "", 40) or ("This device" if local else "Other device"),
+                    "local": local, "included": d["id"] in last_days, "last_day": last_days.get(d["id"]),
+                    "synced": synced if isinstance(synced, (int, float)) and not local else None,
+                    "unreachable": bool(d.get("error")) and not local})
+    return out
+
+
+def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_source=None,
+            hourly_devices=None, courtesy_devices=None):
     """The facts each chapter and share card shows. Plain data, no wording."""
     # Replay covers the year up to the day it is watched, or later where a paired
     # device's own date already is.
@@ -363,6 +398,10 @@ def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_s
     tools = [{"id": t, "label": TOOL_NAMES.get(t, t.replace("-", " ").title()), "days": len(by_tool[t])}
              for t in sorted(by_tool, key=lambda t: (-len(by_tool[t]), t))]
     device_ids = sorted({r["device"] for r in rows})
+    last_days = {}
+    for r in rows:
+        if r["date"] > last_days.get(r["device"], ""):
+            last_days[r["device"]] = r["date"]
     known = {d.get("id"): d for d in devices if isinstance(d, dict)}
     prompts = sum(r["user"] for r in rows)
     tokens = sum(sum(r[k] for k in TOKEN_FIELDS) for r in rows)
@@ -388,6 +427,7 @@ def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_s
         "project": None,
         "week": _week(rows, min(END, today - timedelta(days=1)), names),
         "rhythm": _rhythm(hourly),
+        "device_list": _devices_shown(devices, local_device, last_days),
         "courtesy": None,
         "open_source": None,
     }
@@ -401,11 +441,17 @@ def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_s
         thanks = sum(courtesy[d][2] for d in days_in_year)
         local = known.get(local_device) or {}
         mac = str(local.get("os", "")).casefold().startswith(("mac", "darwin"))
-        p["courtesy"] = {"prompts": readable, "please": please, "thank_you": thanks,
-                         "scope": "this Mac" if mac else "this device"}
+        kind, n = _where(courtesy_devices, local_device)
+        scope = (("this Mac" if mac else "this device") if kind == "this" else
+                 f"your {n} devices" if kind == "many" else "your other device")
+        p["courtesy"] = {"prompts": readable, "please": please, "thank_you": thanks, "scope": scope}
     if open_source:
         p["open_source"] = open_source
     shown = {project} if project else set()
+    if p["rhythm"]:
+        kind, n = _where(hourly_devices, local_device)
+        p["rhythm"]["where"] = ("on this device" if kind == "this" else
+                                f"across your {n} devices" if kind == "many" else "on your other device")
     if p["week"] and p["week"]["project"]:
         shown.add(p["week"]["project"])
     for pid in shown:
