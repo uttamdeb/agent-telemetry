@@ -166,6 +166,16 @@ function longNames() {
   assert.strictEqual(both.line, 'From Studio Mac and Desk PC');
   assert.strictEqual(both.warn, 'Travel laptop hasn’t shared its usage yet, so it isn’t in this Replay.');
   assert.deepStrictEqual(Sc.devicesNote(sparse(), when, now), {line: '', warn: ''}, 'an older server sends no list');
+  // A device reached through the account says why it isn't in.
+  const off = {name: 'Work Mac', local: false, included: false, synced: null, unreachable: false, status: 'off'};
+  assert.strictEqual(Sc.devicesNote(p([mac, off]), when, now).warn,
+    'Work Mac doesn’t share its usage with your other devices, so it isn’t in this Replay.');
+  const outdated = Object.assign({}, never, {status: 'update'});
+  assert.strictEqual(Sc.devicesNote(p([mac, outdated]), when, now).warn,
+    'Travel laptop didn’t answer, so it isn’t in this Replay. It may need the latest AgentTelemetry.');
+  const copied = Object.assign({}, away, {status: 'update'});
+  assert(/Desk PC didn’t answer just now; its usage is in through Dec 6/.test(Sc.devicesNote(p([mac, copied]), when, now).warn),
+    'with a last copy, the copy is what it says');
   // The rhythm says where it was counted.
   const across = Object.assign(rich(), {rhythm: {count: 31, weekday: 'Monday', band: 'afternoons', where: 'across your 2 devices'}});
   assert(/31 monday afternoons across your 2 devices\./.test(Sc.narration('days', across)));
