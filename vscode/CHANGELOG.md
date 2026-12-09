@@ -2,6 +2,7 @@
 
 ## 2.3.7 (pre-release)
 
+- The bundled AgentTelemetry 2.3.7 backend: Replay 2026, Meta's Muse models at their list prices, and Codex fast-mode turns priced at OpenAI's Fast rates.
 - Replay 2026 from the editor: an Agent desk button and the "AgentTelemetry: Open Replay 2026" command open the local dashboard straight into Replay.
 
 ## 2.3.6 (pre-release)

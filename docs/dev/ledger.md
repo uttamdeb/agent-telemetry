@@ -67,8 +67,8 @@ so that file stops being a cache and becomes the sole record. Two consequences:
   "thank you") to Claude Code and Codex entries. Every v53–65 entry is kept, live and
   archived, and peers on versions 52–65 remain readable. Available logs without
   `courtesy_version` reparse once in full; the caller keeps the old entry if that fails.
-  Archives keep no counts: their text is gone. Counts only, never text, and never exported
-  to peers. See [docs/replay.md](../replay.md).
+  Archives keep no counts: their text is gone. Counts only, never text; peers receive the
+  per-day numbers so a Replay covers every paired device. See [docs/replay.md](../replay.md).
 - **`--rebuild` destroys archived sessions too**, not just the Settings buttons — it
   skips the cache entirely and re-parses from disk, and an archived session has no
   disk to parse. Back up `.usage_cache.json` before running it on a machine whose

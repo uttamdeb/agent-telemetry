@@ -77,3 +77,6 @@ both stores. The stable extension that follows must be 2.3.6 or later.
 The 2.3.6 betas (`v2.3.6-beta.<n>`) ship the app and the extension as **2.3.6**, the extension as a pre-release on
 both stores. Nothing in the free app changed since 2.3.5 beta 1: the release keeps its version in step with
 AgentTelemetry Pro 2.3.6. The stable extension that follows must be 2.3.7 or later.
+
+The 2.3.7 betas (`v2.3.7-beta.<n>`) ship the app and the extension as **2.3.7**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.8 or later.
