@@ -133,10 +133,13 @@ def download(url: str, path: Path, size: int, sha256: Optional[str], progress: C
         with _opener().open(request, timeout=READ_TIMEOUT_SECONDS) as response, open(partial, "wb") as out:
             if response.status != 200:
                 raise UpdateError(UNREACHABLE)
+            # read1 returns what one receive brings: read(n) keeps receiving until it has n bytes, so a host
+            # dripping bytes would hold a single read, and the deadline check, for as long as it drips.
+            read = getattr(response, "read1", None) or response.read
             while True:
                 if time.monotonic() > deadline:
                     raise UpdateError(INTERRUPTED)
-                chunk = response.read(CHUNK_BYTES)
+                chunk = read(CHUNK_BYTES)
                 if not chunk:
                     break
                 received += len(chunk)

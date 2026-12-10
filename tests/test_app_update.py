@@ -342,6 +342,46 @@ class InstallerTests(Controls):
         self.assertFalse(target.exists())
         self.assertFalse(target.with_name(target.name + ".part").exists(), "a stopped download keeps nothing")
 
+    def test_the_deadline_holds_against_a_real_socket_that_drips(self):
+        """One read must not wait for a whole chunk: a host sending a byte at a time stops at the deadline."""
+        import http.server
+        import socketserver
+        import urllib.request
+        stop = threading.Event()
+
+        class Drip(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "100000")
+                self.end_headers()
+                try:
+                    while not stop.is_set():
+                        self.wfile.write(b"x")
+                        self.wfile.flush()
+                        time.sleep(0.02)
+                except OSError:
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Drip)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(stop.set)
+        url = f"http://127.0.0.1:{server.server_address[1]}/file"
+        plain = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener = type("Opener", (), {"open": lambda self, request, timeout: plain.open(url, timeout=timeout)})()
+        target = self.root / "drip.dmg"
+        started = time.monotonic()
+        with patch.object(UI, "_opener", lambda: opener), patch.object(UI, "DOWNLOAD_DEADLINE_SECONDS", 0.5):
+            with self.assertRaises(UI.UpdateError):
+                UI.download(BASE + NAME, target, 100000, None, lambda received: None)
+        self.assertLess(time.monotonic() - started, 5, "stopped near the deadline, not after a full chunk")
+        self.assertFalse(target.with_name(target.name + ".part").exists())
+
     def test_snapshot_does_not_overwrite_a_newer_state(self):
         installer = self.make()
         installer.offer(TAG)

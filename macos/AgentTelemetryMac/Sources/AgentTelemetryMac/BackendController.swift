@@ -145,6 +145,8 @@ final class BackendController: ObservableObject {
     }
 
     var isReady: Bool { status.isReady }
+    /// The dashboard on the port is the one this app started (and stops, saving first, when it quits).
+    var ownsDashboard: Bool { ownsProcess }
     var isMonitoring: Bool { isReady || summaryStale }
 
     var canImportExistingData: Bool {

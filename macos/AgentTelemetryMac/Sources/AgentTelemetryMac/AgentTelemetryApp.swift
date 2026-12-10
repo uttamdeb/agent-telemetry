@@ -34,7 +34,8 @@ struct AgentTelemetryApp: App {
             openRecentSessions: { openDashboard(view: "sessions", range: "7d") },
             quit: { quit() }
         )
-        let _ = nativeControl.start(quit: { quit() }, monitoring: { backend.isReady })
+        let _ = nativeControl.start(quit: { quit() }, monitoring: { backend.isReady },
+                                    owned: { backend.ownsDashboard })
 
         WindowGroup("AgentTelemetry", id: "dashboard") {
             DashboardWindow(backend: backend, settings: settings)

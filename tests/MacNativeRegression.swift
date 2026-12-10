@@ -484,6 +484,28 @@ struct MacNativeRegression {
             && (report["error"] as? String)?.contains("/") == false, "A refused update was not reported")
         print("PASS one-click updates take only this app's checked request, once, and check the image's version")
 
+        // A dashboard this app did not start keeps running when the app quits: its update request is refused.
+        let adopted = controls.appendingPathComponent("adopted", isDirectory: true)
+        try FileManager.default.createDirectory(at: adopted, withIntermediateDirectories: true)
+        try Data(#"{"enabled":true,"generation":"adopted-fixture"}"#.utf8)
+            .write(to: adopted.appendingPathComponent("native-control.json"))
+        let adoptedUpdates = adopted.appendingPathComponent("updates", isDirectory: true)
+        try JSONSerialization.data(withJSONObject: ["generation": "adopted-fixture",
+            "path": adoptedUpdates.appendingPathComponent("AgentTelemetry-2.3.9-beta.1-macos-arm64.dmg").path,
+            "sha256": sum, "tag": "v2.3.9-beta.1"]).write(to: adopted.appendingPathComponent("native-update.json"))
+        var adoptedQuits = 0
+        let adoptedControl = NativeControl(root: adopted, generation: "adopted-fixture")
+        adoptedControl.start(quit: { adoptedQuits += 1 }, monitoring: { true }, owned: { false })
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        let refused = try JSONSerialization.jsonObject(with: Data(contentsOf: adopted.appendingPathComponent(
+            "native-update-status.json"))) as! [String: Any]
+        precondition(refused["state"] as? String == "failed"
+            && refused["error"] as? String == SelfUpdate.Failure.notOwned.message
+            && !FileManager.default.fileExists(atPath: adopted.appendingPathComponent("native-update.json").path)
+            && adoptedQuits == 0, "An update was started under a dashboard the app does not own")
+        adoptedControl.finish()
+        print("PASS an update is refused while a dashboard the app did not start serves the page")
+
         var latestURL: URL?
         let host = NSHostingView(rootView: DashboardWebView(url: base,
                                                             onNavigate: { latestURL = $0 }))

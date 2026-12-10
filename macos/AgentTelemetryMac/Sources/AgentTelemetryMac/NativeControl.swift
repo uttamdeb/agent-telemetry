@@ -25,7 +25,10 @@ final class NativeControl: ObservableObject {
     }
 
     /// `monitoring` says whether this app's service is running, so an update reopens with monitoring on again.
-    func start(quit: @escaping () -> Void, monitoring: @escaping () -> Bool = { false }) {
+    /// `owned` says whether the dashboard on the port is the one this app started: only that one stops when the app
+    /// quits for an update, so a request while another dashboard serves the page is refused, as on Windows.
+    func start(quit: @escaping () -> Void, monitoring: @escaping () -> Bool = { false },
+               owned: @escaping () -> Bool = { false }) {
         guard task == nil else { return }
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
@@ -80,7 +83,12 @@ final class NativeControl: ObservableObject {
                     return
                 }
                 if !closing && !self.updating, let request = self.takeUpdateRequest(generation) {
-                    self.install(request, generation: generation, resumeMonitoring: monitoring(), quit: quit)
+                    if owned() {
+                        self.install(request, generation: generation, resumeMonitoring: monitoring(), quit: quit)
+                    } else {
+                        // That dashboard would keep running, at its old version, under the new app.
+                        self.reportUpdate(generation, failed: SelfUpdate.Failure.notOwned.message)
+                    }
                 }
                 // A quit that hangs keeps this app alive past the swap helper's wait: its give-up is reported now,
                 // not at the next start, so the page stops waiting.
