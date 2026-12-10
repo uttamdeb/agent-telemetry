@@ -106,7 +106,7 @@ narration say how sure the total is:
 |---|---|---|
 | some missing, the rest measured | "tokens, at least" | "At least" |
 | some estimated | "tokens, estimated" | "Estimated" |
-| both | "tokens · partial estimate" (no longer a floor) | "Partial estimate" |
+| both | "tokens" (no longer a floor; the ink note names the tools) | nothing |
 
 The tokens chapter adds an ink note naming the tools. Nothing is invented to fill the gap.
 A card's note keeps its first part when the tile is too narrow for "· includes cache reads".

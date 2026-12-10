@@ -116,19 +116,26 @@ function longNames() {
   const floorOnly = cover(['Cursor'], []), estOnly = cover([], ['Copilot']), both = cover(['Cursor'], ['Copilot']), full = cover([], []);
   assert.strictEqual(Sc.tokenLabel(floorOnly), 'tokens, at least');
   assert.strictEqual(Sc.tokenLabel(estOnly), 'tokens, estimated');
-  assert.strictEqual(Sc.tokenLabel(both), 'tokens · partial estimate');
+  assert.strictEqual(Sc.tokenLabel(both), 'tokens', 'never "partial estimate": the ink note names the tools');
   assert.strictEqual(Sc.tokenLabel(full), 'tokens');
   assert(/so this is a floor/.test(Sc.coverageNote(floorOnly)));
   assert(/estimated from text length/.test(Sc.coverageNote(estOnly)) && !/floor/.test(Sc.coverageNote(estOnly)));
   assert(/didn't record every token, and Copilot tokens are estimated/.test(Sc.coverageNote(both)) && !/floor/.test(Sc.coverageNote(both)));
   assert.strictEqual(Sc.coverageNote(full), '');
-  assert(/^At least/.test(Sc.tokenDetail(floorOnly)) && /^Estimated/.test(Sc.tokenDetail(estOnly)) && /^Partial estimate/.test(Sc.tokenDetail(both)));
+  assert(/^At least/.test(Sc.tokenDetail(floorOnly)) && /^Estimated/.test(Sc.tokenDetail(estOnly)));
+  assert.strictEqual(Sc.tokenDetail(both), 'Includes cache reads', 'both: only the cache-read note');
+  assert.strictEqual(Sc.tokenDetail(Object.assign(both, {cache_reads: 0})), '');
+  both.cache_reads = rich().cache_reads;
   assert(/climbs to at least /.test(Sc.narration('tokens', floorOnly)) && /climbs to an estimated /.test(Sc.narration('tokens', estOnly))
-         && /tokens, a partial estimate/.test(Sc.narration('tokens', both)) && !/at least|estimate/.test(Sc.narration('tokens', full).split('.')[0]));
-  for (const [q, word] of [[floorOnly, 'At least'], [estOnly, 'Estimated'], [both, 'Partial estimate']]) {
+         && !/at least|estimate/.test(Sc.narration('tokens', both).split('.')[0]) && !/at least|estimate/.test(Sc.narration('tokens', full).split('.')[0]));
+  assert(/didn't record every token, and Copilot tokens are estimated/.test(Sc.narration('tokens', both)), 'the narration still names the tools');
+  for (const q of [floorOnly, estOnly, both, full]) {
+    assert(!/partial estimate/i.test([Sc.tokenLabel(q), Sc.tokenDetail(q), Sc.narration('tokens', q)].join(' ')));
+  }
+  for (const [q, word] of [[floorOnly, 'At least'], [estOnly, 'Estimated'], [both, '']]) {
     const card = fakeCanvas(1080, 1920);
     Sc.drawCard(card.getContext('2d'), q, 'portrait');
-    assert(card.getContext('2d').texts.join(' ').includes(word), `the card says "${word}"`);
+    if (word) assert(card.getContext('2d').texts.join(' ').includes(word), `the card says "${word}"`);
     const film = fakeCanvas(Sc.W, Sc.H), fctx = film.getContext('2d');
     fctx.__scale = 1;
     Sc.draw(fctx, 'tokens', 6, q, {});
@@ -204,8 +211,10 @@ for (const [label, p] of [['rich', rich()], ['sparse', sparse()], ['long', longN
     Sc.drawCard(card.getContext('2d'), p, layout);
     const texts = card.getContext('2d').texts.join(' ');
     assert(!/undefined|NaN/.test(texts), `${label} ${layout} card`);
-    if (p.token_coverage && !p.token_coverage.complete && p.tokens)
-      assert(/At least|Estimated|Partial estimate/.test(texts), 'cards say how sure the token total is');
+    const basis = Sc.tokenBasis(p);
+    if (p.tokens && basis.floor !== basis.estimated)
+      assert(/At least|Estimated/.test(texts), 'cards say how sure the token total is');
+    assert(!/partial estimate/i.test(texts), 'cards never say "partial estimate"');
   }
 }
 {

@@ -650,8 +650,9 @@ function drawCounter(ctx, frame, total, ink) {
   }
 }
 /* How sure the token total is: a floor when a tool didn't record every token and
-   the rest was measured, an estimate when some came from text length, and a partial
-   estimate when both (with estimates in it, it is no longer a floor). */
+   the rest was measured, an estimate when some came from text length. When both, the
+   film and the cards just say "tokens" (with estimates in it, it is no longer a floor)
+   and the ink note names the tools. */
 function tokenBasis(p) {
   const c = p.token_coverage || {};
   if (c.complete !== false) return {floor: false, estimated: false};
@@ -659,7 +660,7 @@ function tokenBasis(p) {
 }
 function tokenLabel(p) {
   const {floor, estimated} = tokenBasis(p);
-  return floor && estimated ? "tokens · partial estimate" : floor ? "tokens, at least"
+  return floor && estimated ? "tokens" : floor ? "tokens, at least"
     : estimated ? "tokens, estimated" : "tokens";
 }
 /* Which devices are in the film, and any whose usage stops short: a paired device that
@@ -810,9 +811,8 @@ function postcardStats(p) {
 function tokenDetail(p) {
   const {floor, estimated} = tokenBasis(p);
   const bits = [];
-  if (floor && estimated) bits.push("Partial estimate");
-  else if (floor) bits.push("At least");
-  else if (estimated) bits.push("Estimated");
+  if (floor && !estimated) bits.push("At least");
+  else if (estimated && !floor) bits.push("Estimated");
   if (p.cache_reads) bits.push(bits.length ? "includes cache reads" : "Includes cache reads");
   return bits.join(" · ");
 }
@@ -941,7 +941,7 @@ function narration(key, p, o = {}) {
     const folding = short !== comma(p.tokens) ? ` The total folds into ${short}.` : "";
     const note2 = coverageNote(p);
     const basis = floor && estimated ? "" : floor ? "at least " : estimated ? "an estimated " : "";
-    return `The counter climbs to ${basis}${comma(p.tokens)} tokens${floor && estimated ? ", a partial estimate" : ""}${p.cache_reads ? ", including cache reads" : ""}.${folding} ${title} at English text length. ${detail}.${note2 ? " " + note2 : ""}`;
+    return `The counter climbs to ${basis}${comma(p.tokens)} tokens${p.cache_reads ? ", including cache reads" : ""}.${folding} ${title} at English text length. ${detail}.${note2 ? " " + note2 : ""}`;
   }
   if (key === "active_time") {
     const [d, rest] = splitActiveTime(p.active_seconds);
