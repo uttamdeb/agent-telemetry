@@ -16,7 +16,8 @@ The first open seeds the baseline, and a later version is acknowledged only afte
 See [docs/release-notes.md](../release-notes.md).
 
 Replay 2026 reads `GET /api/replay` (facts only, no paths); making it asks GitHub which
-project repositories are public (automatic, cached for a day). Its one write is loopback and
+project repositories are public (automatic, cached for a day; licenses are read from the
+checkout, and only licensed projects are asked about). Its one write is loopback and
 `_csrf_ok()`: `POST /api/replay/save`, which the native apps use because their web views
 can't download a blob. See [docs/replay.md](../replay.md).
 

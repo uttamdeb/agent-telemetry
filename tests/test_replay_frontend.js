@@ -155,6 +155,29 @@ function longNames() {
   assert(/Dec 2 – Dec 9, 2026/.test(Sc.narration('welcome', quiet, {name: 'Uttam'})));
 }
 
+// The open-source check says so when it couldn't finish; "ok" says nothing.
+{
+  const fs = require('fs');
+  assert.strictEqual(Sc.openSourceNote('rate_limited'),
+    'Couldn’t ask GitHub which projects are open source (too many requests from this network). Replay will try again in an hour.');
+  assert.strictEqual(Sc.openSourceNote('unreachable'),
+    'Couldn’t reach GitHub to check which projects are open source. Replay will try again in a few minutes.');
+  assert.strictEqual(Sc.openSourceNote('checking'),
+    'Still checking GitHub for open-source projects. Open Replay again in a moment.');
+  for (const quiet of ['ok', '', undefined, null, 'constructor', '__proto__', 'toString', 7, {}]) {
+    assert.strictEqual(Sc.openSourceNote(quiet), '', `no note for ${String(quiet)}`);
+  }
+  // The page shows it in the info panel next to "Up to date as of", through textContent only.
+  const root = path.join(__dirname, '..');
+  const page = fs.readFileSync(path.join(root, 'static', 'replay.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert(/\$\("replayOpenSource"\)\.textContent = Sc\.openSourceNote\(/.test(page), 'set through textContent');
+  assert(!/replayOpenSource"\)\.innerHTML/.test(page), 'never innerHTML');
+  assert(/<span class="rp-os-note" id="replayOpenSource"><\/span>/.test(html), 'the panel has the line');
+  assert(html.indexOf('id="replayFresh"') < html.indexOf('id="replayOpenSource"') &&
+         html.indexOf('id="replayOpenSource"') < html.indexOf('</p>', html.indexOf('id="replayFresh"')), 'inside the coverage paragraph');
+}
+
 // Every device is named, and one whose usage stops short says so.
 {
   const now = 1796816125, when = s => `T${s}`;

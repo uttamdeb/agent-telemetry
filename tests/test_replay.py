@@ -24,6 +24,72 @@ DEVICES = [{"id": HERE, "name": "Studio Mac", "os": "macOS 27", "local": True},
 TODAY = date(2026, 12, 9)
 
 
+MIT_TEXT = """MIT License
+
+Copyright (c) 2026 Me
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+"""
+_BSD_HEAD = """Copyright (c) 2026, Me. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+"""
+_BSD_NAME = """
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+"""
+_FEE = """Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted"""
+LICENSE_TEXTS = {
+    "MIT": MIT_TEXT,
+    "Apache-2.0": "                                 Apache License\n                           Version 2.0, January 2004\n"
+                  "                        http://www.apache.org/licenses/\n",
+    "MPL-2.0": "Mozilla Public License Version 2.0\n==================================\n\n1. Definitions\n"
+               "Secondary License means either the GNU General Public License, Version 2.0, the GNU Lesser\n"
+               "General Public License, Version 2.1, the GNU Affero General Public License, Version 3.0.\n",
+    "EPL-2.0": "Eclipse Public License - v 2.0\n\n    THE ACCOMPANYING PROGRAM IS PROVIDED UNDER THE TERMS OF THIS\n"
+               "\"Secondary License\" means either the GNU General Public License, Version 2.0.\n",
+    "BSL-1.0": "Boost Software License - Version 1.0 - August 17th, 2003\n\nPermission is hereby granted, free of charge\n",
+    "CC0-1.0": "Creative Commons Legal Code\n\nCC0 1.0 Universal\n\n    CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM\n",
+    "Unlicense": "This is free and unencumbered software released into the public domain.\n\nAnyone is free to copy.\n",
+    "AGPL-3.0": "                    GNU AFFERO GENERAL PUBLIC LICENSE\n                       Version 3, 19 November 2007\n"
+                "Use with the GNU General Public License: version 3 of the GNU General Public License.\n",
+    "LGPL-3.0": "                   GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 3, 29 June 2007\n"
+                "This version of the GNU Lesser General Public License incorporates the terms of version 3 of the\n"
+                "GNU General Public License, supplemented by the additional permissions.\n",
+    "LGPL-2.1": "                  GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1, February 1999\n"
+                "the GNU General Public License, version 2 ... Library General Public License\n",
+    "GPL-3.0": "                    GNU GENERAL PUBLIC LICENSE\n                       Version 3, 29 June 2007\n"
+               "13. Use with the GNU Affero General Public License.\n"
+               "under version 3 of the GNU Affero General Public License into a single combined work\n",
+    "GPL-2.0": "                    GNU GENERAL PUBLIC LICENSE\n                       Version 2, June 1991\n",
+    "ISC": "ISC License\n\nCopyright (c) 2026, Me\n\n" + _FEE + ", provided that the above copyright notice and this\n"
+           "permission notice appear in all copies.\n",
+    "0BSD": "Zero-Clause BSD\n\n" + _FEE + ".\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\n",
+    "BSD-2-Clause": "BSD 2-Clause License\n\n" + _BSD_HEAD,
+    "BSD-3-Clause": "BSD 3-Clause License\n\n" + _BSD_HEAD + _BSD_NAME,
+}
+
+
 def agg(source="claude", project="", cwd=None, device=None, records=None, **extra):
     out = {"source": source, "project": project, "records": records or {}, **extra}
     if cwd is not None:
@@ -602,13 +668,19 @@ class OpenSource(unittest.TestCase):
         data = R.collect(files, HERE, home="/Users/me", through=TODAY)
         ids = {data["labels"][p]["label"]: p for p in data["labels"]}
         slugs = {ids["lib"]: "me/lib", ids["app"]: "me/app", ids["secret"]: "me/secret"}
-        results = {"me/lib": {"public": True, "license": "MIT", "name": "lib", "slug": "me/lib"},
-                   "me/app": {"public": True, "license": "", "name": "app", "slug": "me/app"},
-                   "me/secret": {"public": False}}
-        activity = R.open_source_activity(data["rows"], slugs, results)
-        self.assertEqual([r["slug"] for r in activity["repositories"]], ["me/lib"])
+        results = {"me/lib": {"public": True}, "me/app": {"public": True}, "me/secret": {"public": False}}
+        licenses = {"me/lib": "MIT", "me/app": "", "me/secret": "MIT"}
+        activity = R.open_source_activity(data["rows"], slugs, results, licenses)
+        self.assertEqual([r["slug"] for r in activity["repositories"]], ["me/lib"],
+                         "no license file, or not public: not counted")
+        self.assertEqual(activity["repositories"][0]["license"], "MIT")
+        self.assertEqual(activity["repositories"][0]["label"], "lib", "the repo part of the slug")
         self.assertEqual(activity["repositories"][0]["projects"], [ids["lib"]])
-        self.assertIsNone(R.open_source_activity(data["rows"], slugs, {"me/secret": {"public": False}}))
+        self.assertIsNone(R.open_source_activity(data["rows"], slugs, {"me/secret": {"public": False}}, licenses))
+        # Version 2 answers carried GitHub's own license and name; only "public" is read now.
+        v2 = {"me/lib": {"public": True, "license": "GPL-3.0", "name": "Renamed", "slug": "Me/Lib"}}
+        again = R.open_source_activity(data["rows"], slugs, v2, licenses)["repositories"][0]
+        self.assertEqual((again["slug"], again["label"], again["license"]), ("me/lib", "lib", "MIT"))
 
     def test_github_slugs(self):
         good = {"git@github.com:me/repo.git": "me/repo", "https://github.com/me/repo": "me/repo",
@@ -638,7 +710,7 @@ class OpenSource(unittest.TestCase):
 
 class AutomaticOpenSourceCheck(unittest.TestCase):
     """Making a Replay asks GitHub by itself; answers are kept for a day. No network here."""
-    PUBLIC = {"public": True, "license": "MIT", "name": "lib", "slug": "me/lib"}
+    PUBLIC = {"public": True}
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -713,12 +785,90 @@ class AutomaticOpenSourceCheck(unittest.TestCase):
         R.refresh_open_source(self.path, ["me/lib"], check=self.check({}), now=2000)
         self.assertEqual(self.asked, [])
 
+    def test_the_store_is_version_three_and_older_answers_still_load(self):
+        R.refresh_open_source(self.path, ["me/lib"], check=self.check({"me/lib": self.PUBLIC}), now=1000)
+        self.assertEqual(R.load_open_source(self.path)["version"], 3)
+        self.asked.clear()
+        # A version-2 file carried GitHub's license and name per repository; its "public" still counts.
+        v2 = {"me/lib": {"public": True, "license": "MIT", "name": "lib", "slug": "me/lib"}, "me/old": {"public": False}}
+        R.save_open_source(self.path, {"version": 2, "checked_at": 1000, "repos": v2, "at": {"me/lib": 1000, "me/old": 1000}})
+        stored = R.refresh_open_source(self.path, ["me/lib", "me/old", "me/new"], check=self.check({"me/new": self.PUBLIC}), now=2000)
+        self.assertEqual(self.asked, ["me/new"], "version 2 answers are not asked again within a day")
+        self.assertEqual(stored["version"], 3)
+        self.assertTrue(stored["repos"]["me/lib"]["public"])
+        self.assertEqual(R.open_source_status(self.path, ["me/lib", "me/old", "me/new"]), "ok")
+        activity = R.open_source_activity(
+            [{"project": "p", "user": 1, "date": "2026-03-01", "device": "d"}], {"p": "me/lib"}, stored["repos"], {"me/lib": "Apache-2.0"})
+        self.assertEqual(activity["repositories"][0]["license"], "Apache-2.0", "the license is the checkout's, not GitHub's old answer")
+
+    def test_a_pause_remembers_why_it_began(self):
+        with mock.patch.object(R, "CHECK_WORKERS", 1), mock.patch.object(sys, "stderr", io.StringIO()):
+            stored = R.refresh_open_source(self.path, ["me/a"], check=self.check({"me/a": RuntimeError("rate limited")}), now=1000)
+            self.assertEqual(stored["paused_reason"], "rate_limited")
+            stored = R.refresh_open_source(self.path, ["me/a"], check=self.check({"me/a": RuntimeError("Could not reach GitHub.")}),
+                                           now=1000 + R.PAUSE_RATE_LIMITED + 1)
+            self.assertEqual(stored["paused_reason"], "unreachable")
+
+    def test_status_says_why_a_check_did_not_finish(self):
+        import threading
+        slugs = ["me/a", "me/b"]
+        self.assertEqual(R.open_source_status(self.path, slugs), "unreachable", "nothing stored, nothing running")
+        self.assertEqual(R.open_source_status(self.path, []), "ok", "nothing to ask about")
+        with mock.patch.object(R, "CHECK_WORKERS", 1), mock.patch.object(sys, "stderr", io.StringIO()):
+            R.refresh_open_source(self.path, slugs, check=self.check({"me/a": RuntimeError("rate limited")}), now=1000)
+            self.assertEqual(R.open_source_status(self.path, slugs, now=1000), "rate_limited")
+            R.refresh_open_source(self.path, slugs, check=self.check({"me/a": RuntimeError("Could not reach GitHub.")}),
+                                  now=1000 + R.PAUSE_RATE_LIMITED + 1)
+            self.assertEqual(R.open_source_status(self.path, slugs, now=1000 + R.PAUSE_RATE_LIMITED + 1), "unreachable")
+        R.refresh_open_source(self.path, slugs, check=self.check({}), now=1000 + 2 * R.PAUSE_RATE_LIMITED + 5)
+        self.assertEqual(R.open_source_status(self.path, slugs), "ok", "every candidate has an answer")
+        self.assertEqual(R.open_source_status(self.path, [s.upper() for s in slugs]), "ok", "names compare case-insensitively")
+        self.assertEqual(R.open_source_status(self.path, slugs + ["me/c"]), "unreachable", "a new one has none yet")
+        gate = threading.Event()
+        slow = lambda slug: gate.wait(5) and self.PUBLIC
+        R.refresh_open_source(self.path, ["me/c"], check=slow, budget=0.05, now=1000 + 3 * R.PAUSE_RATE_LIMITED)
+        self.assertEqual(R.open_source_status(self.path, slugs + ["me/c"]), "checking")
+        gate.set()
+        R._CHECKS[self.path].join(5)
+        self.assertEqual(R.open_source_status(self.path, slugs + ["me/c"]), "ok")
+
+    def test_a_limit_is_only_reported_while_its_pause_lasts(self):
+        R.save_open_source(self.path, {"version": 3, "checked_at": None, "repos": {}, "at": {},
+                                       "paused_until": 2000, "paused_reason": "rate_limited"})
+        self.assertEqual(R.open_source_status(self.path, ["me/a"], now=1500), "rate_limited")
+        with mock.patch.object(sys, "stderr", io.StringIO()):     # every answer odd: nothing is stored
+            R.refresh_open_source(self.path, ["me/a"], check=self.check({"me/a": ValueError("odd")}), now=3000)
+        self.assertEqual(self.asked, ["me/a"], "the pause ended, so GitHub was asked again")
+        self.assertEqual(R.open_source_status(self.path, ["me/a"], now=3000), "unreachable",
+                         "an hour-old limit isn't promised again")
+
+    def test_names_that_differ_only_in_case_are_one_repository(self):
+        R.refresh_open_source(self.path, ["Me/Lib"], check=self.check({"Me/Lib": self.PUBLIC}), now=1000)
+        self.asked.clear()
+        R.refresh_open_source(self.path, ["me/lib"], check=self.check({}), now=1060)
+        self.assertEqual(self.asked, [], "already answered under another spelling")
+        stored = R.refresh_open_source(self.path, ["me/lib"], check=self.check({"me/lib": self.PUBLIC}),
+                                       now=1000 + R.RECHECK_AFTER + 1)
+        self.assertEqual(self.asked, ["me/lib"])
+        self.assertEqual(list(stored["repos"]), ["me/lib"], "one answer kept per repository")
+        self.assertEqual(list(stored["at"]), ["me/lib"])
+
+    def test_a_damaged_store_is_still_read_safely(self):
+        R.save_open_source(self.path, {"repos": {"me/a": {"public": True}}, "at": {"me/a": "x"},
+                                       "checked_at": "yesterday", "paused_until": "soon", "paused_reason": "rate_limited"})
+        now = 1000 + R.RECHECK_AFTER + 1
+        stored = R.refresh_open_source(self.path, ["me/a"], check=self.check({"me/a": self.PUBLIC}), now=now)
+        self.assertEqual(self.asked, ["me/a"], "an unreadable time means asked again, never a crash")
+        self.assertTrue(stored["repos"]["me/a"]["public"])
+        self.assertEqual(R.open_source_status(self.path, ["me/a"], now=now), "ok")
+
     def test_the_chapter_comes_and_goes_with_the_answer(self):
         import dashboard as D
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp, "lib")
             (repo / ".git").mkdir(parents=True)
             (repo / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/me/lib\n', encoding="utf-8")
+            (repo / "LICENSE").write_text(MIT_TEXT, encoding="utf-8")
             files = [agg(project="lib", cwd=str(repo), records=prompts(TODAY.isoformat(), 3))]
 
             def made(answers):
@@ -738,6 +888,352 @@ class AutomaticOpenSourceCheck(unittest.TestCase):
             body = made({})
             self.assertNotIn("open_source", body["profile"]["chapters"], "no open-source work: no chapter")
             self.assertIsNone(body["profile"]["open_source"])
+
+    def test_only_licensed_projects_are_asked_about_and_the_status_is_reported(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            def checkout(name, license_text=None):
+                repo = Path(tmp, name)
+                (repo / ".git").mkdir(parents=True)
+                (repo / ".git" / "config").write_text(f'[remote "origin"]\n\turl = https://github.com/me/{name}\n', encoding="utf-8")
+                if license_text:
+                    (repo / "LICENSE").write_text(license_text, encoding="utf-8")
+                return str(repo)
+            files = [agg(project=n, cwd=checkout(n, t), records=prompts(TODAY.isoformat(), 3))
+                     for n, t in (("lib", MIT_TEXT), ("bare", None), ("mystery", "Do what you like with it."))]
+            store = os.path.join(tmp, "os.json")
+
+            def made(answers):
+                self.asked.clear()
+                with mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                        mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
+                        mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                        mock.patch.object(D, "_replay_open_source_path", return_value=store), \
+                        mock.patch.object(R, "check_repository", self.check(answers)), \
+                        mock.patch.object(sys, "stderr", io.StringIO()), \
+                        mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+                    day.today.return_value = TODAY
+                    return D.build_replay()
+            body = made({"me/lib": self.PUBLIC})
+            self.assertEqual(self.asked, ["me/lib"], "no license file, or an unknown one: the name never leaves")
+            self.assertEqual(body["open_source"]["candidates"], 1)
+            self.assertEqual(body["open_source"]["checked"], 1)
+            self.assertEqual(body["open_source"]["status"], "ok")
+            self.assertEqual(body["profile"]["open_source"]["repositories"][0]["license"], "MIT")
+            os.remove(store)
+            body = made({"me/lib": RuntimeError("rate limited")})
+            self.assertEqual(body["open_source"]["status"], "rate_limited")
+            self.assertIsNone(body["profile"]["open_source"])
+            self.assertNotIn("open_source", body["profile"]["chapters"])
+            os.remove(store)
+            body = made({"me/lib": RuntimeError("Could not reach GitHub.")})
+            self.assertEqual(body["open_source"]["status"], "unreachable")
+            os.remove(store)
+            import threading
+            gate, real = threading.Event(), R.refresh_open_source
+            slow = lambda slug: gate.wait(5) and self.PUBLIC
+            with mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                    mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
+                    mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                    mock.patch.object(D, "_replay_open_source_path", return_value=store), \
+                    mock.patch.object(R, "check_repository", slow), \
+                    mock.patch.object(R, "refresh_open_source", side_effect=lambda path, slugs: real(path, slugs, budget=0.05)), \
+                    mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+                day.today.return_value = TODAY
+                body = D.build_replay()
+            self.assertEqual(body["open_source"]["status"], "checking", "past the wait budget, still asking")
+            gate.set()
+            R._CHECKS[store].join(5)
+
+    def test_two_spellings_of_one_repository_are_asked_about_once(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            files = []
+            for folder, spelled in (("first", "Me/Lib"), ("second", "me/lib")):
+                repo = Path(tmp, folder)
+                (repo / ".git").mkdir(parents=True)
+                (repo / ".git" / "config").write_text(f'[remote "origin"]\n\turl = https://github.com/{spelled}\n', encoding="utf-8")
+                (repo / "LICENSE").write_text(MIT_TEXT, encoding="utf-8")
+                files.append(agg(project=folder, cwd=str(repo), records=prompts(TODAY.isoformat(), 3)))
+            with mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                    mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
+                    mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                    mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                    mock.patch.object(R, "check_repository", self.check({"Me/Lib": self.PUBLIC, "me/lib": self.PUBLIC})), \
+                    mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+                day.today.return_value = TODAY
+                body = D.build_replay()
+            self.assertEqual(len(self.asked), 1, self.asked)
+            self.assertEqual(body["open_source"]["candidates"], 1)
+            self.assertEqual(body["open_source"]["status"], "ok")
+            [repo] = body["profile"]["open_source"]["repositories"]
+            self.assertEqual(len(repo["projects"]), 2, "both checkouts count toward it")
+
+    def test_no_licensed_project_means_nothing_to_wait_for(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "lib")
+            (repo / ".git").mkdir(parents=True)
+            (repo / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/me/lib\n', encoding="utf-8")
+            files = [agg(project="lib", cwd=str(repo), records=prompts(TODAY.isoformat(), 3))]
+            with mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                    mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
+                    mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                    mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                    mock.patch.object(R, "check_repository", side_effect=AssertionError("asked about an unlicensed project")), \
+                    mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+                day.today.return_value = TODAY
+                body = D.build_replay()
+            self.assertEqual(body["open_source"], {"candidates": 0, "checked_at": None, "status": "ok", "checked": 0})
+            self.assertFalse(os.path.exists(os.path.join(tmp, "os.json")))
+
+
+class FakeResponse:
+    def __init__(self, body=b""):
+        self.body, self.reads = body, []
+
+    def read(self, n=-1):
+        self.reads.append(n)
+        return self.body if n < 0 else self.body[:n]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def http_error(code, headers=None, body=b""):
+    import urllib.error
+    from email.message import Message
+    message = Message()
+    for key, value in (headers or {}).items():
+        message[key] = value
+    return urllib.error.HTTPError("https://github.com/x", code, "x", message, io.BytesIO(body))
+
+
+class FakeOpener:
+    """Stands in for urllib's opener: each call answers (or raises) the next scripted step."""
+    def __init__(self, *steps):
+        self.steps, self.requests = list(steps), []
+
+    def open(self, request, timeout=None):
+        self.requests.append((request, timeout))
+        step = self.steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+ADVERT = b"001e# service=git-upload-pack\n0000" + b"x" * 5000
+
+
+class PublicCheck(unittest.TestCase):
+    """check_repository asks github.com's git endpoint, not the REST API. No network here."""
+    def ask(self, *steps, slug="me/lib"):
+        opener = FakeOpener(*steps)
+        return R.check_repository(slug, opener=opener), opener
+
+    def test_a_public_repository_answers_with_the_git_advertisement(self):
+        response = FakeResponse(ADVERT)
+        answer, opener = self.ask(response)
+        self.assertEqual(answer, {"public": True})
+        request, timeout = opener.requests[0]
+        self.assertEqual(request.full_url, "https://github.com/me/lib.git/info/refs?service=git-upload-pack")
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.get_header("User-agent"), "AgentTelemetry")
+        self.assertNotIn("api.github.com", request.full_url)
+        self.assertFalse({"Authorization", "Cookie"} & set(request.headers), "no credentials")
+        self.assertLessEqual(max(response.reads), 1024, "never reads past the first kilobyte")
+
+    def test_a_200_without_the_advertisement_is_not_public(self):
+        self.assertEqual(self.ask(FakeResponse(b"<html>Sign in to GitHub</html>"))[0], {"public": False})
+        self.assertEqual(self.ask(FakeResponse(b""))[0], {"public": False})
+
+    def test_private_and_missing_repositories_are_not_public(self):
+        self.assertEqual(self.ask(http_error(401))[0], {"public": False})
+        self.assertEqual(self.ask(http_error(404))[0], {"public": False})
+
+    def test_rate_limits_and_other_errors_raise_what_the_check_expects(self):
+        for error, message in ((http_error(429), "rate limited"),
+                               (http_error(403, {"X-RateLimit-Remaining": "0"}), "rate limited"),
+                               (http_error(403, {"Retry-After": "60"}), "rate limited"),
+                               (http_error(403, body=b"You have exceeded a secondary rate limit"), "rate limited"),
+                               (http_error(403), "HTTP 403"), (http_error(500), "HTTP 500"),
+                               (http_error(451), "HTTP 451")):
+            with self.assertRaises(RuntimeError) as caught:
+                self.ask(error)
+            self.assertEqual(str(caught.exception), message)
+
+    def test_a_timeout_or_network_error_is_unreachable(self):
+        import socket
+        import urllib.error
+        for error in (socket.timeout("timed out"), TimeoutError(), urllib.error.URLError("no route"), OSError("down")):
+            with self.assertRaises(RuntimeError) as caught:
+                self.ask(error)
+            self.assertEqual(str(caught.exception), "Could not reach GitHub.")
+
+    def test_a_renamed_repository_is_followed_within_github_only(self):
+        moved = http_error(301, {"Location": "https://github.com/new-owner/new-lib.git/info/refs?service=git-upload-pack"})
+        answer, opener = self.ask(moved, FakeResponse(ADVERT))
+        self.assertEqual(answer, {"public": True})
+        self.assertEqual([r.full_url for r, _ in opener.requests][1],
+                         "https://github.com/new-owner/new-lib.git/info/refs?service=git-upload-pack")
+        relative = http_error(302, {"Location": "/new-owner/new-lib.git/info/refs?service=git-upload-pack"})
+        self.assertEqual(self.ask(relative, FakeResponse(ADVERT))[0], {"public": True})
+        for where in ("https://evil.example/me/lib.git/info/refs", "http://github.com/me/lib.git/info/refs",
+                      "https://github.com.evil.example/x", "https://user:pw@github.com/me/lib",
+                      "https://github.com:8443/me/lib", "ftp://github.com/me/lib", ""):
+            answer, opener = self.ask(http_error(302, {"Location": where}), FakeResponse(ADVERT))
+            self.assertEqual(answer, {"public": False}, where)
+            self.assertEqual(len(opener.requests), 1, f"never followed: {where}")
+
+    def test_a_malformed_redirect_is_not_public(self):
+        answer, opener = self.ask(http_error(301, {"Location": "https://[::1/x"}), FakeResponse(ADVERT))
+        self.assertEqual(answer, {"public": False})
+        self.assertEqual(len(opener.requests), 1)
+
+    def test_a_cut_off_or_garbled_answer_is_unreachable(self):
+        import http.client
+
+        class Truncated(FakeResponse):
+            def read(self, n=-1):
+                raise http.client.IncompleteRead(b"001e")
+        for step in (http.client.IncompleteRead(b""), http.client.BadStatusLine("x"),
+                     http.client.RemoteDisconnected("closed"), Truncated()):
+            with self.assertRaises(RuntimeError) as caught:
+                self.ask(step)
+            self.assertEqual(str(caught.exception), "Could not reach GitHub.", type(step).__name__)
+
+    def test_a_403_whose_body_is_cut_off_is_not_taken_for_a_limit(self):
+        import http.client
+        import urllib.error
+        from email.message import Message
+
+        class CutOff(io.BytesIO):
+            def read(self, *a):
+                raise http.client.IncompleteRead(b"")
+        error = urllib.error.HTTPError("https://github.com/x", 403, "x", Message(), CutOff())
+        with self.assertRaises(RuntimeError) as caught:
+            self.ask(error)
+        self.assertEqual(str(caught.exception), "HTTP 403")
+
+    def test_at_most_three_redirects(self):
+        hop = lambda: http_error(301, {"Location": "https://github.com/me/other.git/info/refs"})
+        answer, opener = self.ask(hop(), hop(), hop(), FakeResponse(ADVERT))
+        self.assertEqual(answer, {"public": True}, "three hops are followed")
+        answer, opener = self.ask(hop(), hop(), hop(), hop(), FakeResponse(ADVERT))
+        self.assertEqual(answer, {"public": False})
+        self.assertEqual(len(opener.requests), 4, "a fourth redirect is refused")
+
+    def test_bad_names_are_never_sent(self):
+        for slug in ("", None, "me", "me/lib/extra", "../..", "me/..", "a b/c", "me/lib?x=1"):
+            opener = FakeOpener()
+            self.assertIsNone(R.check_repository(slug, opener=opener), repr(slug))
+            self.assertEqual(opener.requests, [])
+
+    def test_the_real_opener_uses_no_proxy_and_no_automatic_redirect(self):
+        built = []
+        with mock.patch.object(R.urllib.request, "build_opener",
+                               side_effect=lambda *h: built.append(h) or FakeOpener(FakeResponse(ADVERT))):
+            R.check_repository("me/lib")
+        self.assertEqual({type(h).__name__ for h in built[0]}, {"ProxyHandler", "_NoRedirect"})
+        self.assertEqual([h.proxies for h in built[0] if hasattr(h, "proxies")], [{}])
+
+
+class LicenseDetection(unittest.TestCase):
+    def test_each_license_is_recognised(self):
+        for spdx, text in LICENSE_TEXTS.items():
+            self.assertEqual(R.license_from_text(text), spdx, spdx)
+
+    def test_whitespace_and_case_do_not_matter(self):
+        squashed = " ".join(MIT_TEXT.split()).upper()
+        self.assertEqual(R.license_from_text(squashed), "MIT")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["GPL-3.0"].replace("\n", "\r\n")), "GPL-3.0")
+
+    def test_the_more_specific_license_wins(self):
+        # A GPL-3.0 text names the AGPL; an LGPL names the GPL; the MPL and EPL name them all.
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["AGPL-3.0"]), "AGPL-3.0")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["GPL-3.0"]), "GPL-3.0")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["LGPL-3.0"]), "LGPL-3.0")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["LGPL-2.1"]), "LGPL-2.1")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["GPL-2.0"]), "GPL-2.0")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["MPL-2.0"]), "MPL-2.0")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["EPL-2.0"]), "EPL-2.0")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["BSD-3-Clause"]), "BSD-3-Clause")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["BSD-2-Clause"]), "BSD-2-Clause")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["ISC"]), "ISC")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["0BSD"]), "0BSD")
+
+    def test_older_and_combined_gnu_texts(self):
+        library_21 = ("                  GNU LIBRARY GENERAL PUBLIC LICENSE\n                       Version 2.1, February 1999\n"
+                      "you may apply the terms of the ordinary GNU General Public License, version 2, instead\n")
+        library_20 = ("                    GNU LIBRARY GENERAL PUBLIC LICENSE\n                       Version 2, June 1991\n"
+                      "you may apply the terms of the ordinary GNU General Public License, version 2, instead\n")
+        self.assertEqual(R.license_from_text(library_21), "LGPL-2.1")
+        self.assertEqual(R.license_from_text(library_20), "LGPL-2.0", "not the GPL it quotes")
+        combined = LICENSE_TEXTS["LGPL-3.0"] + "\n\n" + LICENSE_TEXTS["GPL-3.0"]
+        self.assertEqual(R.license_from_text(combined), "LGPL-3.0", "an LGPL shipped with the GPL it builds on")
+        self.assertEqual(R.license_from_text(LICENSE_TEXTS["GPL-2.0"] + "use the GNU Library General Public License instead\n"),
+                         "GPL-2.0", "the GPL naming the Library GPL is still the GPL")
+
+    def test_unknown_text_is_not_a_license(self):
+        for text in ("", "All rights reserved.", "Proprietary. Do not copy.", "Licensed under the Acme Terms.",
+                     "Permission is hereby granted, free of charge, to any person obtaining a copy of this software",
+                     LICENSE_TEXTS["BSD-3-Clause"] + "\n4. All advertising materials mentioning features of this software "
+                     "must display the following acknowledgement", None, 7):
+            self.assertEqual(R.license_from_text(text), "", repr(text)[:40])
+
+    def test_reads_the_checkouts_own_license_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            (repo / ".git").mkdir(parents=True)
+            (repo / "src" / "deep").mkdir(parents=True)
+            self.assertEqual(R.checkout_license(str(repo / "src" / "deep")), "", "no license file")
+            for name, spdx in (("LICENSE", "MIT"), ("LICENCE.md", "Apache-2.0"), ("COPYING", "GPL-3.0"),
+                               ("UNLICENSE", "Unlicense"), ("license.txt", "BSL-1.0"), ("License.rst", "ISC")):
+                for old in repo.iterdir():
+                    if old.is_file():
+                        old.unlink()
+                (repo / name).write_text(LICENSE_TEXTS[spdx], encoding="utf-8")
+                self.assertEqual(R.detect_license(str(repo)), spdx, name)
+                self.assertEqual(R.checkout_license(str(repo / "src" / "deep")), spdx, f"{name} from a subfolder")
+
+    def test_other_files_and_subfolders_do_not_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            (repo / ".git").mkdir(parents=True)
+            (repo / "sub").mkdir()
+            (repo / "sub" / "LICENSE").write_text(MIT_TEXT, encoding="utf-8")
+            (repo / "LICENSE-THIRD-PARTY").write_text(MIT_TEXT, encoding="utf-8")
+            (repo / "README.md").write_text(MIT_TEXT, encoding="utf-8")
+            (repo / "LICENSE.d").mkdir()
+            self.assertEqual(R.detect_license(str(repo)), "")
+            self.assertEqual(R.detect_license(str(Path(tmp, "missing"))), "")
+            self.assertEqual(R.checkout_license(str(Path(tmp, "missing"))), "")
+            self.assertEqual(R.checkout_license(""), "")
+
+    def test_reads_at_most_64_kb_of_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            (repo / ".git").mkdir(parents=True)
+            (repo / "LICENSE").write_text("x " * 40_000 + MIT_TEXT, encoding="utf-8")   # the license starts past 64 KB
+            self.assertEqual(R.detect_license(str(repo)), "")
+            (repo / "LICENSE").write_text(MIT_TEXT + "x " * 400_000, encoding="utf-8")
+            self.assertEqual(R.detect_license(str(repo)), "MIT")
+
+    def test_a_worktree_reads_its_own_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            (repo / ".git" / "worktrees" / "feature").mkdir(parents=True)
+            (repo / ".git" / "config").write_text('[remote "origin"]\n\turl = git@github.com:me/repo.git\n', encoding="utf-8")
+            (repo / ".git" / "worktrees" / "feature" / "commondir").write_text("../..\n", encoding="utf-8")
+            work = Path(tmp, "feature")
+            (work / "pkg").mkdir(parents=True)
+            (work / ".git").write_text(f"gitdir: {repo / '.git' / 'worktrees' / 'feature'}\n", encoding="utf-8")
+            (work / "LICENSE").write_text(LICENSE_TEXTS["BSD-3-Clause"], encoding="utf-8")
+            self.assertEqual(R.checkout_license(str(work / "pkg")), "BSD-3-Clause")
+            self.assertEqual(R.git_origin(str(work / "pkg")), "me/repo")
 
 
 class Saving(unittest.TestCase):

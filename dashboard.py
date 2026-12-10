@@ -1001,11 +1001,23 @@ def build_replay(paired=True):
                  "error": c.get("status") in ("stale", "update", "offline") or None} for c in copies]
     slugs = _replay_slugs(data["folders"])
     active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}
-    candidates = sorted({slugs[p] for p in active if p in slugs})
-    # Which of them are public with a license: asked of GitHub as the Replay is made (kept
-    # for a day), so the open-source chapter is in it whenever there is one.
-    stored = RP.refresh_open_source(_replay_open_source_path(), candidates) if candidates else {}
-    open_source = RP.open_source_activity(data["rows"], slugs, stored.get("repos") or {})
+    # The license is read from each project's own checkout, so a project without a
+    # recognised license file is never asked about: its repository name stays here.
+    # GitHub names are case-insensitive: two checkouts spelling one repository differently
+    # are one candidate, under the first spelling.
+    licenses, spelling = {}, {}
+    for pid in sorted(p for p in active if p in slugs):
+        slug = spelling.setdefault(slugs[pid].casefold(), slugs[pid])
+        if not licenses.get(slug):
+            licenses[slug] = RP.checkout_license(data["folders"][pid])
+    candidates = sorted(slug for slug, spdx in licenses.items() if spdx)
+    # Which of them are public: asked of GitHub as the Replay is made (kept for a day), so
+    # the open-source chapter is in it whenever there is one. A check that couldn't finish
+    # says so ("status") rather than leaving the chapter out silently.
+    path = _replay_open_source_path()
+    stored = RP.refresh_open_source(path, candidates) if candidates else {}
+    status = RP.open_source_status(path, candidates) if candidates else "ok"
+    open_source = RP.open_source_activity(data["rows"], slugs, stored.get("repos") or {}, licenses)
     profile = RP.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
                          devices, local, today, open_source=open_source,
                          hourly_devices=data["hourly_devices"],
@@ -1014,6 +1026,7 @@ def build_replay(paired=True):
     return {"profile": profile, "generated_at": time.time(),
             "name_hint": name.group(1) if name else "",
             "open_source": {"candidates": len(candidates), "checked_at": stored.get("checked_at"),
+                            "status": status,
                             "checked": len([s for s in candidates if s.casefold() in
                                             {k.casefold() for k in (stored.get("repos") or {})}])}}
 

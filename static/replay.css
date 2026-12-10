@@ -195,7 +195,8 @@ html.replay-open{overflow:hidden}
 .rp-fresh:empty{display:none}
 .rp-devices{display:block;font-size:.82rem}
 .rp-devices-warn{display:block;margin-top:4px;color:#ffe3bd;font-size:.8rem;line-height:1.45}
-.rp-devices:empty,.rp-devices-warn:empty{display:none}
+.rp-os-note{display:block;margin-top:4px;font-size:.8rem;line-height:1.45}
+.rp-devices:empty,.rp-devices-warn:empty,.rp-os-note:empty{display:none}
 
 /* ---------- saving a video: the frames being rendered play in the film, with progress on top ---------- */
 .rp-render{position:absolute;z-index:5;inset:auto 0 0;padding:0 4.6% 5.4%;container-type:inline-size}
