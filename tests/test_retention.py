@@ -122,8 +122,11 @@ class OpenCodeRetentionTests(RetentionBase):
                 self.message(sid, 2 * n + 1, "assistant", created + (2 * n + 1) * 1000, tokens=tokens)
         self.db.commit()
         with patch.object(P, "_opencode_fold", lambda out, reason, version, v2=False: out):
-            self.refresh()                                # counted by the parser before the fold
-        del self.entry(self.path)["opencode_revision"]
+            self.refresh()                                # counted by the parser before the fold,
+        old = self.entry(self.path)
+        del old["opencode_revision"]
+        for session in old["sessions"]:
+            del session["reason"]                         # whose sessions carried no reasoning total
         self.assertEqual(self.usage()["tokens"], 4 * 180)
         # An undo deletes alpha's second reply and beta is deleted whole; then the new parser reads.
         self.db.execute("DELETE FROM session_message WHERE id=?", ("msg-ses_alpha_long_identity-3",))
@@ -138,6 +141,7 @@ class OpenCodeRetentionTests(RetentionBase):
         self.assertTrue(sessions["ses_beta_long_identity"]["retained"])
         for sid in ("ses_alpha_long_identity", "ses_beta_long_identity"):
             self.assertEqual((sessions[sid]["out"], sessions[sid]["reason"]), (2 * 89, 2 * 39))
+        self.assertEqual(self.entry(self.path)["totals"]["reason"], 4 * 39)
         # Nothing folds twice: not on an unchanged store, nor after later work.
         self.refresh()
         self.assertEqual(self.usage(), folded)

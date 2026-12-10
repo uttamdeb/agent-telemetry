@@ -5438,22 +5438,25 @@ def _message_usage(sid, mid, m):
             "session": dict(usage, active=gap), "totals": usage, "ids": [[sid, mid]]}
 
 
-def _refold_message(m, version):
+def _refold_message(m, version, v2=False):
     """A retained OpenCode summary counted before reasoning was folded into output."""
     if not (isinstance(m, list) and len(m) == 12 and m[0] == "a" and _is_count(m[5]) and _is_count(m[6])):
         return m
-    out = _opencode_fold(m[5], m[6], version)
+    out = _opencode_fold(m[5], m[6], version, v2)
     return m if out == m[5] else m[:5] + [out] + m[6:]
 
 
-def _refold_session(entry):
+def _refold_session(entry, v2=False):
     """Fold a retained whole session's messages, and the session's rows, counts and hours
-    that already hold them."""
+    that already hold them. A session kept before sessions carried `reason` gets it back."""
     msgs, session = entry.get("msgs"), entry.get("session") or {}
     if not isinstance(msgs, dict):
         return                     # counted before messages were kept: nothing to fold by
+    if not _is_count(session.get("reason")):
+        session["reason"] = sum(m[6] for m in msgs.values() if isinstance(m, list) and len(m) == 12
+                                and m[0] == "a" and _is_count(m[6]))
     for mid, m in list(msgs.items()):
-        folded = _refold_message(m, session.get("cliver"))
+        folded = _refold_message(m, session.get("cliver"), v2)
         if folded is m:
             continue
         msgs[mid], extra = folded, folded[5] - m[5]
@@ -5462,6 +5465,9 @@ def _refold_session(entry):
         for target, field in ((row, "out"), (session, "out"), (hour, "tokens")):
             if isinstance(target, dict) and _is_count(target.get(field)):
                 target[field] += extra
+            else:
+                sys.stderr.write(f"[retain:opencode] {session.get('_sid')}: kept message {mid} "
+                                 f"has no {field} to fold its reasoning into\n")
 
 
 def _reconcile_store(prev, fresh, measure):
@@ -5523,11 +5529,12 @@ def _reconcile_store(prev, fresh, measure):
     # OpenCode usage retained before reasoning was folded into output is folded once, the
     # way the fresh parse now counts the messages still there.
     if (fresh.get("opencode_revision") or 0) >= _OPENCODE_FOLDED_REVISION > (prev.get("opencode_revision") or 1):
+        v2 = fresh.get("opencode_schema") == 2     # as the parse treats a V2 row without a version
         for entry in whole.values():
-            _refold_session(entry)
+            _refold_session(entry, v2)
         for sid, messages in new_deleted.items():
             version = fresh_by[sid].get("cliver")
-            new_deleted[sid] = {mid: _refold_message(m, version) for mid, m in messages.items()}
+            new_deleted[sid] = {mid: _refold_message(m, version, v2) for mid, m in messages.items()}
     if not (whole or new_deleted):
         return
     fresh["_retained"] = {k: v for k, v in (("sessions", whole), ("messages", new_deleted)) if v}
