@@ -18,7 +18,10 @@ attributed to Copilot, including custom endpoint models.
    Its `client_name` says which program started the session: `github/cli` is the
    terminal CLI, shown as the surface "Copilot CLI". A session an editor hosts keeps
    that editor's name; any other client (an app built on the SDK, an ACP client)
-   stays "Copilot SDK".
+   stays "Copilot SDK". The session's working folder names its project, except
+   VS Code's agent host running a chat with no folder open: it works in a scratch
+   folder of its own, `~/.copilot/chats/<chat id>`, and that chat reads as
+   "(no folder)", like a folderless chat in the older Copilot Chat.
 2. `<editor-data>/agentSessionData/<host-id>/session.db`: the native SDK id in
    `session_metadata.defaultChatProviderData`, title/branch metadata, and per-turn
    `turn_usage`. `turns.event_id` links each usage row to its actual SDK user event.
