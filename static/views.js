@@ -1808,7 +1808,7 @@ function isOfferedVersion(describe, offeredTag){
 }
 async function installUpdate(){
   const offered = UPD;
-  const wanted = oneClickOffer(offered) || (offered && offered.install && offered.install.version) || "";
+  let wanted = oneClickOffer(offered) || (offered && offered.install && offered.install.version) || "";
   UPD = {busy:"Preparing the update…"}; renderVersion();
   const fail = message => { UPD = Object.assign({}, offered, {installError: message}); renderVersion(); };
   try{
@@ -1816,6 +1816,8 @@ async function installUpdate(){
       body:JSON.stringify({action:"install"})});
     let out = await r.json();
     if(!r.ok) throw new Error(out.error||"request failed");
+    // The service installs what its latest check offered, which another tab may have moved on: follow its answer.
+    if(out.install && typeof out.install.version==="string" && out.install.version) wanted = out.install.version;
     const was = (RAW.version||{}).describe;
     let handedOver = false;
     for(let i=0;i<1800;i++){                     // up to 30 minutes for the download and the install

@@ -28,6 +28,8 @@ CHUNK_BYTES = 1024 * 1024
 INVALID = "The downloaded update didn't check out, so nothing was changed. Use the release page."
 FAILED = "The update couldn't be started, so nothing was changed. Try again, or use the release page."
 STILL_OPEN = "The update couldn't finish because the app stayed open. Try again, or use the release page."
+NOT_OWNED = ("Another AgentTelemetry dashboard is running outside the app, so nothing was changed. "
+             "Quit it, then try again.")
 
 
 class UpdateFailed(Exception):

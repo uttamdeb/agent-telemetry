@@ -164,8 +164,9 @@ switch.
   `%LOCALAPPDATA%\AgentTelemetryNative\update-install.log`. Nothing runs from the
   installation folder while it is replaced. Monitoring that was on resumes after the relaunch:
   `resume_monitoring` in `tray-settings.json`, used once at the next start and cleared when the
-  update fails. A tray still open five minutes after starting the installer reports failed and
-  allows a new attempt. A product with its own updater sets `Tray.ONE_CLICK_UPDATES = False` in
+  update fails. A tray still open seven minutes after starting the installer reports failed and
+  allows a new attempt. A dashboard the tray adopted instead of starting is refused (it would keep running
+  under Setup). A product with its own updater sets `Tray.ONE_CLICK_UPDATES = False` in
   its subclass.
 - The page polls the progress, then `/api/data` until the offered version answers, and reloads
   only then. Versions compare the way the server reads them (`v` prefix, `-K-gHASH` and

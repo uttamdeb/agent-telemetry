@@ -3951,6 +3951,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._discard_small_post_body()
                 self._send(403, json.dumps({"error": "release notes are available only on this machine"}))
                 return
+            # Updating replaces this installation; like GET /api/update, only this machine may ask.
+            if route == "/api/update" and not self._loopback_client():
+                self._discard_small_post_body()
+                self._send(403, json.dumps({"error": "updates can be managed only on this machine"}))
+                return
             if not self._csrf_ok():
                 self._discard_small_post_body()
                 self._send(403, json.dumps({"error": "cross-site request refused"}))
