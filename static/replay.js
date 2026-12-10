@@ -340,8 +340,34 @@ function renderIntro() {
   const devices = Sc.devicesNote(p, when, Date.now() / 1000);
   $("replayDevices").textContent = devices.line;
   $("replayDevicesWarn").textContent = devices.warn;
-  const info = R.data && R.data.open_source;
-  $("replayOpenSource").hidden = !(info && (info.candidates || info.checked_at));
+  renderOpenSource();
+}
+
+/* The open-source chapter is offered up front, beside the film: Sc.openSourceOffer says
+   whether to offer the GitHub check, or what the last one found. */
+function renderOpenSource(note) {
+  const offer = Sc.openSourceOffer(R.data && R.data.open_source, R.profile), box = $("replayOpenSource");
+  box.hidden = !offer;
+  if (note !== undefined) $("replayOpenNote").textContent = note;
+  if (!offer) return;
+  box.dataset.state = offer.state;
+  $("replayOpenEyebrow").textContent = offer.eyebrow;
+  $("replayOpenTitle").textContent = offer.title;
+  $("replayOpenText").textContent = offer.text;
+  for (const [id, label] of [["replayOpenWatch", offer.watch], ["replayOpenCheck", offer.check], ["replayOpenForget", offer.forget]]) {
+    $(id).hidden = !label;
+    $(id).textContent = label || "";
+  }
+  // Once something was found or checked, checking again is the quiet choice.
+  $("replayOpenCheck").classList.toggle("quiet", offer.state !== "offer");
+}
+function openSourceBusy(text) {
+  for (const id of ["replayOpenWatch", "replayOpenCheck", "replayOpenForget"]) $(id).disabled = Boolean(text);
+  $("replayOpenNote").textContent = text || "";
+}
+function watchOpenSource() {
+  const i = R.tl ? R.tl.chapters.findIndex(c => c.key === "open_source") : -1;
+  if (i >= 0) go(i);
 }
 
 async function checkOpenSource() {
@@ -352,20 +378,30 @@ async function checkOpenSource() {
     ok: "Check repositories",
   });
   if (!ok) return;
-  setStatus("Asking GitHub…");
+  await openSourceAction("check", "Asking GitHub…", body =>
+    body.partial ? "GitHub stopped answering partway. You can check again." : "");
+}
+/* Forgetting deletes the saved answers; the chapter leaves the film and the offer returns. */
+function forgetOpenSource() {
+  return openSourceAction("forget", "Forgetting…", () => "");
+}
+async function openSourceAction(action, busy, done) {
+  openSourceBusy(busy);
+  let note = "";
   try {
-    const res = await fetch("/api/replay/open-source", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "check"})});
-    const body = await res.json();
+    const res = await fetch("/api/replay/open-source", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action})});
+    const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
-    R.data = null;
     await load();
-    const status = body.partial ? "GitHub stopped answering partway. You can check again." :
-      body.public ? "" : "No public repositories with a license were found.";
-    setStatus(status);
     paint();
+    note = done(body);
   } catch (e) {
-    setStatus(e.message);
+    note = e.message;
   }
+  openSourceBusy("");
+  renderOpenSource(note);
+  const next = ["replayOpenWatch", "replayOpenCheck"].map($).find(b => !b.hidden);
+  if (next) next.focus({preventScroll: true});
 }
 
 function renderChapters() {
@@ -880,7 +916,9 @@ function wire() {
   $("replayShare").addEventListener("cancel", e => { e.preventDefault(); history.back(); });
   $("replayShareBack").addEventListener("click", () => history.back());
   $("replayShareOpen").addEventListener("click", openShare);
-  $("replayOpenSource").addEventListener("click", checkOpenSource);
+  $("replayOpenCheck").addEventListener("click", checkOpenSource);
+  $("replayOpenWatch").addEventListener("click", watchOpenSource);
+  $("replayOpenForget").addEventListener("click", forgetOpenSource);
   $("replaySlidePack").addEventListener("click", savePack);
   $("replayPlayBig").addEventListener("click", () => (R.t >= R.tl.seconds - 0.01 ? go(0) : toggle()));
   $("replayToggle").addEventListener("click", toggle);

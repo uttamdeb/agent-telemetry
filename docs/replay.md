@@ -134,9 +134,15 @@ it again. The VS Code / Open VSX extension's Agent desk button and the
 
 ## Open source (explicit only)
 
-Under **All chapters**, **Open-source projects** is available when this device's 2026
+The one chapter a person adds, so it is offered up front: a card under the coverage line
+(`#replayOpenSource`, right under the film on phones) shows when this device's 2026
 projects push to GitHub (origin read from each folder's own `.git/config`, worktrees
-included). After `askConfirm()`,
+included). `ReplayScenes.openSourceOffer()` words it from `/api/replay`'s `open_source`
+counts and the profile: **Add a chapter** with **Check on GitHub** before any check;
+**Added to your Replay** with the repositories found, **Watch it** (jumps to the chapter),
+**Check again** and **Forget** after one; **Checked on GitHub** when none qualified. It
+also counts repositories that are new since the last check. Pro's web dashboard hides the
+card, since the check runs on the device. After `askConfirm()`,
 `POST /api/replay/open-source {"action":"check"}` asks `api.github.com/repos/{owner/repo}`
 for at most 80 repositories, unauthenticated, no proxy, no redirects. GitHub sees the
 repository names and this computer's address. Results live in

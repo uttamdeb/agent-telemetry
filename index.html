@@ -501,6 +501,17 @@
           </form>
         </div>
         <p class="rp-coverage"><strong id="replayCoverage"></strong><span id="replayScope"></span><span class="rp-fresh" id="replayFresh"></span><span class="rp-devices" id="replayDevices"></span><span class="rp-devices-warn" id="replayDevicesWarn"></span></p>
+        <div class="rp-offer" id="replayOpenSource" role="group" aria-labelledby="replayOpenTitle" hidden>
+          <div class="rp-offer-eyebrow" id="replayOpenEyebrow"></div>
+          <h2 class="rp-offer-title" id="replayOpenTitle"></h2>
+          <p class="rp-offer-text" id="replayOpenText"></p>
+          <div class="rp-offer-actions">
+            <button class="rp-btn" id="replayOpenWatch" type="button" hidden></button>
+            <button class="rp-btn" id="replayOpenCheck" type="button" aria-haspopup="dialog" hidden></button>
+            <button class="rp-link" id="replayOpenForget" type="button" hidden></button>
+          </div>
+          <p class="rp-offer-note" id="replayOpenNote" role="status"></p>
+        </div>
       </section>
       <section class="rp-player" aria-label="Replay player">
         <div class="rp-film" id="replayFilm">
@@ -559,7 +570,6 @@
         <details class="rp-all">
           <summary id="replayChapterCount">All chapters</summary>
           <ol class="rp-chapters" id="replayChapters"></ol>
-          <button class="rp-link" id="replayOpenSource" type="button" aria-haspopup="dialog" hidden>Open-source projects</button>
         </details>
       </aside>
     </main>

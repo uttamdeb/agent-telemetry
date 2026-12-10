@@ -91,6 +91,26 @@ html.replay-open{overflow:hidden}
 .rp-btn{padding:8px 12px;border:1px solid var(--mint);border-radius:8px;background:var(--mint);color:#143129;font-weight:720}
 .rp-coverage{margin:0 0 16px;line-height:1.6;color:var(--mid);font-size:.9rem}
 .rp-coverage strong{display:block;color:var(--ink);font-weight:710}
+/* The open-source chapter's offer: the one chapter a person adds, so it sits in view. */
+.rp-offer{position:relative;margin:4px 0 0;padding:15px 16px 14px;border:1px solid #adefd38c;border-radius:14px;
+  background:linear-gradient(160deg,#1d3d3c 0%,#132a30 70%);box-shadow:0 12px 34px #0006,inset 0 1px 0 #ffffff0d;max-width:330px}
+.rp-offer[hidden]{display:none}
+.rp-offer[data-state="added"],.rp-offer[data-state="none"]{border-color:var(--edge);background:#11252b;box-shadow:none}
+.rp-offer-eyebrow{display:flex;align-items:center;gap:7px;color:var(--mint);font:.68rem ui-monospace,Menlo,monospace;letter-spacing:.09em;text-transform:uppercase}
+.rp-offer-eyebrow::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mint);box-shadow:0 0 11px #adefd380}
+.rp-offer[data-state="none"] .rp-offer-eyebrow{color:var(--mid)}
+.rp-offer[data-state="none"] .rp-offer-eyebrow::before{background:var(--mid);box-shadow:none}
+.rp-offer-title{margin:7px 0 5px;font-size:1.12rem;line-height:1.2;font-weight:780;letter-spacing:-.025em}
+.rp-offer-text{margin:0;color:var(--mid);font-size:.86rem;line-height:1.5;overflow-wrap:anywhere}
+.rp-offer-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:12px}
+.rp-offer-actions [hidden]{display:none}
+.rp .rp-offer .rp-btn{min-height:36px;color:#143129;font-size:.86rem;font-weight:700}
+.rp .rp-offer .rp-btn:hover:not(:disabled){background:#c3f7e2}
+.rp .rp-offer .rp-btn.quiet{background:transparent;color:var(--ink);border-color:var(--edge)}
+.rp .rp-offer .rp-btn.quiet:hover:not(:disabled){background:#24433f}
+.rp-offer .rp-link{font-size:.8rem}
+.rp-offer-note{margin:9px 0 0;color:var(--ink);font-size:.8rem;line-height:1.45}
+.rp-offer-note:empty{display:none}
 .rp-player{width:min(100%,clamp(258px,calc((100svh - 160px) * .5625),420px));justify-self:center}
 .rp-film{position:relative;aspect-ratio:9/16;border-radius:25px;overflow:hidden;border:2px solid #96c6b463;background:#172c2e;
   box-shadow:0 20px 65px #0008,0 0 0 5px #b2e2cb08}
@@ -134,7 +154,6 @@ html.replay-open{overflow:hidden}
 .rp-status .rp-link[hidden]{display:none}
 .rp-all{margin:15px 0 0;border-top:1px solid var(--edge)}
 .rp-all summary{cursor:pointer;padding:11px 0;font-size:.84rem;font-weight:710}
-.rp-all .rp-link[hidden]{display:none}
 .rp-chapters{max-height:min(230px,28vh);overflow-y:auto;scrollbar-width:thin;list-style:none;padding:1px 4px 1px 1px;margin:0 0 13px;display:grid;gap:4px}
 .rp-chapters li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border:1px solid #83ac9f36;border-radius:8px}
 .rp-chapters li.current{background:#83c3af26;border-color:#7eb39e67}
@@ -272,8 +291,9 @@ html.replay-open{overflow:hidden}
   .rp-intro h1{order:1;font-size:2rem;margin:0}
   .rp-name{order:2;margin:-8px 0 0}
   .rp-player{order:3}
-  .rp-side{order:4;justify-self:auto}
-  .rp-coverage{order:5;margin:0}
+  .rp-offer{order:4;max-width:none}
+  .rp-side{order:5;justify-self:auto}
+  .rp-coverage{order:6;margin:0}
   .rp-player{width:min(100%,390px,max(240px,calc((100svh - 220px) * .5625)))}
   .rp-film{border-radius:20px}
   .rp-share-head{grid-template-columns:minmax(0,1fr) auto;gap:7px 10px;padding:10px}

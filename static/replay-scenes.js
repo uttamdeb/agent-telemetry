@@ -685,6 +685,31 @@ function devicesNote(p, when, now) {
   return {line, warn: warn.join(" ")};
 }
 
+/* The open-source chapter is the one a person adds: finding it needs GitHub, so the page
+   offers the check up front, then says what it found. `info` is /api/replay's open_source
+   ({candidates, checked_at, checked}); null when no 2026 project pushes to GitHub. */
+function openSourceOffer(info, p) {
+  if (!info || !(info.candidates > 0 || info.checked_at)) return null;
+  const n = Math.max(0, info.candidates || 0), title = SCENES.open_source.title;
+  const repos = (p && p.open_source && p.open_source.repositories) || [];
+  const fresh = info.checked_at ? Math.max(0, n - (info.checked || 0)) : 0;
+  const count = (k, one, many) => `${comma(k)} ${k === 1 ? one : many}`;
+  const names = list => list.length > 2 ? list.slice(0, -1).join(", ") + " and " + list[list.length - 1] : list.join(" and ");
+  const since = fresh ? ` ${count(fresh, "repository is", "repositories are")} new since the last check.` : "";
+  if (!info.checked_at) {
+    return {state: "offer", eyebrow: "Add a chapter", title, check: "Check on GitHub",
+            text: `See which of the ${count(n, "repository", "repositories")} your ${p && p.year || 2026} projects push to are public on GitHub. Public ones with a license get their own chapter.`};
+  }
+  if (repos.length) {
+    const shown = repos.slice(0, 3).map(r => r.label), more = repos.length - shown.length;
+    return {state: "added", eyebrow: "Added to your Replay", title, watch: "Watch it", check: "Check again", forget: "Forget",
+            text: `${names(more ? [...shown, `${comma(more)} more`] : shown)} ${repos.length === 1 ? "is" : "are"} public with a license.${since}`};
+  }
+  return {state: "none", eyebrow: "Checked on GitHub", title, check: "Check again", forget: "Forget",
+          text: (n ? `None of the ${count(n, "repository", "repositories")} is public with a license, so there's no open-source chapter.`
+                   : "None of your projects pushes to a public, licensed repository, so there's no open-source chapter.") + since};
+}
+
 function coverageNote(p) {
   const c = p.token_coverage || {};
   if (c.complete !== false) return "";
@@ -1069,7 +1094,7 @@ function drawCard(ctx, p, layoutName) {
 }
 
 const api = {W, H, SCENES, LAYOUTS, draw, drawSlide, drawCard, timeline, narration, countBeats, tokenComparison,
-             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, devicesNote, tokenDetail, tokenLabel, tokenBasis, postcardStats,
+             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, devicesNote, openSourceOffer, tokenDetail, tokenLabel, tokenBasis, postcardStats,
              TOKEN_CUES, TIMING_FPS, fontOf, shortName, graphScale,
              setCanvasFactory: f => { canvasFactory = f; }};
 root.ReplayScenes = api;
