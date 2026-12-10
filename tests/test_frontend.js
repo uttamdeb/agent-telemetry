@@ -531,7 +531,7 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
     let reloaded=0;
     const ctx=vm.createContext({RAW:{version:{git:false,describe:'v2.3.8-beta.1'}},esc:escape,location:{reload(){reloaded++}},
       setTimeout:fn=>fn(),
-      releaseNotesDownloadAction:result=>result&&result.download_only?'<a class="link" href="https://github.com/x">Download</a>':'',
+      releaseNotesDownloadAction:result=>result&&result.download_only&&result.release_notes&&result.release_notes.update_available?'<a class="link" href="https://github.com/x">Download</a>':'',
       document:{getElementById:()=>node,addEventListener(){}},
       fetch:async(url,options)=>{calls.push([url,options&&options.method||'GET',options&&options.body]);
         const next=answers.shift(); if(next instanceof Error) throw next; return {ok:next.ok!==false,json:async()=>next.body}}});
@@ -549,6 +549,22 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
     ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{update_available:false,latest:{tag:'v2.3.8-beta.1'}}});
     vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
     assert.doesNotMatch(node.innerHTML,/data-upd="install"/,'Update was offered with nothing newer');
+    assert.match(node.innerHTML,/Up to date/,'A check that worked and found nothing newer is up to date');
+    // GitHub refused the check (rate limited, offline) and nothing newer was found: say why, never "Up to date".
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{status:'unavailable',update_available:false,latest:{tag:'v2.3.0'},
+      error:'GitHub update information is temporarily rate limited. Try again later.'}});
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.doesNotMatch(node.innerHTML,/Up to date/,'A refused check said Up to date');
+    assert.match(node.innerHTML,/class="ver-err"[^>]*>GitHub update information is temporarily rate limited\. Try again later\.</);
+    assert.match(node.innerHTML,/data-upd="check">Retry</,'A refused check offered no retry');
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{status:'unavailable',update_available:false}});
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.match(node.innerHTML,/Couldn&#39;t reach GitHub to check for updates/);
+    assert.doesNotMatch(node.innerHTML,/Up to date/);
+    // The beta listing failed but the stable answer came back: still not known to be up to date.
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{status:'available',update_available:false,error:'GitHub release information could not be checked.'}});
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.doesNotMatch(node.innerHTML,/Up to date/);
     // Download, hand over, the app closes (fetch fails), then the new version answers: the page reloads.
     // The offered tag carries the <b> fixture escaping; the server's install.version is the clean tag the page compares.
     answers=[{body:{install:{state:'downloading',version:'v2.3.9-beta.1',progress:0.25}}},
