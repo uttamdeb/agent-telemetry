@@ -53,10 +53,10 @@ class OpencodeV2Tests(unittest.TestCase):
             c.execute("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT, type TEXT, seq INTEGER)")
         return c
 
-    def session(self, c, sid="same-session", v2=True, title="V2 fixture", fork=None, created=STAMP):
+    def session(self, c, sid="same-session", v2=True, title="V2 fixture", fork=None, created=STAMP, version="fixture"):
         table = "session_v2" if v2 else "session"
         values = [sid, "/mock/project", title, "build", '{"id":"glm-5.3","providerID":"fixture"}',
-                  "fixture", None, created, created + 60000]
+                  version, None, created, created + 60000]
         if v2: values.append(fork)
         c.execute("INSERT INTO " + table + " VALUES (" + ",".join("?" for _ in values) + ")", values)
 
@@ -93,7 +93,8 @@ class OpencodeV2Tests(unittest.TestCase):
         c.commit()
         a = self.parse(); s = a["sessions"][0]
         self.assertEqual(s["user"], 11); self.assertEqual(s["asst"], 2)
-        self.assertEqual((s["in"], s["out"], s["cr"], s["cc"]), (20, 10, 200, 40))
+        # OpenCode 2 logs reasoning beside the visible output; here it is part of output.
+        self.assertEqual((s["in"], s["out"], s["cr"], s["cc"]), (20, 14, 200, 40))
         self.assertEqual(a["totals"]["reason"], 4)
         self.assertEqual(s["tools"], 2); self.assertAlmostEqual(s["cost"], .2)
         self.assertEqual(s["model"], "GLM 5.3")
@@ -102,9 +103,45 @@ class OpencodeV2Tests(unittest.TestCase):
         self.assertEqual(payload["sessions"][0]["user"], 11)
         self.assertAlmostEqual(payload["sessions"][0]["cost"], .2)
         self.assertEqual(sum(r["user"] for r in payload["records"]), 11)
-        self.assertEqual(sum(r["in"] + r["out"] + r["cr"] + r["cc"] for r in payload["records"]), 270)
+        self.assertEqual(sum(r["in"] + r["out"] + r["cr"] + r["cc"] for r in payload["records"]), 274)
         self.assertEqual(sum(t["count"] for t in payload["tools"]), 2)
         self.assertEqual(len(D._export_agg(a)["opencode_ids"]), 2)
+
+    def test_reasoning_counts_inside_output_from_the_version_that_logs_it_apart(self):
+        # 2026-12-10: Meta Muse runs through OpenCode showed more reasoning than output
+        # (Ember 1.1: output 10, reasoning 39). Since OpenCode 1.3.16 `output` is the visible
+        # reply only and OpenCode bills reasoning beside it at the output rate.
+        c = self.store(legacy=True)
+        cases = {"v1-old": (False, "1.3.15", 5), "v1-new": (False, "1.3.16", 7),
+                 "v2-migrated": (True, "1.2.10", 5), "v2-current": (True, "2.0.25", 7),
+                 "v2-unknown": (True, "", 7)}
+        for sid, (v2, version, _) in cases.items():
+            self.session(c, sid=sid, v2=v2, title=sid, version=version)
+            self.message(c, 1, "assistant", sid=sid, v2=v2)
+        self.session(c, sid="ember", title="Ember", version="2.0.25")
+        self.message(c, 1, "assistant", sid="ember", cost=0.00113379,
+                     model={"id": "muse-ember-1.1", "providerID": "meta"},
+                     tokens={"input": 15952, "output": 10, "reasoning": 39, "cache": {"read": 0, "write": 0}})
+        c.commit(); a = self.parse()
+        by_title = {s["title"]: s for s in a["sessions"]}
+        for sid, (_, _, out) in cases.items():
+            with self.subTest(session=sid):
+                self.assertEqual(by_title[sid]["out"], out)
+        ember = by_title["Ember"]
+        self.assertEqual(ember["out"], 49)
+        (key, row), = [(k, r) for k, r in a["records"].items() if k.endswith("\tMuse Ember 1.1")]
+        self.assertEqual((row["out"], row["reason"]), (49, 39))
+        # With reasoning in output, the list-price estimate is what OpenCode logged.
+        self.assertAlmostEqual(D._cost("opencode", "Muse Ember 1.1", 15952, 49, 0, 0, 0, date=key.split("\t")[0]),
+                               0.00113379, places=8)
+        # A ledger entry read before this counted reasoning apart: the unchanged store is read again.
+        old = copy.deepcopy(a)
+        del old["opencode_revision"]
+        old["sessions"][0]["out"] = -1
+        again = self.parse(old)
+        self.assertIsNot(again, old)
+        self.assertEqual({s["title"]: s["out"] for s in again["sessions"]}["Ember"], 49)
+        self.assertIs(self.parse(again), again)
 
     def test_mixed_store_uses_v2_copy_and_keeps_v1_only_sessions(self):
         c = self.store(legacy=True)

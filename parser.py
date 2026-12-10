@@ -4067,6 +4067,25 @@ def parse_opencode(agg, session_dir, msg_files):
 # ===========================================================================
 # OPENCODE SQLite database (current opencode stores messages in opencode.db)
 # ===========================================================================
+# OpenCode 1.3.16 (2026-04, anomalyco/opencode#21047) stopped logging reasoning inside
+# `tokens.output`: output became the visible reply only, `tokens.reasoning` sits beside it and
+# OpenCode bills the two together at the output rate. Earlier versions, and the JSON message
+# store they used, logged output with reasoning inside. Here `reason` is always part of `out`,
+# so a message from a newer session adds the two. The version is the one the session was
+# created under; a migrated V2 session keeps it.
+_OPENCODE_REASONING_APART = (1, 3, 16)
+# Bumped when the DB parser counts the same messages differently, so an unchanged
+# opencode.db is read once more.
+_OPENCODE_DB_REVISION = 2
+
+
+def _opencode_reasoning_apart(version, v2=False):
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", version or "")
+    if not m:
+        return v2
+    return tuple(int(x) for x in m.groups()) >= _OPENCODE_REASONING_APART
+
+
 def parse_opencode_db(agg, db_path):
     """Parse the current opencode SQLite database. One DB holds many sessions,
     messages and parts; we aggregate tokens per day/model and return a session
@@ -4217,6 +4236,8 @@ def parse_opencode_db(agg, db_path):
             inp = int(t.get("input", 0) or 0)
             out = int(t.get("output", 0) or 0)
             reason = int(t.get("reasoning", 0) or 0)
+            if reason > 0 and _opencode_reasoning_apart((meta or {}).get("version"), bool(is_v2)):
+                out += reason
             cr = int(cache.get("read", 0) or 0)
             cw = int(cache.get("write", 0) or 0)
             cost = float(o.get("cost") or 0.0)
@@ -5710,11 +5731,13 @@ def update_file(agg, source, path, editor_hint, proj_map):
             wal_size = os.path.getsize(wal) if os.path.exists(wal) else 0
             wal_mtime = os.path.getmtime(wal) if os.path.exists(wal) else 0
             sig = [size, mtime, wal_size, wal_mtime]
-            if agg and agg.get("_sig") == sig and "opencode_schema" in agg and "_store_detail" in agg:
+            if (agg and agg.get("_sig") == sig and "opencode_schema" in agg and "_store_detail" in agg
+                    and agg.get("opencode_revision") == _OPENCODE_DB_REVISION):
                 return agg
             fresh = _blank_agg(source, path)
             fresh["editor"] = editor_hint
             fresh["size"] = size + wal_size
+            fresh["opencode_revision"] = _OPENCODE_DB_REVISION
             parse_opencode_db(fresh, path)
             fresh["_sig"] = sig
             fresh["mtime"] = max(mtime, wal_mtime)

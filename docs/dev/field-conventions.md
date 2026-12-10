@@ -100,6 +100,8 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
   `usage.output_tokens_details.thinking_tokens` and Codex's `reasoning_output_tokens`
   are both already inside `output_tokens`. The UI shows it as "of which reasoning"
   without stacking; anything that adds it to a token total is double-counting.
+  A source that logs reasoning *beside* output (OpenCode from 1.3.16) is folded into
+  `out` by its parser, so the rule holds for every record.
 - **`cc5 + cc1` can disagree with `cc` by a few hundred tokens.** Anthropic itself
   occasionally logs `cache_creation_input_tokens: 0` alongside a non-zero
   `cache_creation.ephemeral_1h_input_tokens`. Both are recorded as-is; cost uses the
