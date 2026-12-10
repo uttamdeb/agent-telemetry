@@ -1,15 +1,20 @@
 import CryptoKit
 import Foundation
 
-/// One-click updates, the app half (the service half is update_install.py). The dashboard service has downloaded the
+/// One-click updates, the app half (the service half is app_update.py). The dashboard service has downloaded the
 /// release the user's own check offered and checked its size and SHA-256 against the release's checksums. Here the
 /// app checks it again: the file's SHA-256, then, inside the disk image, an app with this app's bundle identifier,
 /// the offered version and a valid code signature. It copies that app beside itself and starts a small helper that
 /// waits for this app to quit, swaps the two and opens the new version. If anything fails nothing is replaced, and
 /// the page offers the release page instead.
+/// The codesign check is an integrity check only: this app is ad-hoc signed, so the signature proves the bundle
+/// was not altered after it was signed, not who signed it. The SHA-256 from the verified release is what binds the file.
 enum SelfUpdate {
     /// Passed to the new version when monitoring was on, so it starts monitoring again by itself.
     static let resumeArgument = "--resume-monitoring"
+    /// Left by the swap helper when it gives up or fails; the next app start reads it and reports "failed".
+    static let updateResult = "native-update-result.json"
+    static let updateFailedMessage = Failure.failed.message
 
     struct Request: Equatable {
         let image: URL
@@ -133,12 +138,22 @@ enum SelfUpdate {
             try? fileManager.removeItem(at: staged)
             throw Failure.failed
         }
+        // Verify the staged copy before it can ever replace the running app: ditto could have copied a torn bundle.
+        guard let stagedBundle = Bundle(url: staged), stagedBundle.bundleIdentifier == identifier,
+              versionMatches(build: stagedBundle.object(forInfoDictionaryKey: "AgentTelemetryBuildVersion") as? String,
+                             short: stagedBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                             tag: request.tag),
+              run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path]) else {
+            try? fileManager.removeItem(at: staged)
+            throw Failure.invalidImage
+        }
         return Prepared(target: target, staged: staged)
     }
 
     /// Starts the helper that swaps the apps once this process has exited and opens the new one. The caller quits the
-    /// app next, through the normal path (its own service saves and stops first).
-    static func handOver(_ prepared: Prepared, resumeMonitoring: Bool) throws {
+    /// app next, through the normal path (its own service saves and stops first). The helper gets the support
+    /// folder so a give-up leaves a result file the next start reports, instead of the page waiting in vain.
+    static func handOver(_ prepared: Prepared, resumeMonitoring: Bool, support: URL) throws {
         let fileManager = FileManager.default
         let script = fileManager.temporaryDirectory.appendingPathComponent("at-update-\(UUID().uuidString).sh")
         let backup = prepared.target.deletingLastPathComponent()
@@ -150,7 +165,7 @@ enum SelfUpdate {
             helper.executableURL = URL(fileURLWithPath: "/bin/sh")
             helper.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier),
                                 prepared.target.path, prepared.staged.path, backup.path,
-                                resumeMonitoring ? "1" : "0"]
+                                resumeMonitoring ? "1" : "0", support.path]
             helper.standardInput = FileHandle.nullDevice
             helper.standardOutput = FileHandle.nullDevice
             helper.standardError = FileHandle.nullDevice
@@ -163,27 +178,40 @@ enum SelfUpdate {
     }
 
     /// Waits (up to ten minutes) for the app to exit, moves it aside, moves the new copy into its place and opens it.
-    /// A failed move puts the old app back; either way the app at the original path is opened again.
+    /// The backup stays until the new app has opened successfully; a failed move or open puts the old app back
+    /// and opens it. A give-up or failure leaves a small result file for the next start to report.
     static let swapScript = """
     #!/bin/sh
-    pid=$1 target=$2 staged=$3 backup=$4 resume=$5
+    pid=$1 target=$2 staged=$3 backup=$4 resume=$5 support=$6
+    result() { printf '%s' '{"state":"failed"}' > "$support/native-update-result.json"; }
+    open_app() {
+      if [ "$resume" = 1 ]; then open "$target" --args \(resumeArgument); else open "$target"; fi
+    }
     n=0
     while kill -0 "$pid" 2>/dev/null; do
       n=$((n + 1))
-      if [ "$n" -gt 6000 ]; then rm -rf "$staged"; rm -f "$0"; exit 1; fi
+      if [ "$n" -gt 6000 ]; then rm -rf "$staged"; result; rm -f "$0"; exit 1; fi
       sleep 0.1
     done
+    opened=1
     if mv "$target" "$backup"; then
       if mv "$staged" "$target"; then
-        rm -rf "$backup"
+        if open_app; then
+          rm -rf "$backup"
+        else
+          mv "$target" "$staged"; mv "$backup" "$target"; rm -rf "$staged"; opened=0
+          if open_app; then :; else :; fi
+        fi
       else
         mv "$backup" "$target"
-        rm -rf "$staged"
+        rm -rf "$staged"; opened=0
+        open_app || true
       fi
     else
-      rm -rf "$staged"
+      rm -rf "$staged"; opened=0
+      open_app || true
     fi
-    if [ "$resume" = 1 ]; then open "$target" --args \(resumeArgument); else open "$target"; fi
+    if [ "$opened" != 1 ]; then result; fi
     rm -f "$0"
     """
 

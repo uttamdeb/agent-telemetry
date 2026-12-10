@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import native as N
-import update_install as UI
+import app_update as UI
 from windows import self_update as WS
 
 TAG = "v2.3.9-beta.1"
@@ -39,6 +39,8 @@ class Controls(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="telemetry-update-tests-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        # A real absolute path from this folder: "/x/..." is not absolute on Windows (Python 3.13).
+        self.download_path = str(self.root / NAME)
         item = patch.object(N, "support_dir", return_value=self.root / "controls")
         item.start()
         self.addCleanup(item.stop)
@@ -52,19 +54,32 @@ class Controls(unittest.TestCase):
 
 class HandOverTests(Controls):
     def test_request_reaches_only_the_running_app_that_can_install_once(self):
-        self.assertFalse(N.update_supported())
-        self.assertFalse(N.request_update("/x/" + NAME, SHA, TAG), "no app is running")
+        self.assertIsNone(N.request_update(self.download_path, SHA, TAG), "no app is running")
         self.run_app(supports=False)
         self.assertFalse(N.update_supported())
-        self.assertFalse(N.request_update("/x/" + NAME, SHA, TAG), "the app did not say it can install")
+        self.assertIsNone(N.request_update(self.download_path, SHA, TAG), "the app did not say it can install")
         self.run_app()
         self.assertTrue(N.update_supported())
         for sha, tag in (("A" * 64, TAG), (SHA, "2.3.9"), (SHA, "v2.3.9-rc.1"), (None, TAG)):
-            self.assertFalse(N.request_update("/x/" + NAME, sha, tag))
-        self.assertTrue(N.request_update("/x/" + NAME, SHA, TAG))
+            self.assertIsNone(N.request_update(self.download_path, sha, tag))
+        request_id = N.request_update(self.download_path, SHA, TAG)
+        self.assertTrue(request_id)
         self.assertIsNone(N.take_update_request("g2"), "another generation took the request")
-        self.assertEqual(N.take_update_request("g1"), {"path": "/x/" + NAME, "sha256": SHA, "tag": TAG})
+        taken = N.take_update_request("g1")
+        self.assertEqual((taken["path"], taken["sha256"], taken["tag"], taken["id"]),
+                         (self.download_path, SHA, TAG, request_id))
         self.assertIsNone(N.take_update_request("g1"), "the request was taken twice")
+
+    def test_withdraw_is_bound_to_its_request_id(self):
+        self.run_app()
+        first = N.request_update(self.download_path, SHA, TAG)
+        second = N.request_update(self.download_path, SHA, TAG)
+        self.assertNotEqual(first, second)
+        self.assertFalse(N.withdraw_update_request(first), "an old withdraw must not remove the newer request")
+        self.assertEqual(N.update_request()["id"], second, "the newer request is gone")
+        self.assertTrue(N.withdraw_update_request(second))
+        self.assertEqual(N.update_request(), {})
+        self.assertFalse(N.withdraw_update_request(second), "a second withdraw finds nothing")
 
     def test_a_stale_heartbeat_or_a_closed_app_gets_nothing(self):
         self.run_app()
@@ -72,23 +87,34 @@ class HandOverTests(Controls):
         self.assertFalse(N.update_supported())
         self.run_app()
         N._write("native-control.json", {"enabled": False, "generation": "g1"})
-        self.assertFalse(N.request_update("/x/" + NAME, SHA, TAG))
+        self.assertIsNone(N.request_update(self.download_path, SHA, TAG))
 
     def test_reports_and_a_refused_request(self):
         self.assertEqual(N.update_report(), {})
         self.run_app()
-        self.assertTrue(N.request_update("/x/" + NAME, SHA, TAG))
+        self.assertTrue(N.request_update(self.download_path, SHA, TAG))
         N._write(N.UPDATE_REQUEST, {**N._read(N.UPDATE_REQUEST), "path": "relative/" + NAME})
         self.assertIsNone(N.take_update_request("g1"))
         report = N.update_report()
         self.assertEqual((report["state"], report["generation"]), ("failed", "g1"))
         self.assertEqual(report["error"], N.UPDATE_REFUSED)
-        self.assertTrue(N.request_update("/x/" + NAME, SHA, TAG))
+        self.assertTrue(N.request_update(self.download_path, SHA, TAG))
         self.assertEqual(N.update_report(), {}, "a new request must clear the last report")
         N.report_update("g1", "installing")
         self.assertEqual(N.update_report()["state"], "installing")
         with self.assertRaises(ValueError):
             N.report_update("g1", "done")
+
+    def test_info_plist_version_matches_the_package_version(self):
+        import plistlib
+        root = Path(__file__).resolve().parents[1]
+        with open(root / "__init__.py") as handle:
+            version = handle.read().split("__version__", 1)[1].split("=", 1)[1].strip().strip("'\"")
+        marketing = version.split("-", 1)[0]
+        with open(root / "macos" / "AgentTelemetryMac" / "Resources" / "Info.plist", "rb") as handle:
+            plist = plistlib.load(handle)
+        self.assertEqual(plist["CFBundleShortVersionString"], marketing,
+                         "Info.plist must carry the package marketing version (SelfUpdate requires it for the tag)")
 
 
 class ReleaseTests(unittest.TestCase):
@@ -251,6 +277,45 @@ class InstallerTests(Controls):
         now[0] += 3600
         self.assertEqual(installer.snapshot()["state"], "installing")
 
+    def test_a_taken_request_with_no_report_fails_after_the_grace_period(self):
+        now = [1000.0]
+        installer = self.make()
+        installer._clock = lambda: now[0]
+        installer._handover = N.request_update
+        self.run_app()
+        installer.offer(TAG)
+        installer.start()
+        installer.run_threads()
+        self.assertIsNotNone(N.take_update_request("g1"), "the app took the request but never reported")
+        now[0] += UI.TAKEN_GRACE_SECONDS + 1
+        # App gone: APP_GONE promptly after the grace period.
+        installer._running = lambda: {"running": False}
+        gone = installer.snapshot()
+        self.assertEqual((gone["state"], gone["error"]), ("failed", UI.APP_GONE))
+        # Still running but silent: several minutes, then APP_SILENT.
+        installer.start()
+        installer.run_threads()
+        self.assertIsNotNone(N.take_update_request("g1"))
+        installer._running = lambda: {"running": True}
+        now[0] += UI.TAKEN_GRACE_SECONDS + 1
+        self.assertEqual(installer.snapshot()["state"], "installing", "a running silent app still gets its minutes")
+        now[0] += UI.TAKEN_SILENT_SECONDS
+        silent = installer.snapshot()
+        self.assertEqual((silent["state"], silent["error"]), ("failed", UI.APP_SILENT))
+
+    def test_snapshot_does_not_overwrite_a_newer_state(self):
+        installer = self.make()
+        installer.offer(TAG)
+        installer.start()
+        installer.run_threads()
+        self.assertEqual(installer.snapshot()["state"], "installing")
+        # A newer download started meanwhile (state changed under the lock): snapshot must keep it.
+        with installer._lock:
+            installer._state = {"state": "downloading", "version": TAG, "progress": 0.5}
+        installer._running = lambda: {"running": False}
+        snap = installer.snapshot()
+        self.assertEqual(snap["state"], "downloading")
+
     def test_an_old_report_does_not_fail_a_new_install(self):
         N.report_update("g1", "failed", "old")
         report = N._read(N.UPDATE_STATUS)
@@ -314,7 +379,7 @@ class WindowsHalfTests(unittest.TestCase):
 
     def test_installer_is_checked_again(self):
         request = {"path": str(self.updates / self.name), "sha256": SHA, "tag": TAG}
-        self.assertEqual(WS.installer_for(request, self.updates), self.updates / self.name)
+        self.assertEqual(WS.installer_for(request, self.updates), (self.updates / self.name).resolve())
         for bad in ({**request, "sha256": "b" * 64}, {**request, "tag": "v2.3.9"},
                     {**request, "path": str(self.updates.parent / self.name)},
                     {**request, "path": str(self.updates / ".." / "updates" / ".." / self.name)}):
@@ -352,6 +417,26 @@ class WindowsHalfTests(unittest.TestCase):
         with patch.object(WS.sys, "platform", "darwin"):
             self.assertFalse(WS.supported(root))
 
+    def test_installer_for_refuses_a_path_outside_updates_after_resolve(self):
+        request = {"path": str(self.updates / self.name), "sha256": SHA, "tag": TAG}
+        # A symlinked name inside updates that resolves outside it must be refused.
+        outside = self.updates.parent / ("outside-" + self.name)
+        outside.write_bytes(PAYLOAD)
+        link = self.updates / self.name
+        link.unlink()
+        try:
+            link.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaisesRegex(WS.UpdateFailed, "didn't check out"):
+            WS.installer_for(request, self.updates)
+        link.unlink()
+        # And a ".." escape that resolves outside is refused too.
+        (self.updates / self.name).write_bytes(PAYLOAD)
+        escape = {"path": str(self.updates / ".." / "updates" / ".." / self.name), "sha256": SHA, "tag": TAG}
+        with self.assertRaises(WS.UpdateFailed):
+            WS.installer_for(escape, self.updates)
+
     def test_tray_hooks_the_update_into_its_timer(self):
         source = (Path(__file__).resolve().parents[1] / "windows" / "tray.py").read_text(encoding="utf-8")
         timer = source[source.index("elif message == 0x113:"):source.index("elif message == 0x8002:")]
@@ -359,6 +444,22 @@ class WindowsHalfTests(unittest.TestCase):
         self.assertIn("ONE_CLICK_UPDATES = True", source)
         self.assertIn("native.announce_update_support(self.generation)", source)
         self.assertIn("post(self.window, 0x10, 0, 0)", source)
+
+    def test_tray_resets_updating_on_every_path_and_refuses_a_second_start(self):
+        source = (Path(__file__).resolve().parents[1] / "windows" / "tray.py").read_text(encoding="utf-8")
+        install = source[source.index("    def install_update"):source.index("    def post_dashboard")]
+        # Every terminal path resets; the success path keeps it set (check_update's wait reports instead).
+        self.assertGreaterEqual(install.count("self.updating = False"), 2)
+        self.assertIn("self.update_started = None", install)
+        self.assertIn("resume_monitoring", source, "monitoring-on must persist across the update relaunch")
+        check = source[source.index("    def check_update"):source.index("    def install_update")]
+        self.assertIn("UPDATE_WAIT_SECONDS", check)
+        self.assertIn("STILL_OPEN", check)
+        self.assertIn("if self.updating:", check, "a second installer start must be impossible while updating")
+        # The flag is used once: popped at launch, and dropped when the update fails or the tray stays open.
+        self.assertIn('self.settings.pop("resume_monitoring", False)', source)
+        self.assertGreaterEqual(install.count("self.forget_resume()"), 2)
+        self.assertIn("self.forget_resume()", check)
 
 
 class RouteTests(Controls):

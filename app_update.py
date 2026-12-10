@@ -48,6 +48,10 @@ MAX_SUMS_BYTES = 64 * 1024
 READ_TIMEOUT_SECONDS = 60
 # The app takes a request within a second or two; one still waiting after this went to an app that has closed.
 TAKE_SECONDS = 30
+# A taken request whose app never reports "installing" (it took it, then died silently): the old app is
+# reopened, or the new one never appears. Give it a grace period, then a few silent minutes.
+TAKEN_GRACE_SECONDS = 30
+TAKEN_SILENT_SECONDS = 300
 CHUNK_BYTES = 1024 * 1024
 SUMS_NAME = "SHA256SUMS.txt"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -63,6 +67,7 @@ UNREACHABLE = "The update could not be reached. Check your connection and try ag
 INTERRUPTED = "The download didn't finish. Check your connection and try again."
 MISMATCH = "The download didn't match its checksum, so it wasn't kept. Try again."
 APP_GONE = "The app closed before it could install the update. Open it and try again."
+APP_SILENT = "The app didn't report the update. Open it and try again."
 FAILED = "The update couldn't be prepared. Try again, or use the release page."
 
 
@@ -246,10 +251,12 @@ class UpdateInstaller:
     def __init__(self, *, packaged: Callable[[], bool], state_dir: Optional[Path] = None,
                  lookup: Callable[[str], dict] = fetch_release, fetch: Callable[[str], bytes] = fetch_small,
                  download: Callable[..., str] = download, name_for: Callable[[str], Optional[str]] = asset_name,
-                 handover: Callable[[str, str, str], bool] = native.request_update,
+                 handover: Callable[[str, str, str], Any] = native.request_update,
                  app_ready: Callable[[], bool] = native.update_supported,
                  report: Callable[[], dict] = native.update_report,
-                 withdraw: Callable[[], bool] = native.withdraw_update_request,
+                 withdraw: Callable[..., bool] = native.withdraw_update_request,
+                 pending: Callable[[], dict] = native.update_request,
+                 running: Callable[[], dict] = native.status,
                  clock: Callable[[], float] = time.time,
                  start_thread: Optional[Callable[[Callable[[], None]], None]] = None) -> None:
         self._packaged = packaged
@@ -257,6 +264,7 @@ class UpdateInstaller:
         self._lookup, self._fetch, self._download, self._name_for = lookup, fetch, download, name_for
         self._handover, self._app_ready, self._report = handover, app_ready, report
         self._withdraw, self._clock = withdraw, clock
+        self._pending, self._running = pending, running
         self._start_thread = start_thread or (
             lambda target: threading.Thread(target=target, name="update-download", daemon=True).start())
         self._lock = threading.Lock()
@@ -286,12 +294,28 @@ class UpdateInstaller:
             failed = None
             if report.get("state") == "failed" and report.get("time", 0) >= state.get("since", 0):
                 failed = report.get("error") if isinstance(report.get("error"), str) else FAILED
-            elif (not report and self._clock() - state.get("since", 0) > TAKE_SECONDS) and self._withdraw():
-                failed = APP_GONE
+            elif not report:
+                elapsed = self._clock() - state.get("since", 0)
+                request_id = state.get("request_id")
+                pending = self._pending()
+                if not pending and elapsed > TAKEN_GRACE_SECONDS:
+                    # The file is gone: the app took it but never reported. Gone app -> APP_GONE; a running
+                    # but silent one gets several minutes before APP_SILENT.
+                    if not self._running().get("running"):
+                        failed = APP_GONE
+                    elif elapsed > TAKEN_SILENT_SECONDS:
+                        failed = APP_SILENT
+                elif pending and pending.get("id") == request_id and elapsed > TAKE_SECONDS and self._withdraw(request_id):
+                    failed = APP_GONE
             if failed is not None:
-                state = {"state": "failed", "version": state.get("version"), "error": failed}
                 with self._lock:
-                    self._state = state
+                    # Re-check under the lock: a newer download/install started meanwhile must not be overwritten.
+                    if self._state.get("state") == "installing" and self._state.get("version") == state.get("version") \
+                            and self._state.get("since") == state.get("since"):
+                        self._state = {"state": "failed", "version": state.get("version"), "error": failed}
+                        state = dict(self._state)
+                    else:
+                        state = dict(self._state)
         supported = self.supported()
         return {"supported": supported, "app": bool(supported and self._app_ready()), "state": state["state"],
                 "version": state.get("version"), "progress": state.get("progress"),
@@ -317,8 +341,11 @@ class UpdateInstaller:
         try:
             path, sha256 = self._prepare(tag)
             since = self._clock()
-            if not self._handover(str(path), sha256, tag):
+            handed = self._handover(str(path), sha256, tag)
+            # Older handover callables return a bool; the real one returns the request id.
+            if not handed:
                 raise UpdateError(APP_GONE)
+            request_id = handed if isinstance(handed, str) else None
         except UpdateError as error:
             self._set({"state": "failed", "version": tag, "error": str(error)})
             return
@@ -326,7 +353,8 @@ class UpdateInstaller:
             _log(f"{type(error).__name__} preparing the update")
             self._set({"state": "failed", "version": tag, "error": FAILED})
             return
-        self._set({"state": "installing", "version": tag, "progress": 1.0, "since": since})
+        self._set({"state": "installing", "version": tag, "progress": 1.0, "since": since,
+                   "request_id": request_id})
 
     def _prepare(self, tag: str) -> tuple[Path, str]:
         name = self._name_for(tag)

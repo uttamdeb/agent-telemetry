@@ -482,8 +482,9 @@ def unregister(generation):
 # app can quit, replace itself and open again. Three small files beside native-control.json carry it, each tied to
 # the app's generation so a request never reaches a later or earlier app:
 #   native-update-support.json  app -> service  {"generation"}: this app can install an update
-#   native-update.json          service -> app  {"generation", "path", "sha256", "tag", "requested_at"}
+#   native-update.json          service -> app  {"generation", "id", "path", "sha256", "tag", "requested_at"}
 #   native-update-status.json   app -> service  {"generation", "state": "installing" | "failed", "error"}
+# The request "id" binds a withdraw to that request: a newer request is never taken back by an older one's timeout.
 UPDATE_SUPPORT = "native-update-support.json"
 UPDATE_REQUEST = "native-update.json"
 UPDATE_STATUS = "native-update-status.json"
@@ -514,17 +515,18 @@ def update_supported():
 
 
 def request_update(path, sha256, tag):
-    """The service: hand a verified download to the running app. Returns False when no app can take it."""
+    """The service: hand a verified download to the running app. Returns the request id, or None when no app can take it."""
     generation = _running_generation()
     if (generation is None or _read(UPDATE_SUPPORT).get("generation") != generation
             or not isinstance(sha256, str) or not _SHA256.fullmatch(sha256)
             or not isinstance(tag, str) or not _UPDATE_TAG.fullmatch(tag)):
-        return False
+        return None
+    request_id = uuid.uuid4().hex
     with _lock:
         _write(UPDATE_STATUS, {})
-        _write(UPDATE_REQUEST, {"generation": generation, "path": str(path), "sha256": sha256, "tag": tag,
+        _write(UPDATE_REQUEST, {"generation": generation, "id": request_id, "path": str(path), "sha256": sha256, "tag": tag,
                                 "requested_at": time.time()})
-    return True
+    return request_id
 
 
 def take_update_request(generation):
@@ -541,16 +543,39 @@ def take_update_request(generation):
             or not _SHA256.fullmatch(sha256) or not isinstance(tag, str) or not _UPDATE_TAG.fullmatch(tag)):
         report_update(generation, "failed", UPDATE_REFUSED)
         return None
-    return {"path": path, "sha256": sha256, "tag": tag}
+    return {"path": path, "sha256": sha256, "tag": tag, "id": request.get("id")}
 
 
-def withdraw_update_request():
-    """The service: take back a request no app has taken. True when there was one."""
-    try:
-        (support_dir() / UPDATE_REQUEST).unlink()
-    except FileNotFoundError:
-        return False
-    return True
+def update_request():
+    """The service: the request file as it stands now, {} when there is none (taken or never written)."""
+    return _read(UPDATE_REQUEST)
+
+
+def withdraw_update_request(request_id=None):
+    """The service: take back a request no app has taken. With an id, only that request: rename it aside, check
+    the id, and put it back when a newer request has taken its place. True when the named request was removed."""
+    root = support_dir()
+    request_file = root / UPDATE_REQUEST
+    aside = root / (UPDATE_REQUEST + "." + uuid.uuid4().hex + ".aside")
+    # Under the lock request_update writes with, so no newer request can land between the move and the put-back.
+    with _lock:
+        try:
+            os.replace(str(request_file), str(aside))
+        except FileNotFoundError:
+            return False
+        try:
+            held = json.loads(aside.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            held = None
+        if request_id is not None and not (isinstance(held, dict) and held.get("id") == request_id):
+            # A newer request (or no id from an older service): put it back, never delete it.
+            try:
+                os.replace(str(aside), str(request_file))
+            except OSError as error:
+                print("AgentTelemetry: could not restore the pending update request: %s" % error, file=sys.stderr)
+            return False
+        aside.unlink(missing_ok=True)
+        return True
 
 
 def report_update(generation, state, error=None):

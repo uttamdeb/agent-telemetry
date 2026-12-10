@@ -121,7 +121,7 @@ parse. A product whose channels are separate apps (AgentTelemetry Pro) puts a `c
 string in its `/api/release-notes` answer; Settings › Updates then shows that note and no
 switch.
 
-**One-click updates for packaged copies** (`update_install.py`, the app halves in
+**One-click updates for packaged copies** (`app_update.py`, the app halves in
 `macos/.../SelfUpdate.swift` + `NativeControl.swift` and `windows/self_update.py` + `windows/tray.py`):
 - A clicked check remembers what it offered (`_offer_from_check` → `UPDATER.offer(tag)`) and
   answers `install` (`supported`: a packaged copy with a release file for this OS and machine;
@@ -132,32 +132,45 @@ switch.
   is the progress: `state` idle | downloading | installing | failed, `progress`, a static `error`.
 - The service reads the release from GitHub's API (published, not a draft, tag matches), takes
   the one asset named for this computer whose `browser_download_url` is the release's own
-  address, and requires `SHA256SUMS.txt` and GitHub's `digest` (when given) to agree. The
-  download follows redirects only within GitHub's download hosts, has no proxy, is bounded by
-  the asset size, and is kept in `<native support dir>/updates/` only when size and SHA-256
-  match. Earlier downloads there are removed; a verified file is reused.
+  address, and requires `SHA256SUMS.txt` and GitHub's `digest` (when given) to agree. When
+  GitHub gives no digest, the `SHA256SUMS.txt` fallback is the check: the downloaded file's
+  SHA-256 must still match it (and the size). The download follows redirects only within
+  GitHub's download hosts, has no proxy, is bounded by the asset size, and is kept in
+  `<native support dir>/updates/` only when size and SHA-256 match. Earlier downloads there
+  are removed; a verified file is reused.
 - The hand-over is three files beside `native-control.json`, tied to the app's generation:
   `native-update-support.json` (the app at start, only when it can replace itself),
-  `native-update.json` (the service's request: path, sha256, tag) and
+  `native-update.json` (the service's request: a unique `id`, path, sha256, tag) and
   `native-update-status.json` (the app's `installing`/`failed` report, which the page shows).
-  A request no app takes within 30 s is withdrawn and reported.
+  A request no app takes within 30 s is withdrawn by id (a newer request is never removed) and
+  reported. A taken request whose app never reports is failed after a grace period (app gone) or
+  several silent minutes (app still running).
 - **macOS:** the app checks the SHA-256 again, mounts the DMG read-only, and requires this
   app's bundle id, `AgentTelemetryBuildVersion` equal to the tag (or `<tag>-N-g<hash>` for
   rebuilt assets), `CFBundleShortVersionString` equal to its number, and
-  `codesign --verify --deep --strict`. It copies the app beside itself and a `/bin/sh` helper
-  waits for the app to quit, swaps the bundles (putting the old one back if the move fails)
-  and opens the new one, with `--resume-monitoring` when monitoring was on. A translocated or
-  read-only copy never offers it.
+  `codesign --verify --deep --strict`. The `codesign` check is an integrity check only (the app
+  is ad-hoc signed): it proves the bundle was not altered after signing, not who signed it. The
+  SHA-256 from the verified release is what binds the file. The staged copy is checked again
+  after the copy. It copies the app beside itself and a `/bin/sh` helper waits for the app to
+  quit, swaps the bundles (the backup stays until the new app has opened; a failed move or open
+  puts the old one back) and opens the new one, with `--resume-monitoring` when monitoring was
+  on. If the helper gives up it leaves `native-update-result.json`, which the next start reports
+  as failed. A translocated or read-only copy never offers it.
 - **Windows:** only an installer build (`BUILD-INFO.json`, bundled runtime) offers it. The
   tray checks the file name and SHA-256 again, starts the installer from the updates folder,
   detached, with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /RELAUNCH=1 /LOG=…`, then quits
   through its normal path. The installer waits for that quit (it never ends a process),
   upgrades in place and opens the app (`/RELAUNCH=1`); its log is
   `%LOCALAPPDATA%\AgentTelemetryNative\update-install.log`. Nothing runs from the
-  installation folder while it is replaced. A product with its own updater sets
-  `Tray.ONE_CLICK_UPDATES = False` in its subclass.
-- The page polls the progress, then `/api/data` until a new `version.describe` answers, and
-  reloads. A failure shows its reason beside the release page link.
+  installation folder while it is replaced. Monitoring that was on resumes after the relaunch:
+  `resume_monitoring` in `tray-settings.json`, used once at the next start and cleared when the
+  update fails. A tray still open five minutes after starting the installer reports failed and
+  allows a new attempt. A product with its own updater sets `Tray.ONE_CLICK_UPDATES = False` in
+  its subclass.
+- The page polls the progress, then `/api/data` until the offered version answers, and reloads
+  only then. Versions compare the way the server reads them (`v` prefix, `-K-gHASH` and
+  `-dirty` ignored), since the Mac app reports its tag and the Windows app its bare version. A
+  failure the service reports shows its reason beside the release page link.
 - The first update INTO a version with this feature is still manual.
 
 `_upstream()` asks the remote (`ls-remote`) whether the branch's upstream still exists, and

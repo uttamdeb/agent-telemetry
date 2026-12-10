@@ -1782,7 +1782,7 @@ function renderVersion(){
   el.innerHTML = `<span class="ver" title="${esc(title)}">${esc(versionLabel(v))}</span>${action?`<span class="ver-a">${action}</span>`:""}${notesLink}`;
 }
 /* One-click updates for a packaged copy: the service downloads and checks the release the
-   check offered, and the open app installs it and opens again (update_install.py). */
+   check offered, and the open app installs it and opens again (app_update.py). */
 function oneClickOffer(u){
   if(!u || !u.download_only || !u.install || !u.install.supported || !u.install.app) return "";
   const notes = u.release_notes && typeof u.release_notes==="object" ? u.release_notes : {};
@@ -1794,8 +1794,21 @@ function installProgress(st){
   if(st.state==="downloading") return `Downloading ${v}${typeof st.progress==="number" ? ` · ${Math.round(st.progress*100)}%` : ""}…`;
   return `Installing ${v}… AgentTelemetry opens again by itself`;
 }
+/* A packaged copy reports its version in its own spelling: the Mac app its tag ("v2.3.9-beta.1"), the Windows
+   app its bare version ("2.3.9-beta.1"), a checkout "-K-gHASH" and "-dirty" after it. Compare them the way the
+   server's _RUNNING_RE reads them, and reload only for the version that was offered. */
+function canonicalVersion(v){
+  if(typeof v!=="string" || v.length>128) return null;
+  const m = /^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-beta\.([1-9][0-9]{0,8}))?(?:-[0-9]+-g[0-9a-fA-F]{4,40})?(?:-dirty)?$/.exec(v);
+  return m ? `${m[1]}.${m[2]}.${m[3]}${m[4] ? `-beta.${m[4]}` : ""}` : null;
+}
+function isOfferedVersion(describe, offeredTag){
+  const running = canonicalVersion(describe), offered = canonicalVersion(offeredTag);
+  return running!==null && running===offered;
+}
 async function installUpdate(){
   const offered = UPD;
+  const wanted = oneClickOffer(offered) || (offered && offered.install && offered.install.version) || "";
   UPD = {busy:"Preparing the update…"}; renderVersion();
   const fail = message => { UPD = Object.assign({}, offered, {installError: message}); renderVersion(); };
   try{
@@ -1817,7 +1830,8 @@ async function installUpdate(){
       try{
         if(st.state==="installing"){
           const x = await (await fetch("/api/data",{cache:"no-store"})).json();
-          if(x.version && x.version.describe && x.version.describe!==was){ location.reload(); return; }
+          // Only the offered version reloads; a failed install the service reports shows its error above.
+          if(x.version && isOfferedVersion(x.version.describe, wanted)){ location.reload(); return; }
         }
         r = await fetch("/api/update",{cache:"no-store"}); out = await r.json();
       }catch(e){ out = {install:{state:"installing", version:st.version}}; }  // the app is closing or opening

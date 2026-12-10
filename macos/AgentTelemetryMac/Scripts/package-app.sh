@@ -48,6 +48,14 @@ AT_BUILD_VERSION="$(git -C "$AT_REPO_ROOT" describe --tags --always --dirty 2>/d
   || git -C "$AT_REPO_ROOT" rev-parse --short HEAD)"
 /usr/libexec/PlistBuddy -c "Add :AgentTelemetryBuildVersion string $AT_BUILD_VERSION" \
   "$AT_APP_PATH/Contents/Info.plist"
+# Stamp the marketing version from the package version (strip any pre-release suffix, as SelfUpdate compares it),
+# so a release never ships an Info.plist left at the previous number by hand.
+AT_PACKAGE_VERSION="$(python3 -c "import ast,pathlib; t=ast.parse(pathlib.Path('$AT_REPO_ROOT/__init__.py').read_text()); print(next(n.value.value for n in t.body if isinstance(n, ast.Assign) and n.targets[0].id == '__version__'))" 2>/dev/null || true)"
+AT_MARKETING_VERSION="${AT_PACKAGE_VERSION%%-*}"
+if [[ -n "$AT_MARKETING_VERSION" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $AT_MARKETING_VERSION" \
+    "$AT_APP_PATH/Contents/Info.plist"
+fi
 
 # Build a complete macOS icon set from the supplied 1024px master image.
 AT_ICONSET_DIR="$AT_TEMP_DIR/AppIcon.iconset"
@@ -86,7 +94,7 @@ fi
 if [[ -f "$AT_REPO_ROOT/accounts.py" ]]; then
   cp "$AT_REPO_ROOT/accounts.py" "$AT_BACKEND_DIR/"
 fi
-for AT_MODULE in antigravity.py cursor_data.py ledger_backups.py session_timeline.py native_activity.py diagnostics.py editor_snapshot.py release_notes.py update_install.py replay.py; do
+for AT_MODULE in antigravity.py cursor_data.py ledger_backups.py session_timeline.py native_activity.py diagnostics.py editor_snapshot.py release_notes.py app_update.py replay.py; do
   if [[ -f "$AT_REPO_ROOT/$AT_MODULE" ]]; then
     cp "$AT_REPO_ROOT/$AT_MODULE" "$AT_BACKEND_DIR/"
   fi

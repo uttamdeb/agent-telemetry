@@ -33,7 +33,7 @@ if __package__:
     from . import native_activity as NA
     from . import editor_snapshot as ES
     from . import release_notes as RN
-    from . import update_install as UI
+    from . import app_update as UI
     from . import replay as RP
     from .local_servers import LocalServerInventory
 else:
@@ -49,7 +49,7 @@ else:
     import native_activity as NA
     import editor_snapshot as ES
     import release_notes as RN
-    import update_install as UI
+    import app_update as UI
     import replay as RP
     from local_servers import LocalServerInventory
 
@@ -204,7 +204,7 @@ def _release_notes_status():
     return RN.ReleaseNotes(APP_DIR, VERSION).status()
 
 
-# One-click updates for a packaged copy (update_install.py): installs only the release the user's check offered.
+# One-click updates for a packaged copy (app_update.py): installs only the release the user's check offered.
 UPDATER = UI.UpdateInstaller(packaged=lambda: not VERSION.get("git"))
 
 
@@ -3701,7 +3701,7 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/accounts":
             self._send(200, json.dumps(build_account_payload()))
         elif route == "/api/update":
-            # What a one-click update is doing (update_install.py); no network.
+            # What a one-click update is doing (app_update.py); no network.
             if not self._loopback_client():
                 self._send(403, json.dumps({"error": "updates are available only on this machine"}))
                 return

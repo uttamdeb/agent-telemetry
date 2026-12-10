@@ -509,11 +509,12 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
     vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
     assert.doesNotMatch(node.innerHTML,/data-upd="install"/,'Update was offered with nothing newer');
     // Download, hand over, the app closes (fetch fails), then the new version answers: the page reloads.
+    // The offered tag carries the <b> fixture escaping; the server's install.version is the clean tag the page compares.
     answers=[{body:{install:{state:'downloading',version:'v2.3.9-beta.1',progress:0.25}}},
       {body:{install:{state:'installing',version:'v2.3.9-beta.1'}}},
       {body:{version:{describe:'v2.3.8-beta.1'}}}, {body:{install:{state:'installing',version:'v2.3.9-beta.1'}}},
       new Error('closing'), {body:{version:{describe:'v2.3.9-beta.1'}}}];
-    ctx.UPD_FIXTURE=offer;
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{update_available:true,latest:{tag:'v2.3.9-beta.1',url:'https://github.com/x'}}});
     vm.runInContext('UPD=UPD_FIXTURE',ctx);
     await vm.runInContext("updateAction('install')",ctx);
     assert.deepEqual(calls[0],['/api/update','POST',JSON.stringify({action:'install'})]);
@@ -533,6 +534,22 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
     vm.runInContext('UPD=UPD_FIXTURE',ctx);
     await vm.runInContext("updateAction('install')",ctx);
     assert.match(node.innerHTML,/didn&#39;t install, so this copy is still v2\.3\.8-beta\.1/);
+    // Reload only for the offered version: an unrelated version change must not reload.
+    assert.equal(reloaded,1,'Reloaded for a version that was not offered');
+    answers=[{body:{install:{state:'installing',version:'v2.3.9-beta.1'}}}, {body:{version:{describe:'v9.9.9'}}},
+      {body:{install:{state:'failed',version:'v2.3.9-beta.1',error:'The app closed before it could install.'}}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.equal(reloaded,1,'Reloaded for an unrelated version instead of showing the failure');
+    assert.match(node.innerHTML,/The app closed before it could install\./);
+    // The Windows app reports its bare version ("2.3.9-beta.1"), the Mac app its tag: both are the offered version.
+    answers=[{body:{install:{state:'installing',version:'v2.3.9-beta.1'}}}, {body:{version:{describe:'2.3.9-beta.1'}}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.equal(reloaded,2,'The Windows spelling of the offered version did not reload');
+    assert.equal(vm.runInContext("canonicalVersion('v2.3.9-beta.1-4-gabcdef1-dirty')",ctx),'2.3.9-beta.1');
+    assert.equal(vm.runInContext("isOfferedVersion('2.3.9','v2.3.9-beta.1')",ctx),false);
+    assert.equal(vm.runInContext("isOfferedVersion('unknown','unknown')",ctx),false);
     answers=[{ok:false,body:{error:'Check for updates first.'}}];
     vm.runInContext('UPD=UPD_FIXTURE',ctx);
     await vm.runInContext("updateAction('install')",ctx);

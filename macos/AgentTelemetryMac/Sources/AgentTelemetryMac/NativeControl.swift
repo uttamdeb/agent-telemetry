@@ -40,9 +40,14 @@ final class NativeControl: ObservableObject {
                 generation = UUID().uuidString
                 try write("native-control.json", ["enabled": true, "generation": generation!])
             }
-            // One-click updates (update_install.py): only a copy that can replace itself offers them.
+            // One-click updates (app_update.py): only a copy that can replace itself offers them.
             if SelfUpdate.canReplace() {
                 try write(Self.updateSupport, ["generation": generation!])
+            }
+            // A swap helper that gave up left a result file: report it now, so the page stops waiting.
+            if let result = read(SelfUpdate.updateResult), result["state"] as? String == "failed" {
+                try? FileManager.default.removeItem(at: root.appendingPathComponent(SelfUpdate.updateResult))
+                reportUpdate(generation!, failed: SelfUpdate.updateFailedMessage)
             }
         } catch {
             // A broken control directory must not pretend the app can be managed.
@@ -140,7 +145,7 @@ final class NativeControl: ObservableObject {
         switch result {
         case .success(let prepared):
             do {
-                try SelfUpdate.handOver(prepared, resumeMonitoring: resumeMonitoring)
+                try SelfUpdate.handOver(prepared, resumeMonitoring: resumeMonitoring, support: root)
             } catch {
                 reportUpdate(generation, failed: SelfUpdate.Failure.failed.message)
                 updating = false
