@@ -37,8 +37,12 @@ def main():
         arguments = [str(args.installer.resolve()), "/VERYSILENT", "/SUPPRESSMSGBOXES",
                      "/NORESTART", "/DIR=" + str(app)]
 
-        def install():
-            return subprocess.run(arguments, env=environment, timeout=90)
+        def install(*flags):
+            return subprocess.run([*arguments, *flags], env=environment, timeout=150)
+
+        def heartbeat():
+            status = support / "native-status.json"
+            return json.loads(status.read_text(encoding="utf-8")) if status.exists() else {}
 
         assert install().returncode == 0, "Clean offline install failed."
         assert ledger.read_bytes() == fixture
@@ -71,28 +75,33 @@ def main():
                        env=environment, check=True, timeout=30)
         assert not (support / "tray-settings.json").exists(), "Install enabled a persistent startup option."
         assert install().returncode == 0, "Upgrade failed."
+        assert not heartbeat(), "Silent setup launched the tray without /RELAUNCH=1."
         assert ledger.read_bytes() == fixture
         tray = subprocess.Popen([str(pythonw), str(entry)], env=environment)
         try:
-            wait_for(lambda: (support / "native-status.json").exists())
-            assert install().returncode != 0, "Installer replaced a running tray client."
+            wait_for(lambda: heartbeat().get("pid") == tray.pid)
+            assert install("/RELAUNCH=1").returncode == 0, "Installer failed to close the running tray gracefully."
+            assert tray.wait(timeout=30) == 0, "The tray did not complete its normal quit."
+            wait_for(lambda: heartbeat().get("pid") not in (None, tray.pid))
+            assert install().returncode == 0, "Installer failed to close the relaunched tray gracefully."
+            assert not heartbeat(), "Silent setup relaunched the tray without /RELAUNCH=1."
             assert ledger.read_bytes() == fixture
         finally:
             control = support / "native-control.json"
-            if control.exists():
+            if control.exists() and (tray.poll() is None or heartbeat()):
                 value = json.loads(control.read_text())
                 value["enabled"] = False
                 temporary = support / "test-control.tmp"
                 temporary.write_text(json.dumps(value))
                 os.replace(temporary, control)
             tray.wait(timeout=30)
-        assert install().returncode == 0, "Upgrade after graceful Quit failed."
+            wait_for(lambda: not heartbeat())
         subprocess.run([str(app / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
                        env=environment, check=True, timeout=60)
         assert ledger.read_bytes() == fixture, "Uninstall changed usage history."
         assert not entry.exists()
         assert json.loads((support / "native-install.json").read_text()) == {}
-        print("PASS offline EXE install, bundled runtime/Win32 UI, running-app guard, upgrade and uninstall preserve archived telemetry.")
+        print("PASS offline EXE install, bundled runtime/Win32 UI, graceful upgrade, silent relaunch and ledger preservation.")
 
 
 if __name__ == "__main__":
