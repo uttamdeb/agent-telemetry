@@ -142,6 +142,16 @@ class OpencodeV2Tests(unittest.TestCase):
         self.assertIsNot(again, old)
         self.assertEqual({s["title"]: s["out"] for s in again["sessions"]}["Ember"], 49)
         self.assertIs(self.parse(again), again)
+        # A version that isn't text falls back to the table it came from, never a TypeError;
+        # a two-part version is read as x.y.0.
+        self.assertEqual([P._opencode_reasoning_apart(v, v2) for v, v2 in
+                          ((16, True), (None, False), (b"2.0.0", False), ("2.0", False), ("1.3", True))],
+                         [True, False, False, True, False])
+        # Reasoning above output proves a message logged them apart, even in a session created
+        # before 1.3.16 and resumed under a later OpenCode; otherwise an old session is as logged.
+        self.assertEqual([P._opencode_fold(10, 39, "1.3.15"), P._opencode_fold(5, 2, "1.3.15"),
+                          P._opencode_fold(5, 2, "2.0.25"), P._opencode_fold(5, 0, "2.0.25")], [49, 5, 7, 5])
+        self.assertEqual(ember["reason"], 39)
 
     def test_mixed_store_uses_v2_copy_and_keeps_v1_only_sessions(self):
         c = self.store(legacy=True)

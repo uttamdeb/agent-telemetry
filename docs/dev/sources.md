@@ -206,10 +206,15 @@ format is identical across forks. Note newer builds nest sessions as
   `muse-spark-1.3` reach `_canonicalize` through `_normalize_opencode`'s fallback.
   From OpenCode 1.3.16 (anomalyco/opencode#21047) `tokens.output` is the visible reply
   only and `tokens.reasoning` sits beside it (OpenCode bills both at the output rate);
-  before that, output included reasoning. The DB parser adds reasoning into `out` for a
-  session created under 1.3.16 or later (a V2 session with no version counts as new), so
-  `reason` stays a subset of `out`. The JSON store predates the change and is read as
-  logged. `_OPENCODE_DB_REVISION` re-reads an unchanged `opencode.db` when this changes.
+  before that, output included reasoning. `_opencode_fold` adds reasoning into `out` for a
+  session created under 1.3.16 or later (a V2 session with no version counts as new), and
+  for any message whose reasoning exceeds its output (a session `version` is the one it was
+  created under, so an older session resumed later logs apart). `reason` stays a subset of
+  `out`. The JSON store predates the change and is read as logged. `_OPENCODE_DB_REVISION`
+  re-reads an unchanged `opencode.db` when the counting changes (3 also gives sessions
+  their `reason`). Usage the ledger retains from before revision 2 (messages or sessions
+  OpenCode deleted) is folded once by `_reconcile_store`, using the kept per-message
+  summaries; a retained session kept before summaries existed stays as counted.
 - **Gemini CLI** is deliberately not parsed — its `chats/*.jsonl` hold only session
   bookkeeping, no prompts/tokens/model.
 - **OpenClaw** (`$OPENCLAW_STATE_DIR`, default `~/.openclaw`; the former names `~/.clawdbot`

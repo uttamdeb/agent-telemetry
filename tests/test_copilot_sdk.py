@@ -130,6 +130,28 @@ class CopilotSDKTests(unittest.TestCase):
                 self.assertEqual(self.parse()["editor"], "Copilot SDK")
         (self.path.parent / "workspace.yaml").unlink()
         self.assertEqual(self.parse()["editor"], "Copilot SDK")
+        # Some files carry only the last client. client_name, when present, is the one that started it.
+        for lines, editor in (("last_client_name: github/cli\n", "Copilot CLI"),
+                              ("client_name: vscode-agent-host\nlast_client_name: github/cli\n", "Copilot SDK")):
+            with self.subTest(workspace=lines):
+                (self.path.parent / "workspace.yaml").write_text(f"id: {self.SID}\n" + lines, encoding="utf-8")
+                self.assertEqual(self.parse()["editor"], editor)
+
+    def test_a_cli_session_several_editors_claim_stays_unattributed(self):
+        # Review of #128: the relabel overrode "ambiguous_editor", so a filter said "Copilot CLI"
+        # while the session's note said no editor could be named.
+        self.turn(1)
+        con = self.store()
+        self.usage(con, 1)
+        other = self.root / "other.db"
+        with closing(sqlite3.connect(other)) as target:
+            con.backup(target)
+        self.workspace("rv128-b")
+        with patch.object(P, "_copilot_sdk_hosts", return_value={self.SID: [
+                (str(other), "VS Code Insiders"), (str(self.db), "VS Code")]}):
+            agg = self.parse()
+        self.assertIn("ambiguous_editor", agg["copilot_sdk"]["limitations"])
+        self.assertEqual(agg["editor"], "Copilot SDK")
 
     def test_a_cli_session_an_editor_hosts_keeps_the_editors_name(self):
         self.turn(1)

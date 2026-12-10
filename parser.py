@@ -2637,9 +2637,11 @@ def _update_copilot_sdk(previous, path):
     # The session's current name outranks a first prompt and an older title event.
     _set_title(fresh, _copilot_cli_name(path, workspace_fields), "custom")
     # The terminal CLI and apps built on the SDK share one runtime and one log folder. The
-    # CLI says so in workspace.yaml; a session an editor hosts keeps that editor's name.
+    # CLI says so in workspace.yaml; a session an editor hosts keeps that editor's name, and
+    # one that several editors claim stays unattributed.
     client = workspace_fields.get("client_name") or workspace_fields.get("last_client_name") or ""
-    if fresh.get("editor") == "Copilot SDK" and client.strip("'\"") == "github/cli":
+    if (fresh.get("editor") == "Copilot SDK" and client.strip("'\"") == "github/cli"
+            and "ambiguous_editor" not in fresh["copilot_sdk"]["limitations"]):
         fresh["editor"] = "Copilot CLI"
     fresh["_sig"] = sig
     _finalize_session(fresh, "copilot", path)
@@ -4079,15 +4081,26 @@ def parse_opencode(agg, session_dir, msg_files):
 # created under; a migrated V2 session keeps it.
 _OPENCODE_REASONING_APART = (1, 3, 16)
 # Bumped when the DB parser counts the same messages differently, so an unchanged
-# opencode.db is read once more.
-_OPENCODE_DB_REVISION = 2
+# opencode.db is read once more. Revision 2 folds reasoning into output; 3 gives each
+# session its reasoning total.
+_OPENCODE_DB_REVISION = 3
+_OPENCODE_FOLDED_REVISION = 2
 
 
 def _opencode_reasoning_apart(version, v2=False):
-    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", version or "")
+    m = re.match(r"v?(\d+)\.(\d+)(?:\.(\d+))?", version) if isinstance(version, str) else None
     if not m:
         return v2
-    return tuple(int(x) for x in m.groups()) >= _OPENCODE_REASONING_APART
+    return tuple(int(x or 0) for x in m.groups()) >= _OPENCODE_REASONING_APART
+
+
+def _opencode_fold(output, reasoning, version, v2=False):
+    """Output with reasoning inside, as every other source counts it. Reasoning above the
+    logged output proves a message logged them apart, whatever its session's version says
+    (a session created before 1.3.16 and resumed under a later OpenCode)."""
+    if reasoning > 0 and (reasoning > output or _opencode_reasoning_apart(version, v2)):
+        return output + reasoning
+    return output
 
 
 def parse_opencode_db(agg, db_path):
@@ -4240,8 +4253,7 @@ def parse_opencode_db(agg, db_path):
             inp = int(t.get("input", 0) or 0)
             out = int(t.get("output", 0) or 0)
             reason = int(t.get("reasoning", 0) or 0)
-            if reason > 0 and _opencode_reasoning_apart((meta or {}).get("version"), bool(is_v2)):
-                out += reason
+            out = _opencode_fold(out, reason, (meta or {}).get("version"), bool(is_v2))
             cr = int(cache.get("read", 0) or 0)
             cw = int(cache.get("write", 0) or 0)
             cost = float(o.get("cost") or 0.0)
@@ -4323,6 +4335,7 @@ def parse_opencode_db(agg, db_path):
                 "asst": s["asst"], "user": s["user"], "req": 0,
                 "prem": 0.0, "tools": s["tools"], "side": 0,
                 "cost": s["cost"], "active": round(s.get("active", 0), 1),
+                "reason": s["reason"],
                 "cliver": meta.get("version"),
                 "mode": agent,
             })
@@ -5425,6 +5438,32 @@ def _message_usage(sid, mid, m):
             "session": dict(usage, active=gap), "totals": usage, "ids": [[sid, mid]]}
 
 
+def _refold_message(m, version):
+    """A retained OpenCode summary counted before reasoning was folded into output."""
+    if not (isinstance(m, list) and len(m) == 12 and m[0] == "a" and _is_count(m[5]) and _is_count(m[6])):
+        return m
+    out = _opencode_fold(m[5], m[6], version)
+    return m if out == m[5] else m[:5] + [out] + m[6:]
+
+
+def _refold_session(entry):
+    """Fold a retained whole session's messages, and the session's rows, counts and hours
+    that already hold them."""
+    msgs, session = entry.get("msgs"), entry.get("session") or {}
+    if not isinstance(msgs, dict):
+        return                     # counted before messages were kept: nothing to fold by
+    for mid, m in list(msgs.items()):
+        folded = _refold_message(m, session.get("cliver"))
+        if folded is m:
+            continue
+        msgs[mid], extra = folded, folded[5] - m[5]
+        row = (session.get("records") or {}).get(m[1] + "\t" + m[3])
+        hour = (entry.get("hourly") or {}).get(f"{m[1]}\t{m[2]}")
+        for target, field in ((row, "out"), (session, "out"), (hour, "tokens")):
+            if isinstance(target, dict) and _is_count(target.get(field)):
+                target[field] += extra
+
+
 def _reconcile_store(prev, fresh, measure):
     """Many sessions in one database: keep a deleted session whole, and (OpenCode)
     each message deleted from a session that is still there."""
@@ -5481,6 +5520,14 @@ def _reconcile_store(prev, fresh, measure):
                 new_deleted.setdefault(sid, {}).update(back)
         elif entry.get("keys") and not set(entry["keys"]) & set(now.get("keys") or []):
             whole[identity] = entry    # new work under a reused id; the old stays kept
+    # OpenCode usage retained before reasoning was folded into output is folded once, the
+    # way the fresh parse now counts the messages still there.
+    if (fresh.get("opencode_revision") or 0) >= _OPENCODE_FOLDED_REVISION > (prev.get("opencode_revision") or 1):
+        for entry in whole.values():
+            _refold_session(entry)
+        for sid, messages in new_deleted.items():
+            version = fresh_by[sid].get("cliver")
+            new_deleted[sid] = {mid: _refold_message(m, version) for mid, m in messages.items()}
     if not (whole or new_deleted):
         return
     fresh["_retained"] = {k: v for k, v in (("sessions", whole), ("messages", new_deleted)) if v}
