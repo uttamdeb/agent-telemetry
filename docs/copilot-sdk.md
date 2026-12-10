@@ -15,6 +15,10 @@ attributed to Copilot, including custom endpoint models.
    (`copilot --name`, `/rename`: `user_named: true`); that name is the title, as in
    Copilot's own session list. Unnamed, Copilot stores the first prompt there, which
    isn't read. The file is in the signature, so a rename re-reads the session.
+   Its `client_name` says which program started the session: `github/cli` is the
+   terminal CLI, shown as the surface "Copilot CLI". A session an editor hosts keeps
+   that editor's name; any other client (an app built on the SDK, an ACP client)
+   stays "Copilot SDK".
 2. `<editor-data>/agentSessionData/<host-id>/session.db`: the native SDK id in
    `session_metadata.defaultChatProviderData`, title/branch metadata, and per-turn
    `turn_usage`. `turns.event_id` links each usage row to its actual SDK user event.
@@ -61,7 +65,9 @@ prove that a conversation turn has complete usage.
 SDK shutdown metrics are cumulative: they replace/enrich recorded usage, rather
 than being added to it. Stale snapshots cannot overwrite later recorded turns;
 a snapshot reporting fewer calls cannot claim complete history. Only single-day
-session totals can enter daily analytics.
+session totals can enter daily analytics. Only tokens a snapshot adds beyond the
+timed calls lack an hour (`hourly_usage`); a finished CLI run's snapshot usually
+equals its per-call receipts, and then the session carries no hourly warning.
 Multi-day totals lacking call dates appear as supplemental session-wide figures;
 they are not assigned wholesale to the shutdown day. Missing usage and unsaved
 failed calls cannot be reconstructed from prompt lengths. Recorded errors do not
@@ -100,7 +106,8 @@ SDK snapshots contain only normalized numeric/model metadata. If an auxiliary
 database disappears, already recovered turn usage survives in the durable ledger.
 Version 58 retains all existing version 53–57 entries and older archived history.
 SDK parser revision 3 reparses available SDK logs even when their file signatures
-are unchanged. Cache 61 retains existing v53–60 entries, including deleted archives;
+are unchanged; revision 4 does it again so sessions the terminal CLI started show
+"Copilot CLI" (archived entries keep "Copilot SDK"). Cache 61 retains existing v53–60 entries, including deleted archives;
 failed reparses preserve the previous entry for retry. The recorded parent cwd
 is private workspace-attribution metadata and remains excluded from peer exports.
 Explicit `subagent.started` agent IDs identify named child breakdowns. Per-agent

@@ -183,6 +183,8 @@ format is identical across forks. Note newer builds nest sessions as
   Cache **58** adds optional SDK coverage metadata and retains all v53–57 entries;
   peers 52–57 remain readable. Cache 61 retains all v53–60 entries and peers 52–60.
   SDK revision 3 backfills the private parent cwd and named, explicit agent IDs.
+  SDK revision 4 labels sessions the terminal CLI started (`workspace.yaml`
+  `client_name: github/cli`) "Copilot CLI"; other unhosted sessions stay "Copilot SDK".
   Copilot child receipts/compactions are inclusive breakdowns, not extra summary usage.
   Agent desk projects these as linked child rows and marks unavailable/partial usage.
   Parent and child compaction timing is isolated by agent ID. Never rebuild.
@@ -202,6 +204,12 @@ format is identical across forks. Note newer builds nest sessions as
   (Meta's `muse-ember-1.1` on release day) needs an entry under `provider.<id>.models` in
   `opencode.jsonc`, and without a `cost` there OpenCode logs $0. Model ids such as
   `muse-spark-1.3` reach `_canonicalize` through `_normalize_opencode`'s fallback.
+  From OpenCode 1.3.16 (anomalyco/opencode#21047) `tokens.output` is the visible reply
+  only and `tokens.reasoning` sits beside it (OpenCode bills both at the output rate);
+  before that, output included reasoning. The DB parser adds reasoning into `out` for a
+  session created under 1.3.16 or later (a V2 session with no version counts as new), so
+  `reason` stays a subset of `out`. The JSON store predates the change and is read as
+  logged. `_OPENCODE_DB_REVISION` re-reads an unchanged `opencode.db` when this changes.
 - **Gemini CLI** is deliberately not parsed — its `chats/*.jsonl` hold only session
   bookkeeping, no prompts/tokens/model.
 - **OpenClaw** (`$OPENCLAW_STATE_DIR`, default `~/.openclaw`; the former names `~/.clawdbot`

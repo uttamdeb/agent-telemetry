@@ -2517,24 +2517,31 @@ def _sdk_stat(path):
         return None
 
 
-def _copilot_cli_name(path):
-    """The name a Copilot CLI session was given (`--name` or `/rename`), from the workspace.yaml
-    beside its events.jsonl. For an unnamed session Copilot keeps the first prompt there
-    (`user_named: false`); the events already give that, so only a chosen name is taken. Only
-    the top-level `name:` line is read, as a plain or quoted scalar."""
+def _copilot_workspace(path):
+    """The top-level `key: value` lines of the workspace.yaml beside a Copilot session's
+    events.jsonl, as unparsed text. {} when there is none."""
     try:
         with open(os.path.join(os.path.dirname(path), "workspace.yaml"), encoding="utf-8") as f:
             text = f.read(65536)
     except FileNotFoundError:
-        return None
+        return {}
     except (OSError, UnicodeDecodeError) as e:
         sys.stderr.write(f"[parse:copilot] {path}: workspace.yaml unreadable: {e}\n")
-        return None
+        return {}
     fields = {}
     for line in text.splitlines():
         m = re.match(r"([a-z_]+):[ \t]*(.*)$", line)
         if m and m.group(1) not in fields:
             fields[m.group(1)] = m.group(2).strip()
+    return fields
+
+
+def _copilot_cli_name(path, fields=None):
+    """The name a Copilot CLI session was given (`--name` or `/rename`), from the workspace.yaml
+    beside its events.jsonl. For an unnamed session Copilot keeps the first prompt there
+    (`user_named: false`); the events already give that, so only a chosen name is taken. Only
+    the top-level `name:` line is read, as a plain or quoted scalar."""
+    fields = _copilot_workspace(path) if fields is None else fields
     if fields.get("user_named") != "true":
         return None
     raw = fields.get("name", "")
@@ -2615,7 +2622,7 @@ def _update_copilot_sdk(previous, path):
     workspace = os.path.join(os.path.dirname(path), "workspace.yaml")
     sig = [_sdk_stat(path)] + [[db, _sdk_stat(db), _sdk_stat(db + "-wal")] for db, _ in hosts] \
         + [["workspace.yaml", _sdk_stat(workspace)]]
-    if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == 3:
+    if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == 4:
         return previous
     lines, offset = _read_new_bytes(path, 0)
     fresh = _blank_agg("copilot", path)
@@ -2626,8 +2633,14 @@ def _update_copilot_sdk(previous, path):
     if previous and previous.get("title"):
         _set_title(fresh, previous["title"], "ai")
     parse_copilot_sdk(fresh, lines, hosts, previous)
+    workspace_fields = _copilot_workspace(path)
     # The session's current name outranks a first prompt and an older title event.
-    _set_title(fresh, _copilot_cli_name(path), "custom")
+    _set_title(fresh, _copilot_cli_name(path, workspace_fields), "custom")
+    # The terminal CLI and apps built on the SDK share one runtime and one log folder. The
+    # CLI says so in workspace.yaml; a session an editor hosts keeps that editor's name.
+    client = workspace_fields.get("client_name") or workspace_fields.get("last_client_name") or ""
+    if fresh.get("editor") == "Copilot SDK" and client.strip("'\"") == "github/cli":
+        fresh["editor"] = "Copilot CLI"
     fresh["_sig"] = sig
     _finalize_session(fresh, "copilot", path)
     fresh["sessions"][0]["id"] = sid[:8]
@@ -2723,7 +2736,7 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             continue
         seen.add(eid)
         events.append(e)
-    info = {"version": 3, "usage_status": "unavailable", "usage_sources": [],
+    info = {"version": 4, "usage_status": "unavailable", "usage_sources": [],
             "errors": 0, "aborts": 0, "missing_turns": 0, "limitations": [], "recorded_fields": []}
     agg["copilot_sdk"] = info
     agg["compactions"] = {}
@@ -3104,7 +3117,8 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             if len(dates) == 1 and terminal:
                 r = _rec(agg, next(iter(dates)), mdl)
                 # A smaller stale shutdown cannot retract later recorded turns.
-                if sum(tokens[k] for k in ("in", "out", "cr", "cc")) >= sum(r[k] for k in ("in", "out", "cr", "cc")):
+                timed = sum(r[k] for k in ("in", "out", "cr", "cc"))
+                if sum(tokens[k] for k in ("in", "out", "cr", "cc")) >= timed:
                     r.update(tokens)
                     r.setdefault("exact", {}).update(tokens)
                     fields = {"in", "out"}
@@ -3121,7 +3135,10 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
                     premium = _sdk_number(req.get("cost"))
                     if premium is not None: r["prem"] = premium
                     info["usage_sources"].append("shutdown")
-                    info["limitations"].append("hourly_usage")
+                    # Only tokens the summary adds beyond the timed calls lack an hour. A finished
+                    # CLI run's summary usually equals its calls, and then nothing is missing.
+                    if sum(tokens[k] for k in ("in", "out", "cr", "cc")) > timed:
+                        info["limitations"].append("hourly_usage")
         if shutdown_fields:
             fields = set.intersection(*shutdown_fields)
             models = {key.split("\t", 1)[1] for key in agg["records"]}
@@ -4054,6 +4071,25 @@ def parse_opencode(agg, session_dir, msg_files):
 # ===========================================================================
 # OPENCODE SQLite database (current opencode stores messages in opencode.db)
 # ===========================================================================
+# OpenCode 1.3.16 (2026-04, anomalyco/opencode#21047) stopped logging reasoning inside
+# `tokens.output`: output became the visible reply only, `tokens.reasoning` sits beside it and
+# OpenCode bills the two together at the output rate. Earlier versions, and the JSON message
+# store they used, logged output with reasoning inside. Here `reason` is always part of `out`,
+# so a message from a newer session adds the two. The version is the one the session was
+# created under; a migrated V2 session keeps it.
+_OPENCODE_REASONING_APART = (1, 3, 16)
+# Bumped when the DB parser counts the same messages differently, so an unchanged
+# opencode.db is read once more.
+_OPENCODE_DB_REVISION = 2
+
+
+def _opencode_reasoning_apart(version, v2=False):
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", version or "")
+    if not m:
+        return v2
+    return tuple(int(x) for x in m.groups()) >= _OPENCODE_REASONING_APART
+
+
 def parse_opencode_db(agg, db_path):
     """Parse the current opencode SQLite database. One DB holds many sessions,
     messages and parts; we aggregate tokens per day/model and return a session
@@ -4204,6 +4240,8 @@ def parse_opencode_db(agg, db_path):
             inp = int(t.get("input", 0) or 0)
             out = int(t.get("output", 0) or 0)
             reason = int(t.get("reasoning", 0) or 0)
+            if reason > 0 and _opencode_reasoning_apart((meta or {}).get("version"), bool(is_v2)):
+                out += reason
             cr = int(cache.get("read", 0) or 0)
             cw = int(cache.get("write", 0) or 0)
             cost = float(o.get("cost") or 0.0)
@@ -5697,11 +5735,13 @@ def update_file(agg, source, path, editor_hint, proj_map):
             wal_size = os.path.getsize(wal) if os.path.exists(wal) else 0
             wal_mtime = os.path.getmtime(wal) if os.path.exists(wal) else 0
             sig = [size, mtime, wal_size, wal_mtime]
-            if agg and agg.get("_sig") == sig and "opencode_schema" in agg and "_store_detail" in agg:
+            if (agg and agg.get("_sig") == sig and "opencode_schema" in agg and "_store_detail" in agg
+                    and agg.get("opencode_revision") == _OPENCODE_DB_REVISION):
                 return agg
             fresh = _blank_agg(source, path)
             fresh["editor"] = editor_hint
             fresh["size"] = size + wal_size
+            fresh["opencode_revision"] = _OPENCODE_DB_REVISION
             parse_opencode_db(fresh, path)
             fresh["_sig"] = sig
             fresh["mtime"] = max(mtime, wal_mtime)

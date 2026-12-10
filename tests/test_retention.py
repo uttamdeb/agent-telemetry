@@ -81,9 +81,10 @@ class OpenCodeRetentionTests(RetentionBase):
                         "time_created INTEGER, data TEXT, type TEXT, seq INTEGER)")
 
     def session(self, sid, created=STAMP):
+        # Created under OpenCode 1.3.0, whose output includes reasoning: a turn is 135 tokens.
         self.db.execute("INSERT INTO session_v2 VALUES (?,?,?,?,?,?,?,?,?,?)",
                         (sid, "/mock/" + sid, "Title " + sid, "build",
-                         '{"id":"glm-5.3","providerID":"fixture"}', "fixture", None,
+                         '{"id":"glm-5.3","providerID":"fixture"}', "1.3.0", None,
                          created, created + 60000, None))
 
     def message(self, sid, number, role, created=None, tokens=None):

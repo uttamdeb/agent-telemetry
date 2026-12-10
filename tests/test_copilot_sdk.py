@@ -102,10 +102,41 @@ class CopilotSDKTests(unittest.TestCase):
         # Once marked, an unchanged session is not read again.
         self.assertIs(self.parse(again, write=False), again)
 
-    def workspace(self, name, user_named=True):
+    def workspace(self, name, user_named=True, client="github/cli"):
         (self.path.parent / "workspace.yaml").write_text(
-            f"id: {self.SID}\ncwd: /tmp/review/pr125\nclient_name: github/cli\nname: {name}\n"
+            f"id: {self.SID}\ncwd: /tmp/review/pr125\nclient_name: {client}\nname: {name}\n"
             f"user_named: {'true' if user_named else 'false'}\nsummary_count: 0\n", encoding="utf-8")
+
+    def test_a_session_the_terminal_cli_started_is_on_the_copilot_cli_surface(self):
+        # 2026-12-10: `copilot -p` sessions in a terminal were listed under the surface "Copilot SDK",
+        # which the CLI shares a runtime with. workspace.yaml names the client that started each one.
+        self.turn(1)
+        self.events.append(self.receipt("call1", 2))
+        self.workspace("rv123-a")
+        agg = self.parse()
+        self.assertEqual((agg["editor"], P._ide_of("copilot", agg, "Copilot SDK")), ("Copilot CLI", "Copilot CLI"))
+        self.assertEqual(agg["sessions"][0]["editor"], "Copilot CLI")
+        # Read under revision 3, the same session said "Copilot SDK": it is read once more.
+        old = copy.deepcopy(agg)
+        old["copilot_sdk"]["version"] = 3
+        old["editor"] = old["sessions"][0]["editor"] = "Copilot SDK"
+        again = self.parse(old, write=False)
+        self.assertEqual(again["editor"], "Copilot CLI")
+        self.assertEqual(again["totals"], agg["totals"])
+        # Another client (an app on the SDK, an ACP client) and a missing file keep "Copilot SDK".
+        for client in ("github/acp", "my-sdk-app"):
+            with self.subTest(client=client):
+                self.workspace("rv123-a", client=client)
+                self.assertEqual(self.parse()["editor"], "Copilot SDK")
+        (self.path.parent / "workspace.yaml").unlink()
+        self.assertEqual(self.parse()["editor"], "Copilot SDK")
+
+    def test_a_cli_session_an_editor_hosts_keeps_the_editors_name(self):
+        self.turn(1)
+        con = self.store()
+        self.usage(con, 1)
+        self.workspace("Greeting")
+        self.assertEqual(self.parse()["editor"], "VS Code")
 
     def test_a_copilot_cli_session_shows_the_name_it_was_given(self):
         # 2026-12-10: review sessions started with `copilot --name rv123-b -p "You are a senior Python
@@ -317,6 +348,26 @@ class CopilotSDKTests(unittest.TestCase):
         agg = self.parse()
         self.assertEqual([agg["totals"][k] for k in ("in", "out", "cr", "reason")], [90, 20, 10, 5])
         self.assertEqual(agg["sessions"][0]["reason"], 5)
+
+    def test_a_shutdown_summary_equal_to_the_timed_calls_leaves_hours_complete(self):
+        # 2026-12-10: every finished `copilot -p` run carried the warning "hourly token distribution
+        # is incomplete", because its shutdown summary replaced the per-call receipts. In 69 of 74
+        # real sessions the summary equalled the receipts, so every token already had its hour.
+        self.turn(1)
+        self.events.append(self.receipt("call1", 2))
+        self.turn(2, 3)
+        self.events.append(self.receipt("call2", 4))
+        summary = {self.MODEL: {"requests": {"count": 2}, "usage": {"inputTokens": 200, "outputTokens": 40}}}
+        self.events.append(self.event("session.shutdown", "shutdown", 6, {"modelMetrics": summary}))
+        agg = self.parse()
+        self.assertEqual(agg["copilot_sdk"]["usage_status"], "recorded")
+        self.assertNotIn("hourly_usage", agg["copilot_sdk"]["limitations"])
+        self.assertEqual(sum(h["tokens"] for h in agg["hourly"].values()), 240)
+        # A summary larger than the calls holds tokens with no hour of their own.
+        summary[self.MODEL]["usage"]["inputTokens"] = 260
+        agg = self.parse()
+        self.assertEqual(agg["totals"]["in"], 260)
+        self.assertIn("hourly_usage", agg["copilot_sdk"]["limitations"])
 
     def test_shutdown_before_resumed_turn_does_not_overwrite_later_usage(self):
         self.turn(1)
@@ -654,7 +705,7 @@ class CopilotSDKTests(unittest.TestCase):
         agg["copilot_sdk"]["version"] = 1
         newer = self.parse(agg, write=False)
         self.assertIsNot(newer, agg)
-        self.assertEqual(newer["copilot_sdk"]["version"], 3)
+        self.assertEqual(newer["copilot_sdk"]["version"], 4)
         saved = copy.deepcopy(newer)
         self.events.append(self.receipt("broken", 3, inp=-1))
         with self.assertRaises(ValueError): self.parse(newer)
