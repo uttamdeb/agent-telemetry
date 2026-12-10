@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.9 (pre-release)
+
+- The bundled AgentTelemetry 2.3.9 backend, which reports version 2.3.9. The editor itself is unchanged: this release's changes are in the Mac and Windows apps (one-click updates, Windows Setup closing the app first) and the first-launch guide.
+
 ## 2.3.8 (pre-release)
 
 - The bundled AgentTelemetry 2.3.8 backend: Copilot CLI sessions show as "Copilot CLI" under the names Copilot gives them, finished Copilot runs lose a false warning, and OpenCode reasoning counts inside output again.
