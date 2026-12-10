@@ -2517,24 +2517,31 @@ def _sdk_stat(path):
         return None
 
 
-def _copilot_cli_name(path):
-    """The name a Copilot CLI session was given (`--name` or `/rename`), from the workspace.yaml
-    beside its events.jsonl. For an unnamed session Copilot keeps the first prompt there
-    (`user_named: false`); the events already give that, so only a chosen name is taken. Only
-    the top-level `name:` line is read, as a plain or quoted scalar."""
+def _copilot_workspace(path):
+    """The top-level `key: value` lines of the workspace.yaml beside a Copilot session's
+    events.jsonl, as unparsed text. {} when there is none."""
     try:
         with open(os.path.join(os.path.dirname(path), "workspace.yaml"), encoding="utf-8") as f:
             text = f.read(65536)
     except FileNotFoundError:
-        return None
+        return {}
     except (OSError, UnicodeDecodeError) as e:
         sys.stderr.write(f"[parse:copilot] {path}: workspace.yaml unreadable: {e}\n")
-        return None
+        return {}
     fields = {}
     for line in text.splitlines():
         m = re.match(r"([a-z_]+):[ \t]*(.*)$", line)
         if m and m.group(1) not in fields:
             fields[m.group(1)] = m.group(2).strip()
+    return fields
+
+
+def _copilot_cli_name(path, fields=None):
+    """The name a Copilot CLI session was given (`--name` or `/rename`), from the workspace.yaml
+    beside its events.jsonl. For an unnamed session Copilot keeps the first prompt there
+    (`user_named: false`); the events already give that, so only a chosen name is taken. Only
+    the top-level `name:` line is read, as a plain or quoted scalar."""
+    fields = _copilot_workspace(path) if fields is None else fields
     if fields.get("user_named") != "true":
         return None
     raw = fields.get("name", "")
@@ -2615,7 +2622,7 @@ def _update_copilot_sdk(previous, path):
     workspace = os.path.join(os.path.dirname(path), "workspace.yaml")
     sig = [_sdk_stat(path)] + [[db, _sdk_stat(db), _sdk_stat(db + "-wal")] for db, _ in hosts] \
         + [["workspace.yaml", _sdk_stat(workspace)]]
-    if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == 3:
+    if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == 4:
         return previous
     lines, offset = _read_new_bytes(path, 0)
     fresh = _blank_agg("copilot", path)
@@ -2626,8 +2633,14 @@ def _update_copilot_sdk(previous, path):
     if previous and previous.get("title"):
         _set_title(fresh, previous["title"], "ai")
     parse_copilot_sdk(fresh, lines, hosts, previous)
+    workspace_fields = _copilot_workspace(path)
     # The session's current name outranks a first prompt and an older title event.
-    _set_title(fresh, _copilot_cli_name(path), "custom")
+    _set_title(fresh, _copilot_cli_name(path, workspace_fields), "custom")
+    # The terminal CLI and apps built on the SDK share one runtime and one log folder. The
+    # CLI says so in workspace.yaml; a session an editor hosts keeps that editor's name.
+    client = workspace_fields.get("client_name") or workspace_fields.get("last_client_name") or ""
+    if fresh.get("editor") == "Copilot SDK" and client.strip("'\"") == "github/cli":
+        fresh["editor"] = "Copilot CLI"
     fresh["_sig"] = sig
     _finalize_session(fresh, "copilot", path)
     fresh["sessions"][0]["id"] = sid[:8]
@@ -2723,7 +2736,7 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             continue
         seen.add(eid)
         events.append(e)
-    info = {"version": 3, "usage_status": "unavailable", "usage_sources": [],
+    info = {"version": 4, "usage_status": "unavailable", "usage_sources": [],
             "errors": 0, "aborts": 0, "missing_turns": 0, "limitations": [], "recorded_fields": []}
     agg["copilot_sdk"] = info
     agg["compactions"] = {}

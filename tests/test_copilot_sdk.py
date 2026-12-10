@@ -102,10 +102,41 @@ class CopilotSDKTests(unittest.TestCase):
         # Once marked, an unchanged session is not read again.
         self.assertIs(self.parse(again, write=False), again)
 
-    def workspace(self, name, user_named=True):
+    def workspace(self, name, user_named=True, client="github/cli"):
         (self.path.parent / "workspace.yaml").write_text(
-            f"id: {self.SID}\ncwd: /tmp/review/pr125\nclient_name: github/cli\nname: {name}\n"
+            f"id: {self.SID}\ncwd: /tmp/review/pr125\nclient_name: {client}\nname: {name}\n"
             f"user_named: {'true' if user_named else 'false'}\nsummary_count: 0\n", encoding="utf-8")
+
+    def test_a_session_the_terminal_cli_started_is_on_the_copilot_cli_surface(self):
+        # 2026-12-10: `copilot -p` sessions in a terminal were listed under the surface "Copilot SDK",
+        # which the CLI shares a runtime with. workspace.yaml names the client that started each one.
+        self.turn(1)
+        self.events.append(self.receipt("call1", 2))
+        self.workspace("rv123-a")
+        agg = self.parse()
+        self.assertEqual((agg["editor"], P._ide_of("copilot", agg, "Copilot SDK")), ("Copilot CLI", "Copilot CLI"))
+        self.assertEqual(agg["sessions"][0]["editor"], "Copilot CLI")
+        # Read under revision 3, the same session said "Copilot SDK": it is read once more.
+        old = copy.deepcopy(agg)
+        old["copilot_sdk"]["version"] = 3
+        old["editor"] = old["sessions"][0]["editor"] = "Copilot SDK"
+        again = self.parse(old, write=False)
+        self.assertEqual(again["editor"], "Copilot CLI")
+        self.assertEqual(again["totals"], agg["totals"])
+        # Another client (an app on the SDK, an ACP client) and a missing file keep "Copilot SDK".
+        for client in ("github/acp", "my-sdk-app"):
+            with self.subTest(client=client):
+                self.workspace("rv123-a", client=client)
+                self.assertEqual(self.parse()["editor"], "Copilot SDK")
+        (self.path.parent / "workspace.yaml").unlink()
+        self.assertEqual(self.parse()["editor"], "Copilot SDK")
+
+    def test_a_cli_session_an_editor_hosts_keeps_the_editors_name(self):
+        self.turn(1)
+        con = self.store()
+        self.usage(con, 1)
+        self.workspace("Greeting")
+        self.assertEqual(self.parse()["editor"], "VS Code")
 
     def test_a_copilot_cli_session_shows_the_name_it_was_given(self):
         # 2026-12-10: review sessions started with `copilot --name rv123-b -p "You are a senior Python
@@ -654,7 +685,7 @@ class CopilotSDKTests(unittest.TestCase):
         agg["copilot_sdk"]["version"] = 1
         newer = self.parse(agg, write=False)
         self.assertIsNot(newer, agg)
-        self.assertEqual(newer["copilot_sdk"]["version"], 3)
+        self.assertEqual(newer["copilot_sdk"]["version"], 4)
         saved = copy.deepcopy(newer)
         self.events.append(self.receipt("broken", 3, inp=-1))
         with self.assertRaises(ValueError): self.parse(newer)

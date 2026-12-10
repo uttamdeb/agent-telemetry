@@ -15,6 +15,10 @@ attributed to Copilot, including custom endpoint models.
    (`copilot --name`, `/rename`: `user_named: true`); that name is the title, as in
    Copilot's own session list. Unnamed, Copilot stores the first prompt there, which
    isn't read. The file is in the signature, so a rename re-reads the session.
+   Its `client_name` says which program started the session: `github/cli` is the
+   terminal CLI, shown as the surface "Copilot CLI". A session an editor hosts keeps
+   that editor's name; any other client (an app built on the SDK, an ACP client)
+   stays "Copilot SDK".
 2. `<editor-data>/agentSessionData/<host-id>/session.db`: the native SDK id in
    `session_metadata.defaultChatProviderData`, title/branch metadata, and per-turn
    `turn_usage`. `turns.event_id` links each usage row to its actual SDK user event.
@@ -100,7 +104,8 @@ SDK snapshots contain only normalized numeric/model metadata. If an auxiliary
 database disappears, already recovered turn usage survives in the durable ledger.
 Version 58 retains all existing version 53–57 entries and older archived history.
 SDK parser revision 3 reparses available SDK logs even when their file signatures
-are unchanged. Cache 61 retains existing v53–60 entries, including deleted archives;
+are unchanged; revision 4 does it again so sessions the terminal CLI started show
+"Copilot CLI" (archived entries keep "Copilot SDK"). Cache 61 retains existing v53–60 entries, including deleted archives;
 failed reparses preserve the previous entry for retry. The recorded parent cwd
 is private workspace-attribution metadata and remains excluded from peer exports.
 Explicit `subagent.started` agent IDs identify named child breakdowns. Per-agent
