@@ -349,6 +349,26 @@ class CopilotSDKTests(unittest.TestCase):
         self.assertEqual([agg["totals"][k] for k in ("in", "out", "cr", "reason")], [90, 20, 10, 5])
         self.assertEqual(agg["sessions"][0]["reason"], 5)
 
+    def test_a_shutdown_summary_equal_to_the_timed_calls_leaves_hours_complete(self):
+        # 2026-12-10: every finished `copilot -p` run carried the warning "hourly token distribution
+        # is incomplete", because its shutdown summary replaced the per-call receipts. In 69 of 74
+        # real sessions the summary equalled the receipts, so every token already had its hour.
+        self.turn(1)
+        self.events.append(self.receipt("call1", 2))
+        self.turn(2, 3)
+        self.events.append(self.receipt("call2", 4))
+        summary = {self.MODEL: {"requests": {"count": 2}, "usage": {"inputTokens": 200, "outputTokens": 40}}}
+        self.events.append(self.event("session.shutdown", "shutdown", 6, {"modelMetrics": summary}))
+        agg = self.parse()
+        self.assertEqual(agg["copilot_sdk"]["usage_status"], "recorded")
+        self.assertNotIn("hourly_usage", agg["copilot_sdk"]["limitations"])
+        self.assertEqual(sum(h["tokens"] for h in agg["hourly"].values()), 240)
+        # A summary larger than the calls holds tokens with no hour of their own.
+        summary[self.MODEL]["usage"]["inputTokens"] = 260
+        agg = self.parse()
+        self.assertEqual(agg["totals"]["in"], 260)
+        self.assertIn("hourly_usage", agg["copilot_sdk"]["limitations"])
+
     def test_shutdown_before_resumed_turn_does_not_overwrite_later_usage(self):
         self.turn(1)
         self.events.append(self.event("session.shutdown", "old-shutdown", 3, {"modelMetrics": {

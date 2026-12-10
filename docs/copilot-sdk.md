@@ -65,7 +65,9 @@ prove that a conversation turn has complete usage.
 SDK shutdown metrics are cumulative: they replace/enrich recorded usage, rather
 than being added to it. Stale snapshots cannot overwrite later recorded turns;
 a snapshot reporting fewer calls cannot claim complete history. Only single-day
-session totals can enter daily analytics.
+session totals can enter daily analytics. Only tokens a snapshot adds beyond the
+timed calls lack an hour (`hourly_usage`); a finished CLI run's snapshot usually
+equals its per-call receipts, and then the session carries no hourly warning.
 Multi-day totals lacking call dates appear as supplemental session-wide figures;
 they are not assigned wholesale to the shutdown day. Missing usage and unsaved
 failed calls cannot be reconstructed from prompt lengths. Recorded errors do not

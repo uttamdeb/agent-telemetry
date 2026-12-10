@@ -3117,7 +3117,8 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             if len(dates) == 1 and terminal:
                 r = _rec(agg, next(iter(dates)), mdl)
                 # A smaller stale shutdown cannot retract later recorded turns.
-                if sum(tokens[k] for k in ("in", "out", "cr", "cc")) >= sum(r[k] for k in ("in", "out", "cr", "cc")):
+                timed = sum(r[k] for k in ("in", "out", "cr", "cc"))
+                if sum(tokens[k] for k in ("in", "out", "cr", "cc")) >= timed:
                     r.update(tokens)
                     r.setdefault("exact", {}).update(tokens)
                     fields = {"in", "out"}
@@ -3134,7 +3135,10 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
                     premium = _sdk_number(req.get("cost"))
                     if premium is not None: r["prem"] = premium
                     info["usage_sources"].append("shutdown")
-                    info["limitations"].append("hourly_usage")
+                    # Only tokens the summary adds beyond the timed calls lack an hour. A finished
+                    # CLI run's summary usually equals its calls, and then nothing is missing.
+                    if sum(tokens[k] for k in ("in", "out", "cr", "cc")) > timed:
+                        info["limitations"].append("hourly_usage")
         if shutdown_fields:
             fields = set.intersection(*shutdown_fields)
             models = {key.split("\t", 1)[1] for key in agg["records"]}
