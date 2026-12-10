@@ -47,7 +47,7 @@ class PackageTests(unittest.TestCase):
         bare_names = (
             "parser", "antigravity", "cursor_data", "native", "session_names", "accounts", "local_servers",
             "local_servers_windows", "ledger_backups", "diagnostics", "session_timeline",
-            "release_notes", "native_activity", "replay",
+            "release_notes", "app_update", "native_activity", "replay",
         )
         bare_before = {name: sys.modules.get(name) for name in bare_names}
 

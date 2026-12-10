@@ -108,7 +108,9 @@ unit tests on 3.15 too). Its `python315._pth` (named for the version, or it is i
 folder BEFORE `python315.zip`: a
 `._pth` stops Python adding the script's folder, and with the stdlib first `import antigravity` found
 the stdlib's xkcd module (it opens a browser), so the backend could not start. Keep it first, and keep
-`antigravity` the only top-level module named like a stdlib one (`test_release_packaging.py`). `windows/installer/register_install.py` registers app
+`antigravity` the only top-level module named like a stdlib one (`test_release_packaging.py`). One-click updates from the dashboard run the downloaded installer silently with
+`/RELAUNCH=1` after the tray quits (`windows/self_update.py`; see
+[dashboard.md](dashboard.md#version-and-self-update)). `windows/installer/register_install.py` registers app
 controls, preserves an existing owned login opt-in, and guards installation/uninstall
 against a live or closing client; it never deletes the ledger or preferences. The tray starts the
 backend with the version `build.py` wrote into `BUILD-INFO.json` (`build_version()` in

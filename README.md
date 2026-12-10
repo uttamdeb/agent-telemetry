@@ -41,8 +41,8 @@ Choose the installer for your platform from the release's **Assets** section.
 
 **Python is bundled — no terminal setup needed.** macOS: open the DMG, drag the app to
 Applications and open it. Windows: run the installer and open AgentTelemetry from Start.
-Open at Login is optional. Quit the app and wait for saving before installing an update;
-upgrades and uninstall preserve telemetry history.
+Open at Login is optional. Later updates install from the dashboard's **Update to vX** button;
+a manually downloaded installer works too. Upgrades and uninstall preserve telemetry history.
 
 If you have archived history in a source checkout, leave **Open AgentTelemetry**
 unchecked in Windows setup, open the app manually and **Import existing data** before
@@ -501,8 +501,10 @@ asks GitHub for the latest stable release and its tagged notes only when you cli
 already cached on this machine can be shown offline. A first open records the current version
 as the baseline. Later upgrades can show their notes once, after which the display is
 acknowledged. *Update* fast-forwards a source checkout and restarts the server; it refuses
-local edits and commits that aren't upstream. Packaged apps link to the official release for
-manual installation. See [release notes behavior](docs/release-notes.md).
+local edits and commits that aren't upstream. In the packaged macOS and Windows apps, *Update to vX*
+downloads the offered release from GitHub, checks its SHA-256, and the app installs it and opens
+again; the official release page stays linked for a manual install. See
+[release notes behavior](docs/release-notes.md).
 
 ---
 

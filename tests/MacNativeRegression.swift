@@ -432,6 +432,58 @@ struct MacNativeRegression {
         native.finish()
         print("PASS closing native app retains a live heartbeat while its owned backend saves")
 
+        // One-click updates: the app takes only its own, well-formed request, once, and checks the image's version.
+        precondition(SelfUpdate.isTag("v2.3.9") && SelfUpdate.isTag("v2.3.9-beta.1") && !SelfUpdate.isTag("2.3.9")
+            && !SelfUpdate.isTag("v2.3.9-beta.0") && !SelfUpdate.isTag("v2.3.9-rc.1") && !SelfUpdate.isTag("v2.3.9/../x"))
+        precondition(SelfUpdate.versionMatches(build: "v2.3.9-beta.1", short: "2.3.9", tag: "v2.3.9-beta.1")
+            && SelfUpdate.versionMatches(build: "v2.3.9-beta.1-3-g0bb26d6", short: "2.3.9", tag: "v2.3.9-beta.1")
+            && SelfUpdate.versionMatches(build: "v2.4.0", short: "2.4.0", tag: "v2.4.0")
+            && !SelfUpdate.versionMatches(build: "v2.3.9-beta.10", short: "2.3.9", tag: "v2.3.9-beta.1")
+            && !SelfUpdate.versionMatches(build: "v2.3.9-beta.1-dirty", short: "2.3.9", tag: "v2.3.9-beta.1")
+            && !SelfUpdate.versionMatches(build: "v2.3.9-beta.1", short: "2.3.8", tag: "v2.3.9-beta.1")
+            && !SelfUpdate.versionMatches(build: "v2.3.9-beta.1", short: "2.3.9", tag: "v2.3.9")
+            && !SelfUpdate.versionMatches(build: nil, short: "2.3.9", tag: "v2.3.9"),
+            "An image of another version would have been installed")
+        let abc = controls.appendingPathComponent("abc.bin")
+        try Data("abc".utf8).write(to: abc)
+        precondition(SelfUpdate.sha256(of: abc) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        let updates = controls.appendingPathComponent("updates", isDirectory: true)
+        let sum = String(repeating: "a", count: 64)
+        let image = updates.appendingPathComponent("AgentTelemetry-2.3.9-beta.1-macos-arm64.dmg").path
+        precondition(SelfUpdate.request(from: ["path": image, "sha256": sum, "tag": "v2.3.9-beta.1"], updates: updates)
+            == SelfUpdate.Request(image: URL(fileURLWithPath: image), sha256: sum, tag: "v2.3.9-beta.1"))
+        for bad: [String: Any] in [
+            ["path": image, "sha256": sum, "tag": "v2.3.9"],                                   // another version's file
+            ["path": "/tmp/AgentTelemetry-2.3.9-beta.1-macos-arm64.dmg", "sha256": sum, "tag": "v2.3.9-beta.1"],
+            ["path": updates.appendingPathComponent("../AgentTelemetry-2.3.9-beta.1-macos-arm64.dmg").path,
+             "sha256": sum, "tag": "v2.3.9-beta.1"],
+            ["path": updates.appendingPathComponent("evil.dmg").path, "sha256": sum, "tag": "v2.3.9-beta.1"],
+            ["path": image, "sha256": String(repeating: "A", count: 64), "tag": "v2.3.9-beta.1"],
+            ["path": image, "sha256": sum],
+        ] {
+            precondition(SelfUpdate.request(from: bad, updates: updates) == nil, "A malformed update request was taken")
+        }
+        precondition(SelfUpdate.swapScript.contains("open \"$target\" --args --resume-monitoring"))
+        let updateControl = NativeControl(root: controls, generation: "update-fixture")
+        let requestURL = controls.appendingPathComponent("native-update.json")
+        try JSONSerialization.data(withJSONObject: ["generation": "other", "path": image, "sha256": sum,
+                                                    "tag": "v2.3.9-beta.1"]).write(to: requestURL)
+        precondition(updateControl.takeUpdateRequest("update-fixture") == nil
+            && FileManager.default.fileExists(atPath: requestURL.path), "Another generation's update was taken")
+        try JSONSerialization.data(withJSONObject: ["generation": "update-fixture", "path": image, "sha256": sum,
+                                                    "tag": "v2.3.9-beta.1"]).write(to: requestURL)
+        precondition(updateControl.takeUpdateRequest("update-fixture")?.tag == "v2.3.9-beta.1"
+            && !FileManager.default.fileExists(atPath: requestURL.path)
+            && updateControl.takeUpdateRequest("update-fixture") == nil, "The update request was not taken once")
+        try JSONSerialization.data(withJSONObject: ["generation": "update-fixture", "path": "/etc/hosts",
+                                                    "sha256": sum, "tag": "v2.3.9-beta.1"]).write(to: requestURL)
+        precondition(updateControl.takeUpdateRequest("update-fixture") == nil)
+        let report = try JSONSerialization.jsonObject(with: Data(contentsOf: controls.appendingPathComponent(
+            "native-update-status.json"))) as! [String: Any]
+        precondition(report["state"] as? String == "failed" && report["generation"] as? String == "update-fixture"
+            && (report["error"] as? String)?.contains("/") == false, "A refused update was not reported")
+        print("PASS one-click updates take only this app's checked request, once, and check the image's version")
+
         var latestURL: URL?
         let host = NSHostingView(rootView: DashboardWebView(url: base,
                                                             onNavigate: { latestURL = $0 }))
