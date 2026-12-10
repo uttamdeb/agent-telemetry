@@ -221,6 +221,27 @@ class CopilotSDKTests(unittest.TestCase):
                         self.event("session.context_changed", "child-move", 5, {"cwd": "/private/child"}, agentId="child")]
         self.assertEqual(self.parse(newer)["cwd"], "/fixtures/other")
 
+    def test_vscode_scratch_chat_folder_names_no_project(self):
+        # VS Code's agent host runs a chat with no folder open in ~/.copilot/chats/<chat id>.
+        chat = "1bfd7804-6053-4eb9-8b56-69cfd84726ce"
+        for cwd in (f"/Users/fixture/.copilot/chats/{chat}", rf"C:\Users\fixture\.copilot\chats\{chat}"):
+            with self.subTest(cwd=cwd):
+                self.events[0]["data"]["context"]["cwd"] = cwd
+                self.events[1:] = []
+                self.turn(1)
+                agg = self.parse()
+                self.assertEqual(agg["project"], "(no folder)")
+                self.assertEqual(agg["sessions"][0]["project"], "(no folder)")
+                self.assertEqual(agg["cwd"], cwd)
+        self.events.append(self.event("session.context_changed", "open", 4, {"cwd": "/fixtures/demo"}))
+        self.assertEqual(self.parse()["project"], "demo")
+        self.events.append(self.event("session.context_changed", "close", 5,
+                                      {"cwd": f"/Users/fixture/.copilot/chats/{chat}"}))
+        self.assertEqual(self.parse()["project"], "(no folder)")
+        # A folder that merely sits under .copilot keeps its own name.
+        self.assertEqual(P._sdk_project("/Users/fixture/.copilot/skills/demo"), "demo")
+        self.assertEqual(P._sdk_project("/Users/fixture/chats/demo"), "demo")
+
     def test_three_named_sdk_children_are_breakdowns_not_extra_usage(self):
         self.turn(1)
         for i in range(3):
@@ -727,7 +748,7 @@ class CopilotSDKTests(unittest.TestCase):
         agg["copilot_sdk"]["version"] = 1
         newer = self.parse(agg, write=False)
         self.assertIsNot(newer, agg)
-        self.assertEqual(newer["copilot_sdk"]["version"], 4)
+        self.assertEqual(newer["copilot_sdk"]["version"], P.SDK_AGG_VERSION)
         saved = copy.deepcopy(newer)
         self.events.append(self.receipt("broken", 3, inp=-1))
         with self.assertRaises(ValueError): self.parse(newer)

@@ -2593,6 +2593,19 @@ def _copilot_sdk_hosts():
     return found
 
 
+# Bumped whenever a Copilot SDK aggregate must be read again: 5 names VS Code's scratch chats.
+SDK_AGG_VERSION = 5
+
+
+def _sdk_project(cwd):
+    """VS Code's agent host runs a chat with no folder open in ~/.copilot/chats/<chat id>,
+    a scratch folder of its own; that names no project, so it reads as one with no folder."""
+    parts = [p for p in re.split(r"[/\\]", cwd) if p] if isinstance(cwd, str) else []
+    if len(parts) >= 3 and parts[-3] == ".copilot" and parts[-2] == "chats":
+        return "(no folder)"
+    return _leaf(cwd)
+
+
 def _sdk_model(raw):
     # Cloudflare/custom endpoint namespaces are not a model's display identity.
     return _normalize_opencode(raw.split("/")[-1], "") if isinstance(raw, str) else "Unknown"
@@ -2622,7 +2635,7 @@ def _update_copilot_sdk(previous, path):
     workspace = os.path.join(os.path.dirname(path), "workspace.yaml")
     sig = [_sdk_stat(path)] + [[db, _sdk_stat(db), _sdk_stat(db + "-wal")] for db, _ in hosts] \
         + [["workspace.yaml", _sdk_stat(workspace)]]
-    if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == 4:
+    if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == SDK_AGG_VERSION:
         return previous
     lines, offset = _read_new_bytes(path, 0)
     fresh = _blank_agg("copilot", path)
@@ -2738,7 +2751,7 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             continue
         seen.add(eid)
         events.append(e)
-    info = {"version": 4, "usage_status": "unavailable", "usage_sources": [],
+    info = {"version": SDK_AGG_VERSION, "usage_status": "unavailable", "usage_sources": [],
             "errors": 0, "aborts": 0, "missing_turns": 0, "limitations": [], "recorded_fields": []}
     agg["copilot_sdk"] = info
     agg["compactions"] = {}
@@ -2761,7 +2774,7 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
                 raise ValueError("SDK session identity does not match its directory")
             context = d.get("context") or {}
             agg["cwd"] = context.get("cwd") if isinstance(context.get("cwd"), str) else None
-            agg["project"] = _leaf(context.get("cwd")) or "(no folder)"
+            agg["project"] = _sdk_project(context.get("cwd")) or "(no folder)"
             agg["cliver"] = d.get("copilotVersion")
             current_model = _sdk_model(d.get("selectedModel"))
             started = dt
@@ -2772,7 +2785,7 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             _set_title(agg, d.get("title"), "custom")
         elif t == "session.context_changed" and not child:
             if isinstance(d.get("cwd"), str): agg["cwd"] = d["cwd"]
-            agg["project"] = _leaf(d.get("cwd")) or agg["project"]
+            agg["project"] = _sdk_project(d.get("cwd")) or agg["project"]
             agg["branch"] = d.get("branch") or agg.get("branch")
         elif t == "user.message" and not child:
             content = d.get("content")
