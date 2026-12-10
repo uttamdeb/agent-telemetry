@@ -44,7 +44,9 @@ file before changing that area, and put what you learn there, not here.
     `toolLabel()` for identity throughout filters, badges, bars, legends and tables;
     retain chart swatches and the existing series colors. Brand marks are local assets
     with documented sources; never fetch icons remotely at runtime. Icon-only references
-    carry the full tool name/provider as an accessible label and tooltip.
+    carry the full tool name/provider as an accessible label and tooltip. A model's name
+    carries its maker's mark (`modelIcon()`, `modelMaker()`) beside its swatch, never in
+    place of the tool's; a model whose maker isn't known gets no mark.
     OpenCode's display name is `OpenCode`; its source id, paths and asset names
     remain `opencode` for compatibility with existing ledgers and saved filters.
 11. **"AgentTelemetry Pulsar" is `parser.py`'s user-facing name, nothing more.** The brand
@@ -93,7 +95,7 @@ on Linux, macOS and Windows. For UI changes, sweep every tab in headless Chrome 
 | `cursor_data.py` | Bounded read-only Cursor metadata and conversation-event projection; no raw content retained. |
 | `antigravity.py` | Read-only Antigravity SQLite conversation snapshot and bounded safe event reader; parser integration routes the same records to every client. |
 | `static/core.js` | `SRC`/`ORDER`, state `S`, formatting, date ranges, filtering. |
-| `static/tool-icons/` | Bundled tool/provider SVG marks, pinned sources and licenses. |
+| `static/tool-icons/` | Bundled tool and model-maker SVG marks, pinned sources and licenses. |
 | `session_names.py` | Warning previews, private title backups and verified original-tool renames. |
 | `accounts.py` | Private account observations, optional read-only CLI account queries and Claude status-line capture. |
 | `replay.py` | Replay 2026's facts: project identity, token coverage, chapters, the opt-in GitHub check, saving into Downloads. Drawing and export are in `static/replay*.js`. |

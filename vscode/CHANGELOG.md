@@ -2,7 +2,7 @@
 
 ## 2.3.9 (pre-release)
 
-- The bundled AgentTelemetry 2.3.9 backend, which reports version 2.3.9. A Copilot chat in VS Code with no folder open now reads as "(no folder)" instead of a project named after the chat's ID. The rest of this release is in the Mac and Windows apps (one-click updates, Windows Setup closing the app first) and the first-launch guide.
+- The bundled AgentTelemetry 2.3.9 backend, which reports version 2.3.9. A Copilot chat in VS Code with no folder open now reads as "(no folder)" instead of a project named after the chat's ID. Each model's name shows its maker's mark (Anthropic, OpenAI, Google, Meta, Microsoft and others) next to its colour swatch. The rest of this release is in the Mac and Windows apps (one-click updates, Windows Setup closing the app first) and the first-launch guide.
 
 ## 2.3.8 (pre-release)
 

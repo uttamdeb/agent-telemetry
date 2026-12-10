@@ -30,6 +30,18 @@ ASSETS = {
     "static/tool-icons/opencode.svg", "static/tool-icons/README.md",
     "static/tool-icons/LICENSE.hermes.txt", "static/tool-icons/LICENSE.antigravity.txt", "static/tool-icons/LICENSE.openclaw.txt",
     "static/tool-icons/LICENSE.simple-icons.txt",
+    "static/tool-icons/LICENSE.lobe-icons.txt",
+    "static/tool-icons/anthropic.svg",
+    "static/tool-icons/google.svg",
+    "static/tool-icons/meta.svg",
+    "static/tool-icons/microsoft.svg",
+    "static/tool-icons/zai.svg",
+    "static/tool-icons/xai.svg",
+    "static/tool-icons/deepseek.svg",
+    "static/tool-icons/mistral.svg",
+    "static/tool-icons/qwen.svg",
+    "static/tool-icons/moonshot.svg",
+    "static/tool-icons/minimax.svg",
 }
 METADATA = {"PKG-INFO", "SOURCES.txt", "dependency_links.txt", "entry_points.txt", "top_level.txt"}
 

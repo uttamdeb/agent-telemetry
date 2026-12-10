@@ -129,7 +129,7 @@ function multiPanel(panelId, items, set, isTools){
   const on = k => isTools ? set.has(k) : (set.size===0 || set.has(k));
   p.innerHTML = items.map(it=>`<div class="dd-item" data-k="${esc(it.key)}">
       <input type="checkbox" ${on(it.key)?"checked":""} tabindex="-1" aria-label="${esc(it.label)}">
-      ${it.source?toolIcon(it.source,true):it.color?`<span class="sw" style="background:${it.color}"></span>`:""}
+      ${it.source?toolIcon(it.source,true):it.color?`<span class="sw" style="background:${it.color}"></span>`:""}${it.model?modelIcon(it.model,true):it.provider?providerIcon(it.provider):""}
       <span class="t">${esc(it.label)}</span>
       <span class="v">${it.value||""}</span><span class="only" data-only="1">only</span>
     </div>`).join("") || `<div class="dd-item dim">nothing in this range</div>`;
@@ -156,10 +156,10 @@ function buildFilterPanels(){
     ORDER.filter(s=>seen.has(s)).map(s=>({key:s,source:s,label:SRC[s].label,color:srcColor(s),value:fmtTok(tokBySrc[s]||0)})),
     S.tools, true);
   multiPanel("provPanel",
-    PROVIDERS.filter(p=>tokByProv[p]).map(p=>({key:p,label:p,color:provColor(p),value:fmtTok(tokByProv[p])})), S.provs);
+    PROVIDERS.filter(p=>tokByProv[p]).map(p=>({key:p,label:p,provider:p,color:provColor(p),value:fmtTok(tokByProv[p])})), S.provs);
   multiPanel("modelPanel",
     Object.entries(tokByModel).sort((a,b)=>b[1]-a[1]).slice(0,60)
-      .map(([k,v])=>({key:k,label:k,color:modelColor(k),value:fmtTok(v)})), S.models);
+      .map(([k,v])=>({key:k,label:k,model:k,color:modelColor(k),value:fmtTok(v)})), S.models);
   multiPanel("projPanel",
     Object.entries(tokByProj).sort((a,b)=>b[1]-a[1]).slice(0,80)
       .map(([k,v])=>({key:k,label:k,value:fmtTok(v)})), S.projs);
@@ -645,7 +645,7 @@ function viewOverview(d){
   const mTot = models.reduce((a,e)=>a+e.v,0) || 1;
   document.getElementById("topModels").innerHTML = models.length
     ? `<thead><tr><th class="nosort">Model</th><th class="nosort">Tools</th><th class="r nosort">Est. $</th><th class="r nosort">Tokens</th><th class="r nosort">Share</th></tr></thead><tbody>` +
-      models.slice(0,7).map(e=>`<tr><td class="name"><span class="sw" style="background:${modelColor(e.model)};margin-right:8px"></span>${esc(e.model)}${modelPriceWarning(e.model,e.unpriced)}</td>
+      models.slice(0,7).map(e=>`<tr><td class="name"><span class="sw" style="background:${modelColor(e.model)};margin-right:8px"></span>${modelIcon(e.model,false,true)}${esc(e.model)}${modelPriceWarning(e.model,e.unpriced)}</td>
         <td>${topSources(e.src,3).map(toolDot).join(" ")}</td>
         <td class="r">${modelCostCoverage(e.cost,e.unpriced)}</td><td class="r">${fmtTok(e.tok)}</td><td class="r dim">${fmtPct(e.v/mTot)}</td></tr>`).join("") + "</tbody>"
     : `<tbody><tr><td class="empty">Nothing in range.</td></tr></tbody>`;
@@ -787,7 +787,7 @@ function viewCost(d){
     const p=r.project||"(unknown)"; bp[p]=(bp[p]||0)+r.cost;
     (bpSrc[p]=bpSrc[p]||{})[r.source]=(bpSrc[p][r.source]||0)+r.cost; }
   barList("costByModel", Object.entries(bm).sort((a,b)=>b[1]-a[1])
-    .map(([m,v])=>({label:m, value:v, color:modelColor(m)})), {fmt:fmtUSD, total:t.cost, limit:10, more:"see Models"});
+    .map(([m,v])=>({label:m, model:m, value:v, color:modelColor(m)})), {fmt:fmtUSD, total:t.cost, limit:10, more:"see Models"});
   barList("costByProj", Object.entries(bp).sort((a,b)=>b[1]-a[1])
     .map(([p,v])=>({label:p, value:v, dots:topSources(bpSrc[p],3), attr:`data-proj="${esc(p)}"`})),
     {fmt:fmtUSD, total:t.cost, limit:10, more:"see Projects"});
@@ -833,7 +833,7 @@ function viewCost(d){
   for(const r of d.recs){ if(r.model==="(user)") continue;
     const b=rm[r.model]||(rm[r.model]={tok:0,out:0,cost:0}); b.tok+=recTokens(r); b.out+=r.out||0; b.cost+=r.cost||0; }
   barList("rateList", Object.entries(rm).filter(([,v])=>v.cost>0 && (perOut ? v.out>1000 : v.tok>10000))
-    .map(([m,v])=>({label:m, value:v.cost/(perOut?v.out:v.tok)*1e6, color:modelColor(m)}))
+    .map(([m,v])=>({label:m, model:m, value:v.cost/(perOut?v.out:v.tok)*1e6, color:modelColor(m)}))
     .sort((a,b)=>b.value-a.value), {fmt:v=>"$"+(v>=100?Math.round(v).toLocaleString():v.toFixed(2)), share:false, limit:10});
   document.getElementById("rateHint").textContent = perOut
     ? "total cost ÷ output tokens — comparable across models and providers"
@@ -907,7 +907,7 @@ function viewModels(d){
     const models=Object.entries(provModels[p]).sort((a,b)=>b[1]-a[1]);
     const tools=Object.entries(provTools[p]).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
     return `<div class="prov">
-      <div class="prov-h"><span class="sw" style="background:${provColor(p)}"></span>${esc(p)}<span class="pct">${fmtPct(prov[p]/grand)}</span></div>
+      <div class="prov-h"><span class="sw" style="background:${provColor(p)}"></span>${providerIcon(p)}${esc(p)}<span class="pct">${fmtPct(prov[p]/grand)}</span></div>
       <div class="prov-v">${fmt(prov[p])}</div>
       <div class="bar-track"><div class="bar-fill" style="width:${(prov[p]/grand*100).toFixed(1)}%;background:${provColor(p)}"></div></div>
       <div class="prov-s">${models.length} model${models.length>1?"s":""} · top ${esc(models[0][0])}</div>
@@ -941,7 +941,7 @@ function viewModels(d){
     sortRows(rows, S.modelSort).map(r=>{
       const multi = r.toolList.length>1, expanded = multi && S.modelExpanded.has(r.model);
       const main = `<tr class="${multi?"clickable":""}" ${multi?`data-model="${esc(r.model)}"`:""}>
-        <td class="name">${multi?`<span class="caret">${expanded?"▾":"▸"}</span>`:'<span class="caret"></span>'}<span class="sw" style="background:${modelColor(r.model)};margin-right:8px"></span>${esc(r.model)}${modelPriceWarning(r.model,r.unpriced,r.cost)}</td>
+        <td class="name">${multi?`<span class="caret">${expanded?"▾":"▸"}</span>`:'<span class="caret"></span>'}<span class="sw" style="background:${modelColor(r.model)};margin-right:8px"></span>${modelIcon(r.model,false,true)}${esc(r.model)}${modelPriceWarning(r.model,r.unpriced,r.cost)}</td>
         <td>${r.toolList.map(t=>srcBadge(t.source)).join(" ")}</td><td class="dim">${esc(r.prov)}</td>
         <td class="r">${modelUsageValue(r.tok,r.usageStatus)}</td><td class="r">${modelUsageValue(r.out,r.outputStatus)}</td>
         <td class="r">${modelUsageValue(r.cr,r.cacheReadStatus)}</td><td class="r"><b>${modelCostValue(r.cost,r.usageStatus,r.unpriced)}</b></td>
@@ -957,7 +957,7 @@ function viewModels(d){
   const byDM={}; for(const r of recs){ if(!topM.includes(r.model)) continue;
     (byDM[r.model]=byDM[r.model]||{})[r.date]=(byDM[r.model][r.date]||0)+val(r); }
   document.getElementById("modelTLLegend").innerHTML =
-    legendHTML("modelTL", topM.map(m=>({label:m,color:modelColor(m)})));
+    legendHTML("modelTL", topM.map(m=>({label:m,model:m,color:modelColor(m)})));
   mk("modelTL",{type:"line", $fmt:fmt, $stacked:true, data:{labels:days.map(shortDay),
       datasets:topM.filter(m=>!isMuted("modelTL",m)).map(m=>areaDS(m, days.map(x=>+((byDM[m]||{})[x]||0).toFixed(4)), modelColor(m)))},
     options:{interaction:{mode:"index",intersect:false},
@@ -973,7 +973,7 @@ function viewModels(d){
     return {label:p,data,borderColor:provColor(p),backgroundColor:provColor(p)+"3d",borderWidth:1.5,
       pointRadius:soloPoint(data),pointHoverRadius:4,tension:.25,fill:true,stack:"a",spanGaps:false};
   });
-  document.getElementById("provShareLegend").innerHTML = legendStatic(provs.map(p=>({label:p,color:provColor(p)})));
+  document.getElementById("provShareLegend").innerHTML = legendStatic(provs.map(p=>({label:p,provider:p,color:provColor(p)})));
   mk("provShare",{type:"line", $fmt:v=>v.toFixed(1)+"%", data:{labels:days.map(shortDay),datasets:shareDS},
     options:{interaction:{mode:"index",intersect:false},
       scales:axes({y:{stacked:true,min:0,max:100,ticks:{callback:v=>v+"%"}}}),
@@ -983,7 +983,7 @@ function viewModels(d){
   const srcs = ORDER.filter(s=>S.tools.has(s) && recs.some(r=>r.source===s));
   let h = `<thead><tr><th class="nosort">Provider</th>${srcs.map(s=>`<th class="r nosort">${toolLabel(s)}</th>`).join("")}<th class="r nosort">Total</th></tr></thead><tbody>`;
   for(const p of provs){
-    h += `<tr><td><span class="sw" style="background:${provColor(p)};margin-right:8px"></span>${esc(p)}</td>` +
+    h += `<tr><td><span class="sw" style="background:${provColor(p)};margin-right:8px"></span>${providerIcon(p)}${esc(p)}</td>` +
       srcs.map(s=>`<td class="r">${(provTools[p]||{})[s]?fmt(provTools[p][s]):'<span class="dim">—</span>'}</td>`).join("") +
       `<td class="r"><b>${fmt(prov[p])}</b></td></tr>`;
   }
@@ -1067,7 +1067,7 @@ function renderModelEff(d){
   const sorted = sortRows(rows, S.effSort);
   el.innerHTML = thead([["model","Model"],["turns","Prompts"],["edits","Editing prompts"],["os","One-shot"],
       ["rpe","Retries / edit"],["tpt","Tokens / prompt"],["cpt","Est. $ / prompt"]], S.effSort, "eff") + "<tbody>" +
-    sorted.map(r=>`<tr><td class="name">${toolDot(domSource(r.src))} ${esc(r.model)}</td><td class="r">${fmtNum(r.turns)}</td>
+    sorted.map(r=>`<tr><td class="name">${modelIcon(r.model,true)}${esc(r.model)} ${toolDot(domSource(r.src))}</td><td class="r">${fmtNum(r.turns)}</td>
       <td class="r">${fmtNum(r.edits)}</td><td class="r"><b>${r.edits?fmtPct(r.os):'<span class="dim">—</span>'}</b></td>
       <td class="r">${r.edits?r.rpe.toFixed(2):'<span class="dim">—</span>'}</td><td class="r">${fmtTok(r.tpt)}</td>
       <td class="r">${fmtUSD2(r.cpt)}</td></tr>`).join("") + "</tbody>";
@@ -1317,7 +1317,7 @@ function sessionModelHTML(s){
         :"";
   const description=cursorNote||(limited?"Whole-session model. This older entry has no model-by-day detail for the current range.":
     summary.nmodels?"Models with recorded usage in the selected date range and model/provider filters.":"No model usage was recorded in the selected date range and model/provider filters.");
-  return `<span title="${esc(description)}">${esc(summary.model)}</span>`
+  return modelIcon(summary.model,true)+`<span title="${esc(description)}">${esc(summary.model)}</span>`
     +(summary.nmodels>1?` <span class="dim" title="${esc(sessionModelList(summary))}">+${summary.nmodels-1}</span>`:"")
     +(summary.availability==="partial"?'<small class="session-model-scope">Partial model labels</small>':
       limited?'<small class="session-model-scope">Whole session</small>':"");

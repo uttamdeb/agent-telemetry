@@ -103,6 +103,49 @@ function toolIcon(source,decorative=false){
 function toolLabel(source){
   return `<span class="tool-label">${toolIcon(source,true)}${esc((SRC[source]||{label:source}).label)}</span>`;
 }
+/* Who made a model, for the mark beside its name. The mark adds the maker; the swatch
+   keeps the provider colour and the tool keeps its own mark. The four providers come
+   from the backend (model_vendor); a model it files under "Other" is matched by its
+   name's family. No match, no mark: a maker is never guessed. */
+const MAKERS = {
+  anthropic:{label:"Anthropic", icon:"anthropic"}, openai:{label:"OpenAI", icon:"openai"},
+  google:{label:"Google", icon:"google"}, meta:{label:"Meta", icon:"meta"},
+  microsoft:{label:"Microsoft", icon:"microsoft"}, zai:{label:"Z.ai", icon:"zai"},
+  moonshot:{label:"Moonshot AI", icon:"moonshot"}, deepseek:{label:"DeepSeek", icon:"deepseek"},
+  qwen:{label:"Qwen", icon:"qwen"}, xai:{label:"xAI", icon:"xai"},
+  mistral:{label:"Mistral AI", icon:"mistral"}, minimax:{label:"MiniMax", icon:"minimax"},
+  cursor:{label:"Cursor", icon:"cursor"}, nous:{label:"Nous Research", icon:"hermes", color:true},
+};
+const PROVIDER_MAKER = {Anthropic:"anthropic", OpenAI:"openai", Google:"google", Meta:"meta"};
+const OTHER_MAKERS = [
+  [/^(microsoft[\s:\/-]+)?mai[\s-]/i, "microsoft"],
+  [/^((zai-org|z-ai|zhipu(ai)?)[\s:\/-]+)?(chat)?glm[\s-]?\d/i, "zai"],
+  [/^((moonshot(ai)?)[\s:\/-]+)?kimi[\s-]/i, "moonshot"],
+  [/^(deepseek(-ai)?[\s:\/-]+)?deepseek[\s-]/i, "deepseek"],
+  [/^((qwen|alibaba)[\s:\/-]+)?(qwen|qwq)/i, "qwen"],
+  [/^((x-?ai)[\s:\/-]+)?grok[\s-]/i, "xai"],
+  [/^((mistral(ai)?)[\s:\/-]+)?(mistral|codestral|devstral|magistral|ministral|pixtral)\b/i, "mistral"],
+  [/^(minimax[\s:\/-]+)?minimax[\s-]/i, "minimax"],
+  [/^(cursor composer|composer[\s-]\d)/i, "cursor"],
+  [/^(nousresearch[\s:\/-]+)?hermes[\s-]\d/i, "nous"],
+];
+function modelMaker(model){
+  if(typeof model!=="string" || !model) return null;
+  const known = PROVIDER_MAKER[providerOf(model)];
+  if(known) return known;
+  const hit = OTHER_MAKERS.find(([re])=>re.test(model));
+  return hit ? hit[1] : null;
+}
+/* A maker's mark; `keepSpace` holds the mark's room when there is none, so a table's
+   names line up. Decorative beside a name that says the rest; the tooltip names the maker. */
+function makerIcon(key, decorative=false, keepSpace=false){
+  const maker = MAKERS[key];
+  if(!maker) return keepSpace ? `<span class="tool-icon maker-icon none" aria-hidden="true"></span>` : "";
+  const label = "Made by "+maker.label;
+  return `<span class="tool-icon maker-icon${maker.color?'':' mono'}" title="${esc(label)}" ${decorative?'aria-hidden="true"':`role="img" aria-label="${esc(label)}"`}><img src="/static/tool-icons/${maker.icon}.svg" width="16" height="16" alt="" decoding="async"></span>`;
+}
+function modelIcon(model, decorative=false, keepSpace=false){ return makerIcon(modelMaker(model), decorative, keepSpace); }
+function providerIcon(provider, decorative=true){ return makerIcon(PROVIDER_MAKER[provider], decorative); }
 const recTokens = r => (r.in||0)+(r.out||0)+(r.cr||0)+(r.cc||0);
 const ctxTokens = r => (r.in||0)+(r.cr||0)+(r.cc||0);
 
@@ -519,14 +562,20 @@ function legendHTML(id, items){
   return items.map(it=>{
     const off = (S.muted[id]&&S.muted[id].has(it.label))?" off":"";
     return `<span class="li${off}" data-lg="${id}" data-k="${esc(it.label)}">
-      <span class="sw" style="background:${it.color}"></span>${it.source?toolLabel(it.source):esc(it.label)}</span>`;
+      <span class="sw" style="background:${it.color}"></span>${legendName(it)}</span>`;
   }).join("");
 }
 /* Read-only legend — part-to-whole and normalised charts, where hiding a series
    would misstate the total. */
 function legendStatic(items){
   return items.map(it=>`<span class="li static">
-      <span class="sw" style="background:${it.color}"></span>${it.source?toolLabel(it.source):esc(it.label)}</span>`).join("");
+      <span class="sw" style="background:${it.color}"></span>${legendName(it)}</span>`).join("");
+}
+/* A legend entry's name: a tool with its mark, a model or provider with its maker's mark. */
+function legendName(it){
+  if(it.source) return toolLabel(it.source);
+  const mark = it.model ? modelIcon(it.model,true) : it.provider ? providerIcon(it.provider) : "";
+  return mark ? `<span class="tool-label">${mark}${esc(it.label)}</span>` : esc(it.label);
 }
 function isMuted(id,label){ return !!(S.muted[id] && S.muted[id].has(label)); }
 function sparkline(vals, color, w, h){

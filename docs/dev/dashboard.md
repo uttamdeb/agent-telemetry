@@ -84,6 +84,19 @@ Overview), dispatches `render(d)` inside `renderAll()`'s error guard and refresh
 `tests/test_extensions_frontend.js` covers it. Extensions use the shared globals
 (`RAW`, `slice()`, `fmt*`, `passSrc()`…) at call time, so renaming one is a contract change.
 
+### Model maker marks
+
+A model's name shows its maker's mark between the swatch and the name: the Overview's Model
+mix, the Models tables, legends and cards, the Cost bars, the filter lists and the Sessions
+model column. `modelMaker()` in `core.js` takes the maker from the backend's `model_vendor`
+for Anthropic, OpenAI, Google and Meta, and matches a model the backend files under "Other"
+by its family (`OTHER_MAKERS`: MAI is Microsoft, GLM is Z.ai, Kimi is Moonshot AI, Composer
+is Cursor, Hermes is Nous Research, and so on). An unmatched model gets no mark; tables keep
+the mark's room so names line up. The swatch keeps the provider colour and the tool keeps
+its own mark. The marks live in `static/tool-icons/` with their sources; a new mark goes in
+every package list (`pyproject.toml`, `MANIFEST.in`, `vscode/scripts/backend-files.js`,
+`tests/check_python_distribution.py`), which `tests/test_frontend.js` checks.
+
 ## Testing a UI change
 
 **Test a UI change** → headless Chrome catches render failures; both uncaught and caught
