@@ -78,6 +78,23 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(P.price_of("GPT-6 Astra", "2026-11-18"), (10, 50, 12.50, 0, 1), "GPT-6 Astra unchanged")
         self.assertEqual(P.price_of("GPT-6.1 Sol", "2026-11-18"), (2, 10, 2.50, 0, 0.10), "6.1 Sol unchanged")
 
+    def test_gpt_6_3_astra_and_sol_are_named_from_every_source_and_not_priced_before_launch(self):
+        # Not released on 2026-12-10: no model page, pricing row or Codex catalog entry yet. Usage that
+        # arrives first must already be named like 6.2 and read $0, not borrow a 6.2 rate. Prices are
+        # computed when a page is served, so adding the verified rows at launch reprices it all.
+        for tier in ("Astra", "Sol"):
+            name = f"GPT-6.3 {tier}"
+            for raw in (f"gpt-6.3-{tier.lower()}", f"openai/gpt-6.3-{tier.lower()}", name, f"OpenAI: {name}",
+                        f"gpt-6.3-{tier.lower()}-2026-12-16"):
+                with self.subTest(raw=raw):
+                    self.assertEqual(P._canonicalize(raw), name)
+                    self.assertEqual(P.price_of(raw, "2026-12-10"), (0, 0, 0, 0, 0))
+            self.assertEqual(P.normalize_codex(f"gpt-6.3-{tier.lower()}"), name)
+            self.assertEqual(P.normalize_copilot(f"gpt-6.3-{tier.lower()}", ""), name)
+            self.assertEqual(P._normalize_opencode(f"gpt-6.3-{tier.lower()}", "openai"), name)
+            self.assertEqual(P.vendor_of(name), "OpenAI")
+            self.assertEqual(P.price_of(name + P.FAST_SUFFIX), (0, 0, 0, 0, 0))
+
     def test_mai_code_models_are_named_and_priced_from_every_source(self):
         # GitHub's models-and-pricing page (2026-11-18): MAI Code 2 $0.50 / $2.50, cached $0.025 and
         # MAI Code 2 Flash $0.05 / $0.25, cached $0.005, both promotional until 2027-05-17 (the later
