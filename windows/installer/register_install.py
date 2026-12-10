@@ -51,6 +51,9 @@ def close_running_app(app_root, *, timeout=120, clock=time.monotonic, sleep=time
         raise ValueError("The running tray belongs to a different AgentTelemetry installation.")
     generation = native._read("native-control.json").get("generation")
     if not generation or native._read("native-status.json").get("generation") != generation:
+        # A tray that quit between the first check and these reads clears its status: it is closed, not unverified.
+        if not native.status()["running"]:
+            return
         raise ValueError("The running tray's native control could not be verified.")
     native.action(False)
     deadline = clock() + timeout

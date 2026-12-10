@@ -61,6 +61,30 @@ class WindowsInstallerCloseTests(unittest.TestCase):
         action.assert_called_once_with(False)
         self.assertEqual(sleep.call_args_list, [mock.call(0.5), mock.call(0.5)])
 
+    def test_close_treats_a_tray_that_quit_meanwhile_as_closed(self):
+        native = register_install.native
+        root = Path.cwd()
+        records = {"native-install.json": {"entry": str(root / "windows" / "tray.py")},
+                   "native-control.json": {"generation": "a" * 32, "enabled": True}, "native-status.json": {}}
+        with mock.patch.object(native, "status", side_effect=({"running": True}, {"running": False})), \
+             mock.patch.object(native, "_read", side_effect=records.__getitem__), \
+             mock.patch.object(native, "action") as action:
+            register_install.close_running_app(root)
+        action.assert_not_called()
+
+    def test_close_refuses_a_running_tray_it_cannot_verify(self):
+        native = register_install.native
+        root = Path.cwd()
+        records = {"native-install.json": {"entry": str(root / "windows" / "tray.py")},
+                   "native-control.json": {"generation": "a" * 32, "enabled": True},
+                   "native-status.json": {"generation": "b" * 32}}
+        with mock.patch.object(native, "status", return_value={"running": True}), \
+             mock.patch.object(native, "_read", side_effect=records.__getitem__), \
+             mock.patch.object(native, "action") as action:
+            with self.assertRaisesRegex(ValueError, "could not be verified"):
+                register_install.close_running_app(root)
+        action.assert_not_called()
+
     def test_close_leaves_a_different_installation_running(self):
         native = register_install.native
         root = Path.cwd()
