@@ -1830,6 +1830,12 @@ async function loadUpdateChannel(){
 function renderUpdateChannel(st, message){
   const box = document.getElementById("chanBox"); if(!box || !st) return;
   CHANNEL = st;
+  // A product with channels of its own (AgentTelemetry Pro's Stable and Beta are separate apps)
+  // says so in channel_note: there is nothing here to switch.
+  if(typeof st.channel_note === "string" && st.channel_note){
+    box.innerHTML = `<div class="stg-note">${esc(st.channel_note)}</div>`;
+    return;
+  }
   const ch = st.channel === "beta" ? "beta" : "stable";
   const name = c => c === "beta" ? "Beta" : "Stable";
   const notice = message ? message.text : (st.channel_error || "");
