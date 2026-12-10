@@ -102,7 +102,8 @@ class Tray:
             self.submit("start")
 
     def save_settings(self):
-        native._write("tray-settings.json", self.settings)
+        # The update worker writes too: dump a copy, so a change on the UI thread can't break the iteration.
+        native._write("tray-settings.json", dict(self.settings))
 
     def forget_resume(self):
         """An update that did not happen must not turn monitoring on at the next ordinary start."""
@@ -164,7 +165,7 @@ class Tray:
                 post(self.window, 0x8002, int(quit_ok),
                      int(operation == "quit") | (int(operation != "poll") << 1))
 
-    UPDATE_WAIT_SECONDS = 300
+    UPDATE_WAIT_SECONDS = 420  # beyond Setup's own wait for the tray to close (register_install.py, 300 s)
 
     def check_update(self):
         """UI thread, once a second: take an update the service checked for this app, once; report a tray still
@@ -191,6 +192,10 @@ class Tray:
         kept so a silent setup that finds the tray gone still finishes. ``updating`` resets on every terminal path."""
         updater = self.self_update
         try:
+            # A dashboard this tray adopted rather than started keeps running when the tray quits, and Setup would
+            # replace files under it. Only a dashboard the tray owns (and stops, saving first) may be updated.
+            if self.monitor.process is None:
+                raise updater.UpdateFailed(updater.NOT_OWNED)
             installer = updater.installer_for(request, native.support_dir() / "updates")
             # Persist "monitoring was on" before quitting, so the relaunched tray resumes it (like the Mac's flag).
             if self.monitor.requested.is_set():

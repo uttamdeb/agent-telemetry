@@ -82,6 +82,13 @@ final class NativeControl: ObservableObject {
                 if !closing && !self.updating, let request = self.takeUpdateRequest(generation) {
                     self.install(request, generation: generation, resumeMonitoring: monitoring(), quit: quit)
                 }
+                // A quit that hangs keeps this app alive past the swap helper's wait: its give-up is reported now,
+                // not at the next start, so the page stops waiting.
+                if self.updating, let result = self.read(SelfUpdate.updateResult), result["state"] as? String == "failed" {
+                    try? FileManager.default.removeItem(at: self.root.appendingPathComponent(SelfUpdate.updateResult))
+                    self.reportUpdate(generation, failed: SelfUpdate.updateFailedMessage)
+                    self.updating = false
+                }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }

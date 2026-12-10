@@ -303,6 +303,45 @@ class InstallerTests(Controls):
         silent = installer.snapshot()
         self.assertEqual((silent["state"], silent["error"]), ("failed", UI.APP_SILENT))
 
+    def test_an_install_whose_app_never_comes_back_fails_instead_of_waiting_forever(self):
+        now = [time.time()]
+        installer = self.make()
+        installer._clock = lambda: now[0]
+        installer._handover = N.request_update
+        self.run_app()
+        installer.offer(TAG)
+        installer.start()
+        installer.run_threads()
+        self.assertIsNotNone(N.take_update_request("g1"))
+        N.report_update("g1", "installing")
+        installer._running = lambda: {"running": True}
+        now[0] = time.time() + UI.TAKEN_SILENT_SECONDS + 1
+        self.assertEqual(installer.snapshot()["state"], "installing", "an app still open is still installing")
+        # The app quit for the installer and nothing opened again for minutes: the installer failed.
+        installer._running = lambda: {"running": False}
+        stalled = installer.snapshot()
+        self.assertEqual((stalled["state"], stalled["error"]), ("failed", UI.NOT_REOPENED))
+        self.assertEqual(installer.start()["state"], "downloading", "a new attempt is allowed")
+
+    def test_a_download_has_an_overall_deadline(self):
+        clock = [0.0]
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+            def read(self, n):
+                clock[0] += UI.DOWNLOAD_DEADLINE_SECONDS / 3  # a host that drips, each read under the timeout
+                return b"x"
+
+        opener = type("Opener", (), {"open": lambda self, request, timeout: Response()})()
+        target = self.root / "slow.dmg"
+        with patch.object(UI, "_opener", lambda: opener), patch.object(UI.time, "monotonic", lambda: clock[0]):
+            with self.assertRaises(UI.UpdateError):
+                UI.download(BASE + NAME, target, 1000, None, lambda received: None)
+        self.assertFalse(target.exists())
+        self.assertFalse(target.with_name(target.name + ".part").exists(), "a stopped download keeps nothing")
+
     def test_snapshot_does_not_overwrite_a_newer_state(self):
         installer = self.make()
         installer.offer(TAG)
@@ -404,6 +443,16 @@ class WindowsHalfTests(unittest.TestCase):
         with self.assertRaisesRegex(WS.UpdateFailed, "couldn't be started"):
             WS.start_installer(self.updates / self.name, "log", popen=refuse)
 
+    def test_the_installer_is_hashed_again_right_before_it_starts(self):
+        (self.updates / self.name).write_bytes(PAYLOAD)
+        started = []
+        popen = lambda command, **options: started.append(command)
+        with self.assertRaises(WS.UpdateFailed):
+            WS.start_installer(self.updates / self.name, "log", popen=popen, sha256="0" * 64)
+        self.assertEqual(started, [], "a file that changed after the first check must never run")
+        WS.start_installer(self.updates / self.name, "log", popen=popen, sha256=SHA)
+        self.assertEqual(len(started), 1)
+
     def test_only_an_installed_copy_offers_it(self):
         root = self.updates.parent / "app"
         (root / "runtime").mkdir(parents=True)
@@ -460,6 +509,10 @@ class WindowsHalfTests(unittest.TestCase):
         self.assertIn('self.settings.pop("resume_monitoring", False)', source)
         self.assertGreaterEqual(install.count("self.forget_resume()"), 2)
         self.assertIn("self.forget_resume()", check)
+        # An adopted dashboard is not stopped by the tray's quit: Setup must never run under it.
+        self.assertIn("if self.monitor.process is None:", install)
+        self.assertIn("updater.NOT_OWNED", install)
+        self.assertIn('native._write("tray-settings.json", dict(self.settings))', source)
 
 
 class RouteTests(Controls):
@@ -510,6 +563,8 @@ class RouteTests(Controls):
             self.assertEqual(call("POST", {"action": "install", "tag": "v9.9.9"})[0], 400,
                              "the page chose what to install")
             self.assertEqual(call("POST", {"action": "install"}, content_type="text/plain")[0], 403)
+            with patch.object(D.Handler, "_loopback_client", lambda self: False):
+                self.assertEqual(call("POST", {"action": "install"})[0], 403, "another machine started an update")
 
 
 if __name__ == "__main__":

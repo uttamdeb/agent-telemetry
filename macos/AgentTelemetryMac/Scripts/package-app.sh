@@ -50,12 +50,22 @@ AT_BUILD_VERSION="$(git -C "$AT_REPO_ROOT" describe --tags --always --dirty 2>/d
   "$AT_APP_PATH/Contents/Info.plist"
 # Stamp the marketing version from the package version (strip any pre-release suffix, as SelfUpdate compares it),
 # so a release never ships an Info.plist left at the previous number by hand.
-AT_PACKAGE_VERSION="$(python3 -c "import ast,pathlib; t=ast.parse(pathlib.Path('$AT_REPO_ROOT/__init__.py').read_text()); print(next(n.value.value for n in t.body if isinstance(n, ast.Assign) and n.targets[0].id == '__version__'))" 2>/dev/null || true)"
+# The path goes in through the environment, never into the program text; a version that can't be read stops the
+# build, since an app stamped with the previous number would refuse every later one-click update.
+AT_PACKAGE_VERSION="$(AT_INIT_FILE="$AT_REPO_ROOT/__init__.py" python3 -c "import ast, os, pathlib
+tree = ast.parse(pathlib.Path(os.environ['AT_INIT_FILE']).read_text(encoding='utf-8'))
+print(next(n.value.value for n in tree.body if isinstance(n, ast.Assign)
+           and getattr(n.targets[0], 'id', None) == '__version__'))")" || {
+  echo "error: could not read __version__ from __init__.py" >&2
+  exit 1
+}
 AT_MARKETING_VERSION="${AT_PACKAGE_VERSION%%-*}"
-if [[ -n "$AT_MARKETING_VERSION" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $AT_MARKETING_VERSION" \
-    "$AT_APP_PATH/Contents/Info.plist"
+if [[ ! "$AT_MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "error: __version__ '$AT_PACKAGE_VERSION' is not X.Y.Z" >&2
+  exit 1
 fi
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $AT_MARKETING_VERSION" \
+  "$AT_APP_PATH/Contents/Info.plist"
 
 # Build a complete macOS icon set from the supplied 1024px master image.
 AT_ICONSET_DIR="$AT_TEMP_DIR/AppIcon.iconset"

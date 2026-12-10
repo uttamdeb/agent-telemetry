@@ -53,6 +53,8 @@ TAKE_SECONDS = 30
 TAKEN_GRACE_SECONDS = 30
 TAKEN_SILENT_SECONDS = 300
 CHUNK_BYTES = 1024 * 1024
+# The whole download, not one read: a host dripping bytes under READ_TIMEOUT_SECONDS must not hold the state.
+DOWNLOAD_DEADLINE_SECONDS = 20 * 60
 SUMS_NAME = "SHA256SUMS.txt"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SUMS_LINE = re.compile(r"([0-9a-f]{64})[ \t]+\*?([A-Za-z0-9._-]{1,128})")
@@ -68,6 +70,7 @@ INTERRUPTED = "The download didn't finish. Check your connection and try again."
 MISMATCH = "The download didn't match its checksum, so it wasn't kept. Try again."
 APP_GONE = "The app closed before it could install the update. Open it and try again."
 APP_SILENT = "The app didn't report the update. Open it and try again."
+NOT_REOPENED = "The update didn't finish and the app hasn't opened again. Open it and try again, or use the release page."
 FAILED = "The update couldn't be prepared. Try again, or use the release page."
 
 
@@ -125,11 +128,14 @@ def download(url: str, path: Path, size: int, sha256: Optional[str], progress: C
         "Accept": "application/octet-stream", "User-Agent": _USER_AGENT})
     digest = hashlib.sha256()
     received = 0
+    deadline = time.monotonic() + DOWNLOAD_DEADLINE_SECONDS
     try:
         with _opener().open(request, timeout=READ_TIMEOUT_SECONDS) as response, open(partial, "wb") as out:
             if response.status != 200:
                 raise UpdateError(UNREACHABLE)
             while True:
+                if time.monotonic() > deadline:
+                    raise UpdateError(INTERRUPTED)
                 chunk = response.read(CHUNK_BYTES)
                 if not chunk:
                     break
@@ -307,6 +313,11 @@ class UpdateInstaller:
                         failed = APP_SILENT
                 elif pending and pending.get("id") == request_id and elapsed > TAKE_SECONDS and self._withdraw(request_id):
                     failed = APP_GONE
+            elif report.get("state") == "installing" and report.get("time", 0) >= state.get("since", 0) \
+                    and self._clock() - report.get("time", 0) > TAKEN_SILENT_SECONDS and not self._running().get("running"):
+                # The app said it was installing, then no app came back for minutes: an installer that failed
+                # after the app quit. Without this the state stays "installing" and refuses every retry.
+                failed = NOT_REOPENED
             if failed is not None:
                 with self._lock:
                     # Re-check under the lock: a newer download/install started meanwhile must not be overwritten.
