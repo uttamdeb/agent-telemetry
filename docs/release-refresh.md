@@ -80,3 +80,6 @@ AgentTelemetry Pro 2.3.6. The stable extension that follows must be 2.3.7 or lat
 
 The 2.3.7 betas (`v2.3.7-beta.<n>`) ship the app and the extension as **2.3.7**, the extension as a pre-release on
 both stores. The stable extension that follows must be 2.3.8 or later.
+
+The 2.3.8 betas (`v2.3.8-beta.<n>`) ship the app and the extension as **2.3.8**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.9 or later.
