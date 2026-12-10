@@ -3,8 +3,8 @@
 **AgentTelemetry** — a local, **stdlib-only** dashboard that reads the logs your AI coding tools already write
 to this machine and shows tokens, estimated cost, and breakdowns by model / day / tool / project / hour.
 Everything stays on this machine by default. Only an explicit user action reaches the network: sharing with
-paired devices, a confirmed account lookup, a clicked update or release-notes check, or a saved server command
-the user starts. Nothing to install.
+paired devices, a confirmed account lookup, a clicked update or release-notes check, opening Replay (it asks
+GitHub which project repositories are public), or a saved server command the user starts. Nothing to install.
 
 ```bash
 python3 dashboard.py            # http://127.0.0.1:7878
@@ -98,7 +98,7 @@ on Linux, macOS and Windows. For UI changes, sweep every tab in headless Chrome 
 | `static/tool-icons/` | Bundled tool and model-maker SVG marks, pinned sources and licenses. |
 | `session_names.py` | Warning previews, private title backups and verified original-tool renames. |
 | `accounts.py` | Private account observations, optional read-only CLI account queries and Claude status-line capture. |
-| `replay.py` | Replay 2026's facts: project identity, token coverage, chapters, the opt-in GitHub check, saving into Downloads. Drawing and export are in `static/replay*.js`. |
+| `replay.py` | Replay 2026's facts: project identity, token coverage, chapters, the automatic GitHub check for the open-source chapter, saving into Downloads. Drawing and export are in `static/replay*.js`. |
 | `release_notes.py` | Private cached GitHub release metadata and one-time first-open acknowledgement state; network access is explicit. |
 | `static/charts.js` | Chart.js theming, `mk()`/`hbar()`/`areaDS()`, calendar + heatmap SVG. |
 | `static/views.js` | The eight views, controls, events, boot. |

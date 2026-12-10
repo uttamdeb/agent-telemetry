@@ -148,33 +148,6 @@ function longNames() {
   assert(/Dec 2 – Dec 9, 2026/.test(Sc.narration('welcome', quiet, {name: 'Uttam'})));
 }
 
-// The open-source chapter is offered up front, then the card says what the check found.
-{
-  const offer = Sc.openSourceOffer;
-  assert.strictEqual(offer(null, rich()), null, 'an older server sends nothing');
-  assert.strictEqual(offer({candidates: 0, checked_at: null, checked: 0}, sparse()), null, 'no project pushes to GitHub');
-  const fresh = offer({candidates: 22, checked_at: null, checked: 0}, sparse());
-  assert.strictEqual(fresh.state, 'offer');
-  assert.strictEqual(fresh.check, 'Check on GitHub');
-  assert(!fresh.watch && !fresh.forget, 'nothing to watch or forget before a check');
-  assert.strictEqual(fresh.text, 'See which of the 22 repositories your 2026 projects push to are public on GitHub. Public ones with a license get their own chapter.');
-  assert(/the 1 repository your/.test(offer({candidates: 1, checked_at: null, checked: 0}, sparse()).text));
-  const added = offer({candidates: 22, checked_at: 1796816125, checked: 22}, rich());
-  assert.deepStrictEqual([added.state, added.watch, added.check, added.forget], ['added', 'Watch it', 'Check again', 'Forget']);
-  assert.strictEqual(added.text, 'agent-telemetry is public with a license.');
-  assert.strictEqual(added.title, 'You built in the open', 'the chapter’s own title');
-  const many = rich();
-  many.open_source.repositories = ['a', 'b', 'c', 'd', 'e'].map(label => ({slug: 'me/' + label, label, license: 'MIT', active_days: 1, projects: []}));
-  assert.strictEqual(offer({candidates: 9, checked_at: 1, checked: 7}, many).text,
-    'a, b, c and 2 more are public with a license. 2 repositories are new since the last check.');
-  const none = offer({candidates: 3, checked_at: 1796816125, checked: 3}, sparse());
-  assert.deepStrictEqual([none.state, none.watch, none.check, none.forget], ['none', undefined, 'Check again', 'Forget']);
-  assert.strictEqual(none.text, 'None of the 3 repositories is public with a license, so there\'s no open-source chapter.');
-  assert(/1 repository is new since the last check\.$/.test(offer({candidates: 3, checked_at: 1, checked: 2}, sparse()).text));
-  // Checked once, and no project pushes to GitHub any more: the card still says what happened.
-  assert.strictEqual(offer({candidates: 0, checked_at: 1, checked: 0}, sparse()).state, 'none');
-}
-
 // Every device is named, and one whose usage stops short says so.
 {
   const now = 1796816125, when = s => `T${s}`;

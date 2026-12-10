@@ -1,7 +1,7 @@
 /* Replay 2026: the player, share cards and downloads. The facts come from
    /api/replay (replay.py); replay-scenes.js draws them; replay-media.js makes the
-   score, the MP4 and the ZIP. Nothing leaves this machine unless the person asks
-   for the open-source check. */
+   score, the MP4 and the ZIP. The page itself sends nothing anywhere; making the
+   Replay asks GitHub only which project repositories are public (replay.py). */
 (function () {
 "use strict";
 const Sc = window.ReplayScenes, Md = window.ReplayMedia;
@@ -340,68 +340,6 @@ function renderIntro() {
   const devices = Sc.devicesNote(p, when, Date.now() / 1000);
   $("replayDevices").textContent = devices.line;
   $("replayDevicesWarn").textContent = devices.warn;
-  renderOpenSource();
-}
-
-/* The open-source chapter is offered up front, beside the film: Sc.openSourceOffer says
-   whether to offer the GitHub check, or what the last one found. */
-function renderOpenSource(note) {
-  const offer = Sc.openSourceOffer(R.data && R.data.open_source, R.profile), box = $("replayOpenSource");
-  box.hidden = !offer;
-  if (note !== undefined) $("replayOpenNote").textContent = note;
-  if (!offer) return;
-  box.dataset.state = offer.state;
-  $("replayOpenEyebrow").textContent = offer.eyebrow;
-  $("replayOpenTitle").textContent = offer.title;
-  $("replayOpenText").textContent = offer.text;
-  for (const [id, label] of [["replayOpenWatch", offer.watch], ["replayOpenCheck", offer.check], ["replayOpenForget", offer.forget]]) {
-    $(id).hidden = !label;
-    $(id).textContent = label || "";
-  }
-  // Once something was found or checked, checking again is the quiet choice.
-  $("replayOpenCheck").classList.toggle("quiet", offer.state !== "offer");
-}
-function openSourceBusy(text) {
-  for (const id of ["replayOpenWatch", "replayOpenCheck", "replayOpenForget"]) $(id).disabled = Boolean(text);
-  $("replayOpenNote").textContent = text || "";
-}
-function watchOpenSource() {
-  const i = R.tl ? R.tl.chapters.findIndex(c => c.key === "open_source") : -1;
-  if (i >= 0) go(i);
-}
-
-async function checkOpenSource() {
-  const info = (R.data && R.data.open_source) || {};
-  const ok = await askConfirm({
-    title: "Check your repositories on GitHub?",
-    body: `<p>AgentTelemetry will ask GitHub about the ${esc(info.candidates || 0)} repositories your 2026 projects push to. GitHub receives their names (owner/repository) and this computer's address; nothing else leaves this machine.</p><p>Public repositories with a license become the “You built in the open” chapter.</p>`,
-    ok: "Check repositories",
-  });
-  if (!ok) return;
-  await openSourceAction("check", "Asking GitHub…", body =>
-    body.partial ? "GitHub stopped answering partway. You can check again." : "");
-}
-/* Forgetting deletes the saved answers; the chapter leaves the film and the offer returns. */
-function forgetOpenSource() {
-  return openSourceAction("forget", "Forgetting…", () => "");
-}
-async function openSourceAction(action, busy, done) {
-  openSourceBusy(busy);
-  let note = "";
-  try {
-    const res = await fetch("/api/replay/open-source", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action})});
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
-    await load();
-    paint();
-    note = done(body);
-  } catch (e) {
-    note = e.message;
-  }
-  openSourceBusy("");
-  renderOpenSource(note);
-  const next = ["replayOpenWatch", "replayOpenCheck"].map($).find(b => !b.hidden);
-  if (next) next.focus({preventScroll: true});
 }
 
 function renderChapters() {
@@ -916,9 +854,6 @@ function wire() {
   $("replayShare").addEventListener("cancel", e => { e.preventDefault(); history.back(); });
   $("replayShareBack").addEventListener("click", () => history.back());
   $("replayShareOpen").addEventListener("click", openShare);
-  $("replayOpenCheck").addEventListener("click", checkOpenSource);
-  $("replayOpenWatch").addEventListener("click", watchOpenSource);
-  $("replayOpenForget").addEventListener("click", forgetOpenSource);
   $("replaySlidePack").addEventListener("click", savePack);
   $("replayPlayBig").addEventListener("click", () => (R.t >= R.tl.seconds - 0.01 ? go(0) : toggle()));
   $("replayToggle").addEventListener("click", toggle);

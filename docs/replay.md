@@ -3,8 +3,9 @@
 A one-minute, chapter-by-chapter recap of the year with coding agents, built on this
 machine from the ledger. The sidebar's **Replay 2026** button opens a full-screen player;
 everything can be saved as an MP4 (the whole film or one chapter), a PNG per chapter,
-three summary cards, or a ZIP of all of them. No AI calls, no installs, no network unless
-the person asks for the open-source check.
+three summary cards, or a ZIP of all of them. No AI calls and no installs. The only network
+request is the open-source check: making a Replay asks GitHub which of the projects'
+repositories are public (below).
 
 ## Where the facts come from
 
@@ -132,22 +133,29 @@ rewrites its address, then takes it off (`replaceState`), so a reload or Back do
 it again. The VS Code / Open VSX extension's Agent desk button and the
 `agentTelemetry.openReplay` command open that address in the browser.
 
-## Open source (explicit only)
+## Open source (automatic)
 
-The one chapter a person adds, so it is offered up front: a card under the coverage line
-(`#replayOpenSource`, right under the film on phones) shows when this device's 2026
-projects push to GitHub (origin read from each folder's own `.git/config`, worktrees
-included). `ReplayScenes.openSourceOffer()` words it from `/api/replay`'s `open_source`
-counts and the profile: **Add a chapter** with **Check on GitHub** before any check;
-**Added to your Replay** with the repositories found, **Watch it** (jumps to the chapter),
-**Check again** and **Forget** after one; **Checked on GitHub** when none qualified. It
-also counts repositories that are new since the last check. Pro's web dashboard hides the
-card, since the check runs on the device. After `askConfirm()`,
-`POST /api/replay/open-source {"action":"check"}` asks `api.github.com/repos/{owner/repo}`
-for at most 80 repositories, unauthenticated, no proxy, no redirects. GitHub sees the
-repository names and this computer's address. Results live in
-`<native support dir>/replay-open-source.json`; `{"action":"forget"}` deletes them. Only
-public repositories with a detected license count.
+The "You built in the open" chapter is in the film whenever the year has open-source work,
+and skipped when it hasn't: there is nothing to switch on. When a Replay is made
+(`build_replay()`, so also Pro's web Replay, which the device makes), the repositories this
+device's 2026 projects push to (origin read from each folder's own `.git/config`, worktrees
+included) are looked up by `replay.refresh_open_source()`:
+`api.github.com/repos/{owner/repo}`, unauthenticated, no proxy, no redirects, six at a time,
+at most 80. GitHub sees the repository names and this computer's address.
+
+- Answers live in `<native support dir>/replay-open-source.json` (version 2: `repos`, and
+  `at` per repository) and are asked again after a day (`RECHECK_AFTER`); a repository
+  that went public shows up the next day.
+- A Replay waits for GitHub at most `CHECK_BUDGET` (5 s). A check still running carries on
+  and keeps each answer as it comes, so the next opening has them.
+- Rate limited (403/429: 60 unauthenticated requests an hour) pauses checks for an hour;
+  GitHub unreachable pauses them for ten minutes, so an offline Replay doesn't wait each
+  time. Both write to stderr.
+- Only public repositories with a detected license count. A private one answers 404 and
+  stays out.
+
+Projects seen only on a paired device have no folder here, so their repositories aren't
+looked up from this device.
 
 ## Drawing, motion and sound
 
