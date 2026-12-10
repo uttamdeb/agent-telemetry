@@ -148,7 +148,9 @@ switch.
   address, and requires `SHA256SUMS.txt` and GitHub's `digest` (when given) to agree. When
   GitHub gives no digest, the `SHA256SUMS.txt` fallback is the check: the downloaded file's
   SHA-256 must still match it (and the size). The download follows redirects only within
-  GitHub's download hosts, has no proxy, is bounded by the asset size, and is kept in
+  GitHub's download hosts, has no proxy, is bounded by the asset size and by 20 minutes in all
+  (`DOWNLOAD_DEADLINE_SECONDS`; each read takes what one receive brings, `read1`, so a host
+  dripping bytes cannot hold one read past it), and is kept in
   `<native support dir>/updates/` only when size and SHA-256 match. Earlier downloads there
   are removed; a verified file is reused.
 - The hand-over is three files beside `native-control.json`, tied to the app's generation:
@@ -168,7 +170,10 @@ switch.
   quit, swaps the bundles (the backup stays until the new app has opened; a failed move or open
   puts the old one back) and opens the new one, with `--resume-monitoring` when monitoring was
   on. If the helper gives up it leaves `native-update-result.json`, which the next start reports
-  as failed. A translocated or read-only copy never offers it.
+  as failed. A translocated or read-only copy never offers it. As on Windows, a request while
+  the dashboard on the port is not the one this app started (the editor extension's, say) is
+  refused (`SelfUpdate.Failure.notOwned`): that dashboard would keep running, at its old
+  version, under the new app.
 - **Windows:** only an installer build (`BUILD-INFO.json`, bundled runtime) offers it. The
   tray checks the file name and SHA-256 again, starts the installer from the updates folder,
   detached, with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /RELAUNCH=1 /LOG=…`, then quits

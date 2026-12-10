@@ -29,6 +29,7 @@ enum SelfUpdate {
 
     enum Failure: Error, Equatable {
         case notReplaceable
+        case notOwned
         case invalidImage
         case failed
 
@@ -37,6 +38,10 @@ enum SelfUpdate {
             switch self {
             case .notReplaceable:
                 return "This copy of the app can't replace itself here. Use the release page."
+            case .notOwned:
+                // The same words as the Windows app's refusal (windows/self_update.py NOT_OWNED).
+                return "Another AgentTelemetry dashboard is running outside the app, so nothing was changed. "
+                    + "Quit it, then try again."
             case .invalidImage:
                 return "The downloaded update didn't check out, so nothing was changed. Use the release page."
             case .failed:
