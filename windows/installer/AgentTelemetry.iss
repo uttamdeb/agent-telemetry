@@ -94,10 +94,13 @@ begin
 end;
 
 function RunGuard(Operation: String; var ExitCode: Integer): Boolean;
+var Params: String;
 begin
+  Params := '"' + ExpandConstant('{tmp}\Guard\windows\register_install.py') + '" ' + Operation;
+  if Operation = 'close' then
+    Params := Params + ' --app-root "' + ExpandConstant('{app}') + '"';
   Result := Exec(ExpandConstant('{tmp}\Guard\runtime\python.exe'),
-      '"' + ExpandConstant('{tmp}\Guard\windows\register_install.py') + '" ' + Operation,
-      '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+      Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
   if Result then
     Log('AgentTelemetry installer guard ' + Operation + ' exited with code ' + IntToStr(ExitCode))
   else
@@ -106,10 +109,9 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var ExitCode: Integer;
-    CloseDeadline: Int64;
+    MutexDeadline: Int64;
 begin
   Result := InstallBlocked;
-  CloseDeadline := 0;
   ExtractTemporaryFiles('{tmp}\Guard\runtime\*');
   ExtractTemporaryFiles('{tmp}\Guard\native.py');
   ExtractTemporaryFiles('{tmp}\Guard\windows\register_install.py');
@@ -124,14 +126,14 @@ begin
         exit;
       end;
     end;
-    CloseDeadline := GetTickCount64() + 120000;
     if not RunGuard('close', ExitCode) or (ExitCode <> 0) then
       exit;
   end else if ExitCode <> 0 then
     exit;
   { The tray removes its heartbeat just before it releases its single-instance mutex. }
+  MutexDeadline := GetTickCount64() + 5000;
   while not AcquireTrayMutex() do begin
-    if GetTickCount64() >= CloseDeadline then
+    if GetTickCount64() >= MutexDeadline then
       exit;
     Sleep(100);
   end;

@@ -19,6 +19,7 @@ class WindowsInstallerCloseTests(unittest.TestCase):
             support = Path(temporary)
             with mock.patch.object(native, "support_dir", return_value=support):
                 generation = "a" * 32
+                native._write("native-install.json", {"entry": str(support / "windows" / "tray.py")})
                 native._write("native-control.json", {"enabled": True, "generation": generation})
                 native._write("native-status.json", {"generation": generation, "time": time.time()})
 
@@ -30,41 +31,59 @@ class WindowsInstallerCloseTests(unittest.TestCase):
                     self.assertTrue(native.status()["running"])
                     native.unregister(generation)
 
-                register_install.close_running_app(clock=lambda: 0.0, sleep=finish_save)
+                register_install.close_running_app(support, clock=lambda: 0.0, sleep=finish_save)
                 self.assertFalse(native.status()["running"])
 
     def test_close_does_not_write_when_the_tray_is_already_closed(self):
         with mock.patch.object(register_install.native, "status", return_value={"running": False}), \
              mock.patch.object(register_install.native, "action") as action:
-            register_install.close_running_app()
+            register_install.close_running_app(Path.cwd())
         action.assert_not_called()
 
     def test_close_returns_a_failure_if_the_tray_never_finishes_saving(self):
         close = register_install.close_running_app
         times = iter((0.0, 0.0, 0.5, 1.0))
         sleep = mock.Mock()
-        with mock.patch.object(register_install.native, "status", return_value={"running": True}), \
-             mock.patch.object(register_install.native, "action") as action, \
+        root = Path.cwd()
+        native = register_install.native
+        control = {"generation": "a" * 32, "enabled": True}
+        records = {"native-install.json": {"entry": str(root / "windows" / "tray.py")},
+                   "native-control.json": control, "native-status.json": {"generation": control["generation"]}}
+        with mock.patch.object(native, "status", return_value={"running": True}), \
+             mock.patch.object(native, "_read", side_effect=records.__getitem__), \
+             mock.patch.object(native, "action",
+                               side_effect=lambda enabled: control.update(enabled=enabled)) as action, \
              mock.patch.object(register_install.sys, "platform", "win32"), \
              mock.patch.object(register_install, "close_running_app",
-                               side_effect=lambda: close(timeout=1.0, clock=lambda: next(times), sleep=sleep)), \
+                               side_effect=lambda app: close(app, timeout=1.0, clock=lambda: next(times), sleep=sleep)), \
              mock.patch("sys.stderr"):
-            self.assertEqual(register_install.main(["close"]), 1)
+            self.assertEqual(register_install.main(["close", "--app-root", str(root)]), 1)
         action.assert_called_once_with(False)
         self.assertEqual(sleep.call_args_list, [mock.call(0.5), mock.call(0.5)])
+
+    def test_close_leaves_a_different_installation_running(self):
+        native = register_install.native
+        root = Path.cwd()
+        with mock.patch.object(native, "status", return_value={"running": True}), \
+             mock.patch.object(native, "_read", return_value={"entry": str(root / "other" / "windows" / "tray.py")}), \
+             mock.patch.object(native, "action") as action:
+            with self.assertRaisesRegex(ValueError, "different AgentTelemetry installation"):
+                register_install.close_running_app(root)
+        action.assert_not_called()
 
     def test_setup_confirms_then_closes_then_holds_the_tray_mutex_until_install(self):
         script = (Path(install.__file__).parent / "windows" / "installer" / "AgentTelemetry.iss").read_text(encoding="utf-8")
         prepare = script.split("function PrepareToInstall", 1)[1].split("procedure CurStepChanged", 1)[0]
         ordered = (
             "RunGuard('check'", "if not WizardSilent()", "['Continue', 'Cancel']",
-            "RunGuard('close'", "AcquireTrayMutex()", "RunGuard('check'",
+            "RunGuard('close'", "MutexDeadline := GetTickCount64() + 5000", "AcquireTrayMutex()", "RunGuard('check'",
         )
         previous = -1
         for phrase in ordered:
             previous = prepare.index(phrase, previous + 1)
         self.assertIn("postinstall nowait skipifsilent", script)
-        self.assertIn("ReleaseTrayMutex();", script.split("procedure CurStepChanged", 1)[1])
+        postinstall = script.split("procedure CurStepChanged", 1)[1].split("procedure DeinitializeSetup", 1)[0]
+        self.assertIn("ReleaseTrayMutex();", postinstall)
 
     def test_silent_relaunch_is_explicit_and_uses_the_installed_launcher(self):
         script = (Path(install.__file__).parent / "windows" / "installer" / "AgentTelemetry.iss").read_text(encoding="utf-8")
