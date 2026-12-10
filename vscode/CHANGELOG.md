@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.8 (pre-release)
+
+- The bundled AgentTelemetry 2.3.8 backend: Copilot CLI sessions show as "Copilot CLI" under the names Copilot gives them, finished Copilot runs lose a false warning, and OpenCode reasoning counts inside output again.
+- The Agent desk's Replay 2026 button glows like the dashboard's.
+
 ## 2.3.7 (pre-release)
 
 - The bundled AgentTelemetry 2.3.7 backend: Replay 2026, Meta's Muse models at their list prices, and Codex fast-mode turns priced at OpenAI's Fast rates.
