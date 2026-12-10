@@ -11,6 +11,10 @@ attributed to Copilot, including custom endpoint models.
    timestamps, tool calls, errors, interruptions and successful compactions.
    Full prompts, reasoning text, tool arguments/results, summaries and credentials
    are not copied into the ledger. The usual first-prompt session title is retained.
+   The `workspace.yaml` beside it gives the session's name when it was given one
+   (`copilot --name`, `/rename`: `user_named: true`); that name is the title, as in
+   Copilot's own session list. Unnamed, Copilot stores the first prompt there, which
+   isn't read. The file is in the signature, so a rename re-reads the session.
 2. `<editor-data>/agentSessionData/<host-id>/session.db`: the native SDK id in
    `session_metadata.defaultChatProviderData`, title/branch metadata, and per-turn
    `turn_usage`. `turns.event_id` links each usage row to its actual SDK user event.
