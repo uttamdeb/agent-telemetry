@@ -67,6 +67,8 @@ and ask you to confirm once. It takes about a minute.
 
 #### macOS 13 or later
 
+On older macOS the first message may be worded differently; the steps are the same.
+
 1. Open the DMG, drag **AgentTelemetry** to Applications and open it. macOS says
    “AgentTelemetry” Not Opened. Click **Done**, not Move to Trash.<br>
    <picture>
@@ -80,16 +82,16 @@ and ask you to confirm once. It takes about a minute.
      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-open-anyway-dark.svg">
      <img src="docs/assets/first-launch/mac-open-anyway-light.svg" width="380" alt="Step 2. System Settings, Privacy and Security. Under Security it says “AgentTelemetry” was blocked to protect your Mac, with the Open Anyway button circled.">
    </picture>
-3. macOS asks again. Click **Open Anyway**.<br>
+3. The prompt reappears. Click **Open Anyway** (some macOS versions label this button **Open**).<br>
    <picture>
      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-confirm-dark.svg">
-     <img src="docs/assets/first-launch/mac-confirm-light.svg" width="380" alt="Step 3. A second alert asks Open “AgentTelemetry”?, with the Open Anyway button circled.">
+     <img src="docs/assets/first-launch/mac-confirm-light.svg" width="380" alt="Step 3. The prompt reappears, with the Open Anyway button circled (some macOS versions label it Open).">
    </picture>
-4. Enter your Mac password or use Touch ID, then click **OK**. The app opens, and from now on it opens
+4. Enter your Mac password and click **OK**, or use Touch ID. The app opens, and from now on it opens
    with a double-click.<br>
    <picture>
      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-password-dark.svg">
-     <img src="docs/assets/first-launch/mac-password-light.svg" width="380" alt="Step 4. A password prompt with the OK button circled.">
+     <img src="docs/assets/first-launch/mac-password-light.svg" width="380" alt="Step 4. Enter your Mac password and click OK, or use Touch ID. The OK button is circled.">
    </picture>
 
 Since macOS 15 Sequoia, Control-click then Open no longer works for apps that are not notarized

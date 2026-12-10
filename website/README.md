@@ -45,7 +45,7 @@ settings with the source. Keep API tokens outside the repository and deployment 
 The files are ready to host as a static site. Download links point to the AgentTelemetry
 v2.1.0 release: macOS 13+ Apple Silicon and Intel DMGs, and a Windows
 10/11 x64 installer. Those downloads are unsigned/unnotarized; see the repository README
-for installation notes and checksums. Each download card has an "Opening it the first time" disclosure with the
+for installation notes and checksums. Each download card has a "First launch on macOS" / "First launch on Windows" disclosure with the
 Gatekeeper and SmartScreen steps as pictures (`assets/first-launch/`, dark theme) beside written instructions. The hero install chooser works without JavaScript
 and links to those assets, the editor card, and the Linux/source alternative. Linux uses
 the browser dashboard; a native tray app is available for macOS and Windows. The editor
