@@ -788,7 +788,7 @@ async function showShare(view) {
   $("replayShareDetail").hidden = !card;
   $("replaySlidePack").hidden = Boolean(card);
   $("replayCardSave").hidden = !card;
-  $("replayShareBackLabel").textContent = card ? "Back to cards" : "Back to replay";
+  $("replayShareBackLabel").textContent = card ? "Back to cards" : "Back to Replay";
   if (!dlg.open) dlg.showModal();
   if (card) {
     const [kind, key] = card.split(":");
@@ -829,8 +829,8 @@ function shareMsg(text) {
   el.textContent = text;
   setStatus(text);
 }
-function saveSlide(c) { shareSave(async () => save(chapterFile(c, "png", "Recaps"), (await slideBlob(c)).blob)); }
-function saveCard(layout, label) { shareSave(async () => save(`AgentTelemetry Recaps 2026 - ${label}.png`, (await cardBlob(layout)).blob)); }
+function saveSlide(c) { shareSave(async () => save(chapterFile(c, "png", "Replay"), (await slideBlob(c)).blob)); }
+function saveCard(layout, label) { shareSave(async () => save(`AgentTelemetry Replay 2026 - ${label}.png`, (await cardBlob(layout)).blob)); }
 function savePack() {
   shareSave(async () => {
     const files = [];
@@ -843,7 +843,7 @@ function savePack() {
       const entry = await cardBlob(layout);
       files.push({name: `summary-${label.toLowerCase()}.png`, data: new Uint8Array(await entry.blob.arrayBuffer())});
     }
-    return save("AgentTelemetry Recaps 2026 - Slides.zip", new Blob(Md.zip(files), {type: "application/zip"}));
+    return save("AgentTelemetry Replay 2026 - Slides.zip", new Blob(Md.zip(files), {type: "application/zip"}));
   });
 }
 

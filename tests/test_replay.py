@@ -646,7 +646,9 @@ class Saving(unittest.TestCase):
             second = R.save_file("AgentTelemetry Replay 2026.mp4", self.MP4, tmp)
             self.assertEqual(os.path.basename(first), "AgentTelemetry Replay 2026.mp4")
             self.assertEqual(os.path.basename(second), "AgentTelemetry Replay 2026 (2).mp4")
-            R.save_file("AgentTelemetry Recaps 2026 - 03 Your top project.png", self.PNG, tmp)
+            R.save_file("AgentTelemetry Replay 2026 - 03 Your top project.png", self.PNG, tmp)
+            # The share images were named "Recaps" until 2.3.8; a page open across the update still saves.
+            R.save_file("AgentTelemetry Recaps 2026 - Portrait.png", self.PNG, tmp)
 
     def test_rejects_other_names_and_wrong_contents(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -657,7 +659,7 @@ class Saving(unittest.TestCase):
             with self.assertRaises(ValueError):
                 R.save_file("AgentTelemetry Replay 2026.mp4", self.PNG, tmp)
             with self.assertRaises(ValueError):
-                R.save_file("AgentTelemetry Recaps 2026 - Slides.zip", b"", tmp)
+                R.save_file("AgentTelemetry Replay 2026 - Slides.zip", b"", tmp)
             self.assertEqual(os.listdir(tmp), [])
 
 
