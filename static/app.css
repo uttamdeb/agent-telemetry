@@ -373,6 +373,10 @@ input[type=date]{color-scheme:inherit}
 .tool-icon-unknown{font-size:12px;font-weight:600;color:var(--text-3)}
 .bar-name>.tool-icon{width:20px;height:20px}
 .badge .tool-icon,.legend .tool-icon,th .tool-icon{width:14px;height:14px}
+/* A model's maker beside its name: after the swatch, before the name. Flex rows space it with their gap. */
+.maker-icon{width:15px;height:15px;margin-right:7px}
+.bar-name>.maker-icon,.dd-item .maker-icon,.prov-h .maker-icon,.tool-label>.maker-icon{width:15px;height:15px;margin-right:0}
+.legend .maker-icon{width:13px;height:13px}
 
 /* ---------- facts list ---------- */
 .facts{display:flex;flex-direction:column}

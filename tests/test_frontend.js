@@ -215,6 +215,47 @@ assert.ok(run(`srcBadge('copilot')`).includes('/static/tool-icons/copilot.svg'))
 assert.ok(run(`toolLabel('codex')`).includes('aria-hidden="true"'));
 assert.ok(run(`legendHTML('test',[{source:'codex',label:'Codex',color:'#fff'}])`).includes('data-k="Codex"'));
 assert.ok(!run(`toolIcon('<img src=x onerror=alert(1)>')`).includes('<img src=x'));
+{
+  // A model's maker mark: the backend's four providers, then the model families it files under "Other",
+  // as the parsers spell them (PRICING, OpenCode, Copilot, Cursor, Hermes). Unknown makers get no mark.
+  const makers={
+    'Claude Opus 5.5':'anthropic','GPT-6.2 Sol':'openai','GPT-6.1 Terra (fast)':'openai','o3':'openai','GPT-OSS':'openai',
+    'Gemini 3 Flash':'google','Gemma 4 26B':'google','Muse Ember 1.1':'meta','muse-ember-1.1-instruct':'meta',
+    'MAI Code 2 Flash':'microsoft','MAI-Code-1.1-Flash':'microsoft','MAI Code 2':'microsoft',
+    'GLM 5.3':'zai','GLM 5.2':'zai','Kimi K2.7 Code':'moonshot','Kimi K3':'moonshot',
+    'DeepSeek V4 Flash Free':'deepseek','Qwen 3.7 Max':'qwen','qwen3-coder':'qwen','Grok Code Fast 1':'xai',
+    'Codestral 25.08':'mistral','Devstral Medium':'mistral','MiniMax M2':'minimax','Cursor Composer 2':'cursor',
+    'Hermes 4 405B':'nous','nousresearch/hermes-4-70b':'nous',
+    'Raptor Mini':null,'Big Pickle':null,'North Mini Code':null,'codex-auto-review':null,'Unknown':null,'Auto':null,'(synthetic)':null,
+  };
+  const vendors={'Claude Opus 5.5':'Anthropic','GPT-6.2 Sol':'OpenAI','GPT-6.1 Terra (fast)':'OpenAI','o3':'OpenAI','GPT-OSS':'OpenAI',
+    'Gemini 3 Flash':'Google','Gemma 4 26B':'Google','Muse Ember 1.1':'Meta','muse-ember-1.1-instruct':'Meta'};
+  run(`RAW={model_vendor:${JSON.stringify(vendors)}}`);
+  for(const [model,maker] of Object.entries(makers))
+    assert.equal(run(`modelMaker(${JSON.stringify(model)})`),maker,model);
+  for(const key of run(`Object.keys(MAKERS)`)){
+    const icon=run(`MAKERS[${JSON.stringify(key)}].icon`);
+    assert.ok(fs.existsSync(path.join(root,'static/tool-icons',icon+'.svg')),key+' lacks its bundled mark');
+    const html=run(`makerIcon(${JSON.stringify(key)})`);
+    assert.match(html,/role="img" aria-label="Made by [^"]+"/);
+    assert.ok(html.includes(`/static/tool-icons/${icon}.svg`) && !html.includes('https://'));
+  }
+  assert.match(run(`modelIcon('GPT-6.2 Sol',true)`),/aria-hidden="true"[^>]*><img src="\/static\/tool-icons\/openai\.svg"/);
+  assert.equal(run(`modelIcon('Big Pickle')`),'','an unknown maker draws nothing');
+  assert.match(run(`modelIcon('Big Pickle',false,true)`),/maker-icon none" aria-hidden="true"/,'a table keeps the room');
+  assert.match(run(`providerIcon('Meta')`),/meta\.svg/);
+  assert.equal(run(`providerIcon('Other')`),'');
+  assert.match(run(`legendHTML('m',[{label:'MAI Code 2 Flash',model:'MAI Code 2 Flash',color:'#fff'}])`),/microsoft\.svg[^]*MAI Code 2 Flash/);
+  assert.match(run(`legendStatic([{label:'Anthropic',provider:'Anthropic',color:'#fff'}])`),/anthropic\.svg/);
+  assert.doesNotMatch(run(`legendHTML('m',[{label:'<img src=x onerror=alert(1)>',model:'<img src=x onerror=alert(1)>',color:'#fff'}])`),/<img src=x/);
+  // Every maker mark is in each package's file list, so no build ships a broken image.
+  const lists=['pyproject.toml','MANIFEST.in','vscode/scripts/backend-files.js','tests/check_python_distribution.py']
+    .map(name=>[name,fs.readFileSync(path.join(root,name),'utf8')]);
+  for(const icon of new Set(run(`Object.values(MAKERS).map(m=>m.icon)`)))
+    for(const [name,text] of lists) assert.ok(text.includes(`static/tool-icons/${icon}.svg`),`${name} lacks ${icon}.svg`);
+  for(const [name,text] of lists) assert.ok(text.includes('static/tool-icons/LICENSE.lobe-icons.txt'),`${name} lacks the Lobe Icons licence`);
+  run(`RAW=null`);
+}
 assert.ok(!run(`renameButton({device:'Mac',source:'codex',id:'fixture',title:'<img src=x onerror=alert(1)>'})`).includes('<img src=x'));
 assert.notEqual(run(`sessionIdentity({device:'Mac',source:'codex',id:'same'})`),
                 run(`sessionIdentity({device:'PC',source:'codex',id:'same'})`));
