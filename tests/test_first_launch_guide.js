@@ -59,6 +59,7 @@ assert.match(html, /Click <b>Done<\/b>/);
 assert.match(html, /Click <b>Run anyway<\/b>/);
 const css = read('website/styles.css');
 assert.match(css, /\.first-launch-steps img/);
-const cssHash = require('crypto').createHash('sha256').update(css).digest('hex').slice(0, 12);
+// Hash the committed bytes (LF): a Windows checkout turns them into CRLF, which is not what the site serves.
+const cssHash = require('crypto').createHash('sha256').update(css.replace(/\r\n/g, '\n')).digest('hex').slice(0, 12);
 assert.match(html, new RegExp(`styles\\.css\\?v=${cssHash}`), 'styles.css carries its content version');
 console.log('first-launch guide checks passed');
