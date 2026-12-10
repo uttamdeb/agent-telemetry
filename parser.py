@@ -2517,6 +2517,40 @@ def _sdk_stat(path):
         return None
 
 
+def _copilot_cli_name(path):
+    """The name a Copilot CLI session was given (`--name` or `/rename`), from the workspace.yaml
+    beside its events.jsonl. For an unnamed session Copilot keeps the first prompt there
+    (`user_named: false`); the events already give that, so only a chosen name is taken. Only
+    the top-level `name:` line is read, as a plain or quoted scalar."""
+    try:
+        with open(os.path.join(os.path.dirname(path), "workspace.yaml"), encoding="utf-8") as f:
+            text = f.read(65536)
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        sys.stderr.write(f"[parse:copilot] {path}: workspace.yaml unreadable: {e}\n")
+        return None
+    fields = {}
+    for line in text.splitlines():
+        m = re.match(r"([a-z_]+):[ \t]*(.*)$", line)
+        if m and m.group(1) not in fields:
+            fields[m.group(1)] = m.group(2).strip()
+    if fields.get("user_named") != "true":
+        return None
+    raw = fields.get("name", "")
+    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
+        raw = raw[1:-1].replace("''", "'")
+    elif len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    elif raw[:1] in ("|", ">", "&", "*", "!", "'", '"'):
+        return None                      # block scalars, anchors and tags are not names
+    name = " ".join(str(raw).split())
+    return name if name and name.isprintable() else None
+
+
 def _copilot_sdk_hosts():
     """Index only canonical host databases, never tool-output/peer-chat copies."""
     roots = tuple(COPILOT_ROOTS)
@@ -2576,7 +2610,11 @@ def _sdk_tokens(data):
 def _update_copilot_sdk(previous, path):
     sid = _leaf(os.path.dirname(path))
     hosts = _copilot_sdk_hosts().get(sid, [])
-    sig = [_sdk_stat(path)] + [[db, _sdk_stat(db), _sdk_stat(db + "-wal")] for db, _ in hosts]
+    # workspace.yaml carries the session's name: a rename re-reads the session, and an entry
+    # read before the name was taken has a shorter signature, so it is read once more.
+    workspace = os.path.join(os.path.dirname(path), "workspace.yaml")
+    sig = [_sdk_stat(path)] + [[db, _sdk_stat(db), _sdk_stat(db + "-wal")] for db, _ in hosts] \
+        + [["workspace.yaml", _sdk_stat(workspace)]]
     if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == 3:
         return previous
     lines, offset = _read_new_bytes(path, 0)
@@ -2588,6 +2626,8 @@ def _update_copilot_sdk(previous, path):
     if previous and previous.get("title"):
         _set_title(fresh, previous["title"], "ai")
     parse_copilot_sdk(fresh, lines, hosts, previous)
+    # The session's current name outranks a first prompt and an older title event.
+    _set_title(fresh, _copilot_cli_name(path), "custom")
     fresh["_sig"] = sig
     _finalize_session(fresh, "copilot", path)
     fresh["sessions"][0]["id"] = sid[:8]

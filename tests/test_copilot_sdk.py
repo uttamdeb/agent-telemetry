@@ -102,6 +102,45 @@ class CopilotSDKTests(unittest.TestCase):
         # Once marked, an unchanged session is not read again.
         self.assertIs(self.parse(again, write=False), again)
 
+    def workspace(self, name, user_named=True):
+        (self.path.parent / "workspace.yaml").write_text(
+            f"id: {self.SID}\ncwd: /tmp/review/pr125\nclient_name: github/cli\nname: {name}\n"
+            f"user_named: {'true' if user_named else 'false'}\nsummary_count: 0\n", encoding="utf-8")
+
+    def test_a_copilot_cli_session_shows_the_name_it_was_given(self):
+        # 2026-12-10: review sessions started with `copilot --name rv123-b -p "You are a senior Python
+        # reviewer…"` listed under that prompt, while Copilot itself lists them as rv123-b. The name is
+        # only in workspace.yaml; the events carry no title event.
+        self.events[1:] = [self.event("user.message", "u1", 1, {"content": "You are a senior Python reviewer"})]
+        self.workspace("rv123-b")
+        agg = self.parse()
+        self.assertEqual(agg["title"], "rv123-b")
+        # A rename in Copilot rewrites only workspace.yaml: the unchanged events are read again.
+        workspace = self.path.parent / "workspace.yaml"
+        before = workspace.stat().st_mtime_ns
+        self.workspace("'review: pr 125 ''b'''")
+        os.utime(workspace, ns=(before + 1_000_000_000, before + 1_000_000_000))
+        renamed = self.parse(agg, write=False)
+        self.assertEqual(renamed["title"], "review: pr 125 'b'")
+        self.assertIs(self.parse(renamed, write=False), renamed, "unchanged files are not read again")
+        # An entry read before names were taken (no workspace.yaml in its signature) is read once more.
+        old = copy.deepcopy(renamed)
+        old["_sig"] = old["_sig"][:-1]
+        old["title"] = "You are a senior Python reviewer"
+        self.assertEqual(self.parse(old, write=False)["title"], "review: pr 125 'b'")
+
+    def test_an_unnamed_copilot_cli_session_keeps_its_first_prompt(self):
+        # Unnamed, Copilot stores the first prompt as the name (user_named: false); the prompt title stays.
+        self.events[1:] = [self.event("user.message", "u1", 1, {"content": "Fix the flaky test"})]
+        self.workspace("'Fix the flaky test, quoted by Copilot'", user_named=False)
+        self.assertEqual(self.parse()["title"], "Fix the flaky test")
+        for bad in ("|", "&anchor", "\"unterminated", "bad\u0007bell"):
+            with self.subTest(name=bad):
+                self.workspace(bad)
+                self.assertIsNone(P._copilot_cli_name(str(self.path)))
+        (self.path.parent / "workspace.yaml").unlink()
+        self.assertIsNone(P._copilot_cli_name(str(self.path)))
+
     def test_discovery_and_exact_host_totals_not_context_or_last_call(self):
         self.turn(1)
         con = self.store()
