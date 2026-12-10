@@ -80,11 +80,11 @@ class OpenCodeRetentionTests(RetentionBase):
         self.db.execute("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, "
                         "time_created INTEGER, data TEXT, type TEXT, seq INTEGER)")
 
-    def session(self, sid, created=STAMP):
+    def session(self, sid, created=STAMP, version="1.3.0"):
         # Created under OpenCode 1.3.0, whose output includes reasoning: a turn is 135 tokens.
         self.db.execute("INSERT INTO session_v2 VALUES (?,?,?,?,?,?,?,?,?,?)",
                         (sid, "/mock/" + sid, "Title " + sid, "build",
-                         '{"id":"glm-5.3","providerID":"fixture"}', "1.3.0", None,
+                         '{"id":"glm-5.3","providerID":"fixture"}', version, None,
                          created, created + 60000, None))
 
     def message(self, sid, number, role, created=None, tokens=None):
@@ -110,6 +110,43 @@ class OpenCodeRetentionTests(RetentionBase):
         self.db.execute("DELETE FROM session_message WHERE session_id=?", (sid,))
         self.db.execute("DELETE FROM session_v2 WHERE id=?", (sid,))
         self.db.commit()
+
+    def test_usage_kept_before_reasoning_joined_output_is_folded_once(self):
+        # Review of #128: a message or session OpenCode deleted before the first re-read kept
+        # its output without reasoning, so a row showed more reasoning than output.
+        tokens = {"input": 10, "output": 50, "reasoning": 39, "cache": {"read": 100, "write": 20}}
+        for sid, created in (("ses_alpha_long_identity", STAMP), ("ses_beta_long_identity", STAMP + 3600_000)):
+            self.session(sid, created, version="2.0.25")
+            for n in range(2):
+                self.message(sid, 2 * n, "user", created + 2 * n * 1000)
+                self.message(sid, 2 * n + 1, "assistant", created + (2 * n + 1) * 1000, tokens=tokens)
+        self.db.commit()
+        with patch.object(P, "_opencode_fold", lambda out, reason, version, v2=False: out):
+            self.refresh()                                # counted by the parser before the fold,
+        old = self.entry(self.path)
+        del old["opencode_revision"]
+        for session in old["sessions"]:
+            del session["reason"]                         # whose sessions carried no reasoning total
+        self.assertEqual(self.usage()["tokens"], 4 * 180)
+        # An undo deletes alpha's second reply and beta is deleted whole; then the new parser reads.
+        self.db.execute("DELETE FROM session_message WHERE id=?", ("msg-ses_alpha_long_identity-3",))
+        self.delete_session("ses_beta_long_identity")
+        self.refresh()
+        folded = self.usage()
+        self.assertEqual((folded["tokens"], folded["hourly"], folded["session_tokens"]), (4 * 219,) * 3)
+        records = D.build_payload()["records"]
+        self.assertEqual(sum(r["out"] for r in records), 4 * 89)
+        self.assertTrue(all(r["reason"] <= r["out"] for r in records))
+        sessions = self.sessions()
+        self.assertTrue(sessions["ses_beta_long_identity"]["retained"])
+        for sid in ("ses_alpha_long_identity", "ses_beta_long_identity"):
+            self.assertEqual((sessions[sid]["out"], sessions[sid]["reason"]), (2 * 89, 2 * 39))
+        self.assertEqual(self.entry(self.path)["totals"]["reason"], 4 * 39)
+        # Nothing folds twice: not on an unchanged store, nor after later work.
+        self.refresh()
+        self.assertEqual(self.usage(), folded)
+        self.message("ses_alpha_long_identity", 9, "user", STAMP + 9000); self.db.commit(); self.refresh()
+        self.assertEqual(self.usage()["tokens"], 4 * 219)
 
     def test_deleted_session_keeps_every_total_and_shows_as_deleted(self):
         self.conversation("ses_alpha_long_identity"); self.conversation("ses_beta_long_identity", STAMP + 3600_000)
