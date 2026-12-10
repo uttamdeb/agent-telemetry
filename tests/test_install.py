@@ -66,6 +66,13 @@ class WindowsInstallerCloseTests(unittest.TestCase):
         self.assertIn("postinstall nowait skipifsilent", script)
         self.assertIn("ReleaseTrayMutex();", script.split("procedure CurStepChanged", 1)[1])
 
+    def test_silent_relaunch_is_explicit_and_uses_the_installed_launcher(self):
+        script = (Path(install.__file__).parent / "windows" / "installer" / "AgentTelemetry.iss").read_text(encoding="utf-8")
+        relaunch = next(line for line in script.splitlines() if "Check: RelaunchRequested" in line)
+        self.assertIn('register_install.py"" launch"', relaunch)
+        self.assertIn("Flags: postinstall nowait runhidden;", relaunch)
+        self.assertIn("WizardSilent() and (ExpandConstant('{param:RELAUNCH|0}') = '1')", script)
+
 
 class WindowsPayloadTests(unittest.TestCase):
     def test_staged_dashboard_imports_all_allowlisted_backend_modules(self):

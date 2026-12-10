@@ -53,6 +53,8 @@ Name: "{userprograms}\AgentTelemetry"; Filename: "{app}\runtime\pythonw.exe"; Pa
 
 [Run]
 Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\windows\register_install.py"" launch"; Description: "Open AgentTelemetry"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+; postinstall runs after the app controls are registered and the tray mutex is released.
+Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\windows\register_install.py"" launch"; WorkingDir: "{app}"; Flags: postinstall nowait runhidden; Check: RelaunchRequested
 
 [Code]
 const InstallBlocked =
@@ -65,6 +67,13 @@ function GetLastError(): DWORD;
   external 'GetLastError@kernel32.dll stdcall';
 function CloseHandle(hObject: THandle): BOOL;
   external 'CloseHandle@kernel32.dll stdcall';
+function GetTickCount64(): Int64;
+  external 'GetTickCount64@kernel32.dll stdcall';
+
+function RelaunchRequested(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
 
 procedure ReleaseTrayMutex();
 begin
@@ -89,12 +98,18 @@ begin
   Result := Exec(ExpandConstant('{tmp}\Guard\runtime\python.exe'),
       '"' + ExpandConstant('{tmp}\Guard\windows\register_install.py') + '" ' + Operation,
       '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  if Result then
+    Log('AgentTelemetry installer guard ' + Operation + ' exited with code ' + IntToStr(ExitCode))
+  else
+    Log('AgentTelemetry installer guard ' + Operation + ' could not run');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var ExitCode, Attempt: Integer;
+var ExitCode: Integer;
+    CloseDeadline: Int64;
 begin
   Result := InstallBlocked;
+  CloseDeadline := 0;
   ExtractTemporaryFiles('{tmp}\Guard\runtime\*');
   ExtractTemporaryFiles('{tmp}\Guard\native.py');
   ExtractTemporaryFiles('{tmp}\Guard\windows\register_install.py');
@@ -109,18 +124,17 @@ begin
         exit;
       end;
     end;
+    CloseDeadline := GetTickCount64() + 120000;
     if not RunGuard('close', ExitCode) or (ExitCode <> 0) then
       exit;
   end else if ExitCode <> 0 then
     exit;
   { The tray removes its heartbeat just before it releases its single-instance mutex. }
-  for Attempt := 1 to 20 do begin
-    if AcquireTrayMutex() then
-      break;
+  while not AcquireTrayMutex() do begin
+    if GetTickCount64() >= CloseDeadline then
+      exit;
     Sleep(100);
   end;
-  if TrayInstallMutex = 0 then
-    exit;
   if not RunGuard('check', ExitCode) or (ExitCode <> 0) then begin
     ReleaseTrayMutex();
     exit;
