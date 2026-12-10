@@ -134,7 +134,6 @@ html.replay-open{overflow:hidden}
 .rp-status .rp-link[hidden]{display:none}
 .rp-all{margin:15px 0 0;border-top:1px solid var(--edge)}
 .rp-all summary{cursor:pointer;padding:11px 0;font-size:.84rem;font-weight:710}
-.rp-all .rp-link[hidden]{display:none}
 .rp-chapters{max-height:min(230px,28vh);overflow-y:auto;scrollbar-width:thin;list-style:none;padding:1px 4px 1px 1px;margin:0 0 13px;display:grid;gap:4px}
 .rp-chapters li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border:1px solid #83ac9f36;border-radius:8px}
 .rp-chapters li.current{background:#83c3af26;border-color:#7eb39e67}

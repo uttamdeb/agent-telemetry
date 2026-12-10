@@ -1,7 +1,7 @@
 /* Replay 2026: the player, share cards and downloads. The facts come from
    /api/replay (replay.py); replay-scenes.js draws them; replay-media.js makes the
-   score, the MP4 and the ZIP. Nothing leaves this machine unless the person asks
-   for the open-source check. */
+   score, the MP4 and the ZIP. The page itself sends nothing anywhere; making the
+   Replay asks GitHub only which project repositories are public (replay.py). */
 (function () {
 "use strict";
 const Sc = window.ReplayScenes, Md = window.ReplayMedia;
@@ -340,32 +340,6 @@ function renderIntro() {
   const devices = Sc.devicesNote(p, when, Date.now() / 1000);
   $("replayDevices").textContent = devices.line;
   $("replayDevicesWarn").textContent = devices.warn;
-  const info = R.data && R.data.open_source;
-  $("replayOpenSource").hidden = !(info && (info.candidates || info.checked_at));
-}
-
-async function checkOpenSource() {
-  const info = (R.data && R.data.open_source) || {};
-  const ok = await askConfirm({
-    title: "Check your repositories on GitHub?",
-    body: `<p>AgentTelemetry will ask GitHub about the ${esc(info.candidates || 0)} repositories your 2026 projects push to. GitHub receives their names (owner/repository) and this computer's address; nothing else leaves this machine.</p><p>Public repositories with a license become the “You built in the open” chapter.</p>`,
-    ok: "Check repositories",
-  });
-  if (!ok) return;
-  setStatus("Asking GitHub…");
-  try {
-    const res = await fetch("/api/replay/open-source", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "check"})});
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
-    R.data = null;
-    await load();
-    const status = body.partial ? "GitHub stopped answering partway. You can check again." :
-      body.public ? "" : "No public repositories with a license were found.";
-    setStatus(status);
-    paint();
-  } catch (e) {
-    setStatus(e.message);
-  }
 }
 
 function renderChapters() {
@@ -880,7 +854,6 @@ function wire() {
   $("replayShare").addEventListener("cancel", e => { e.preventDefault(); history.back(); });
   $("replayShareBack").addEventListener("click", () => history.back());
   $("replayShareOpen").addEventListener("click", openShare);
-  $("replayOpenSource").addEventListener("click", checkOpenSource);
   $("replaySlidePack").addEventListener("click", savePack);
   $("replayPlayBig").addEventListener("click", () => (R.t >= R.tl.seconds - 0.01 ? go(0) : toggle()));
   $("replayToggle").addEventListener("click", toggle);

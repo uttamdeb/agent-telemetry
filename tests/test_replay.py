@@ -636,6 +636,110 @@ class OpenSource(unittest.TestCase):
             self.assertIsNone(R.git_origin(str(Path(tmp, "missing"))))
 
 
+class AutomaticOpenSourceCheck(unittest.TestCase):
+    """Making a Replay asks GitHub by itself; answers are kept for a day. No network here."""
+    PUBLIC = {"public": True, "license": "MIT", "name": "lib", "slug": "me/lib"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "os.json")
+        self.asked = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, answers):
+        def fake(slug):
+            self.asked.append(slug)
+            answer = answers.get(slug, {"public": False})
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return fake
+
+    def test_asks_once_then_keeps_the_answers_for_a_day(self):
+        fake = self.check({"me/lib": self.PUBLIC})
+        stored = R.refresh_open_source(self.path, ["me/lib", "me/secret"], check=fake, now=1000)
+        self.assertEqual(sorted(self.asked), ["me/lib", "me/secret"])
+        self.assertEqual(stored["repos"]["me/lib"], self.PUBLIC)
+        self.assertEqual(stored["repos"]["me/secret"], {"public": False})
+        self.asked.clear()
+        R.refresh_open_source(self.path, ["me/lib", "me/secret"], check=fake, now=1000 + R.RECHECK_AFTER - 5)
+        self.assertEqual(self.asked, [], "answered within a day: GitHub isn't asked again")
+        R.refresh_open_source(self.path, ["me/lib", "me/secret", "me/new"], check=fake, now=1000 + 60)
+        self.assertEqual(self.asked, ["me/new"], "only a repository never asked about")
+
+    def test_asks_again_after_a_day(self):
+        R.refresh_open_source(self.path, ["me/lib"], check=self.check({}), now=1000)
+        self.asked.clear()
+        stored = R.refresh_open_source(self.path, ["me/lib"], check=self.check({"me/lib": self.PUBLIC}),
+                                       now=1000 + R.RECHECK_AFTER + 1)
+        self.assertEqual(self.asked, ["me/lib"])
+        self.assertTrue(stored["repos"]["me/lib"]["public"], "a repository that went public shows up")
+
+    def test_rate_limited_pauses_for_an_hour(self):
+        err = io.StringIO()
+        with mock.patch.object(R, "CHECK_WORKERS", 1), mock.patch.object(sys, "stderr", err):
+            stored = R.refresh_open_source(self.path, ["me/a", "me/b"],
+                                           check=self.check({"me/a": RuntimeError("rate limited")}), now=1000)
+        self.assertIn("rate limited", err.getvalue())
+        self.assertGreaterEqual(stored["paused_until"], 1000 + R.PAUSE_RATE_LIMITED - 1)
+        self.asked.clear()
+        R.refresh_open_source(self.path, ["me/a", "me/b"], check=self.check({}), now=1000 + 60)
+        self.assertEqual(self.asked, [], "paused: nothing is asked")
+
+    def test_offline_pauses_briefly(self):
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            stored = R.refresh_open_source(self.path, ["me/a"],
+                                           check=self.check({"me/a": RuntimeError("Could not reach GitHub.")}), now=1000)
+        self.assertGreaterEqual(stored["paused_until"], 1000 + R.PAUSE_UNREACHABLE - 1)
+        self.assertLess(stored["paused_until"], 1000 + R.PAUSE_RATE_LIMITED)
+
+    def test_a_slow_answer_is_kept_for_the_next_replay(self):
+        import threading
+        gate = threading.Event()
+
+        def slow(slug):
+            gate.wait(5)
+            return self.PUBLIC
+        stored = R.refresh_open_source(self.path, ["me/lib"], check=slow, budget=0.05, now=1000)
+        self.assertNotIn("me/lib", stored.get("repos", {}), "the Replay didn't wait past its budget")
+        gate.set()
+        R._CHECKS[self.path].join(5)
+        self.assertEqual(R.load_open_source(self.path)["repos"]["me/lib"], self.PUBLIC)
+
+    def test_version_one_answers_count_from_their_check_time(self):
+        R.save_open_source(self.path, {"version": 1, "checked_at": 1000, "repos": {"me/lib": self.PUBLIC}})
+        R.refresh_open_source(self.path, ["me/lib"], check=self.check({}), now=2000)
+        self.assertEqual(self.asked, [])
+
+    def test_the_chapter_comes_and_goes_with_the_answer(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "lib")
+            (repo / ".git").mkdir(parents=True)
+            (repo / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/me/lib\n', encoding="utf-8")
+            files = [agg(project="lib", cwd=str(repo), records=prompts(TODAY.isoformat(), 3))]
+
+            def made(answers):
+                self.asked.clear()
+                with mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                        mock.patch.object(D, "_replay_files", return_value=(files, HERE)), \
+                        mock.patch.object(D, "_devices_meta", return_value=DEVICES), \
+                        mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, f"os{len(answers)}.json")), \
+                        mock.patch.object(R, "check_repository", self.check(answers)), \
+                        mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+                    day.today.return_value = TODAY
+                    return D.build_replay()
+            body = made({"me/lib": self.PUBLIC})
+            self.assertEqual(self.asked, ["me/lib"], "nobody had to ask for it")
+            self.assertIn("open_source", body["profile"]["chapters"])
+            self.assertEqual(body["profile"]["open_source"]["repositories"][0]["slug"], "me/lib")
+            body = made({})
+            self.assertNotIn("open_source", body["profile"]["chapters"], "no open-source work: no chapter")
+            self.assertIsNone(body["profile"]["open_source"])
+
+
 class Saving(unittest.TestCase):
     MP4 = b"\0\0\0\x20ftypisom" + b"\0" * 20
     PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 8

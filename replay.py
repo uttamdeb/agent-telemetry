@@ -629,7 +629,8 @@ def chapters(p):
 
 # ---------------------------------------------------------------------------
 # Open source: which of the projects' GitHub repositories are public with a license.
-# Only after the person asks: it sends the repository names to api.github.com.
+# Asked when a Replay is made (refresh_open_source): the repository names go to
+# api.github.com, unauthenticated; the answers are kept and asked again after a day.
 # ---------------------------------------------------------------------------
 _SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _OS_LOCK = threading.Lock()
@@ -757,6 +758,89 @@ def check_repository(slug, opener=None, timeout=6):
             "license": spdx if spdx and spdx != "NOASSERTION" else "",
             "name": display_text(data.get("name") or slug.split("/")[-1], 60),
             "slug": display_text(data.get("full_name") or slug, 120)}
+
+
+CHECK_LIMIT = 80               # repositories asked about per Replay, at most
+CHECK_BUDGET = 5.0             # seconds a Replay waits for GitHub; later answers are kept for the next one
+CHECK_WORKERS = 6
+RECHECK_AFTER = 86400          # a repository's answer is asked again after a day
+PAUSE_RATE_LIMITED = 3600      # GitHub allows 60 unauthenticated requests an hour
+PAUSE_UNREACHABLE = 600        # offline: don't make every Replay wait for the timeout
+_CHECKS = {}                   # path -> the thread asking GitHub for it
+
+
+def open_source_due(stored, slugs, now):
+    """The repositories to ask about: never asked, or asked more than RECHECK_AFTER ago.
+    Nothing while GitHub said to wait (rate limit) or couldn't be reached a moment ago."""
+    stored = stored if isinstance(stored, dict) else {}
+    if (stored.get("paused_until") or 0) > now:
+        return []
+    repos = stored.get("repos") if isinstance(stored.get("repos"), dict) else {}
+    at = stored.get("at") if isinstance(stored.get("at"), dict) else {}
+    legacy = stored.get("checked_at") or 0          # version 1 kept one time for every answer
+    return [s for s in slugs[:CHECK_LIMIT]
+            if s not in repos or now - (at.get(s) or legacy) > RECHECK_AFTER]
+
+
+def _keep_answers(path, answers, pause=0.0, now=None):
+    """Merge answers in, each stamped with the time its check began."""
+    now = time.time() if now is None else now
+    with _OS_LOCK:
+        stored = load_open_source(path) or {}
+        repos = dict(stored.get("repos") or {})
+        at = dict(stored.get("at") or {})
+        for slug, info in answers.items():
+            repos[slug] = info
+            at[slug] = now
+        data = {"version": 2, "checked_at": now if answers else stored.get("checked_at"), "repos": repos, "at": at}
+        if pause:
+            data["paused_until"] = now + pause
+        save_open_source(path, data)
+
+
+def _ask_github(path, slugs, check, now):
+    """Ask about every repository, a few at a time, keeping each answer as it comes."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    import sys
+    with ThreadPoolExecutor(max_workers=CHECK_WORKERS, thread_name_prefix="replay-github") as pool:
+        futures = {pool.submit(check, slug): slug for slug in slugs}
+        for future in as_completed(futures):
+            slug = futures[future]
+            try:
+                info = future.result()
+            except RuntimeError as error:   # rate limited or offline: stop, keep what came, try later
+                for other in futures:
+                    other.cancel()
+                limited = str(error) == "rate limited"
+                sys.stderr.write(f"[replay] GitHub check stopped: {error}\n")
+                _keep_answers(path, {}, PAUSE_RATE_LIMITED if limited else PAUSE_UNREACHABLE, now)
+                return
+            except Exception as error:      # one odd answer doesn't stop the rest
+                sys.stderr.write(f"[replay] GitHub check of a repository failed: {type(error).__name__}: {error}\n")
+                continue
+            if info is not None:
+                _keep_answers(path, {slug: info}, now=now)
+
+
+def refresh_open_source(path, slugs, budget=CHECK_BUDGET, check=None, now=None):
+    """Ask GitHub about the repositories not asked lately, wait up to `budget` seconds,
+    and return what is known. A check still running carries on and keeps its answers,
+    so a Replay made a moment later has them."""
+    now = time.time() if now is None else now
+    with _OS_LOCK:
+        job = _CHECKS.get(path)
+        if job is None or not job.is_alive():
+            due = open_source_due(load_open_source(path), list(slugs), now)
+            job = None
+            if due:
+                job = threading.Thread(target=_ask_github, args=(path, due, check or check_repository, now),
+                                       name="replay-open-source", daemon=True)
+                _CHECKS[path] = job
+                job.start()
+    if job is not None:
+        job.join(budget)
+    with _OS_LOCK:
+        return load_open_source(path) or {}
 
 
 def open_source_activity(rows, slug_of, results):

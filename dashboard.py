@@ -999,10 +999,12 @@ def build_replay(paired=True):
     devices += [{"id": c["device"], "name": c.get("name") or "Other device", "os": c.get("os") or "",
                  "local": False, "synced": c.get("synced"), "status": c.get("status"),
                  "error": c.get("status") in ("stale", "update", "offline") or None} for c in copies]
-    stored = RP.load_open_source(_replay_open_source_path()) or {}
     slugs = _replay_slugs(data["folders"])
     active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}
     candidates = sorted({slugs[p] for p in active if p in slugs})
+    # Which of them are public with a license: asked of GitHub as the Replay is made (kept
+    # for a day), so the open-source chapter is in it whenever there is one.
+    stored = RP.refresh_open_source(_replay_open_source_path(), candidates) if candidates else {}
     open_source = RP.open_source_activity(data["rows"], slugs, stored.get("repos") or {})
     profile = RP.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
                          devices, local, today, open_source=open_source,
@@ -1014,41 +1016,6 @@ def build_replay(paired=True):
             "open_source": {"candidates": len(candidates), "checked_at": stored.get("checked_at"),
                             "checked": len([s for s in candidates if s.casefold() in
                                             {k.casefold() for k in (stored.get("repos") or {})}])}}
-
-
-def replay_open_source(body):
-    """Ask GitHub which of this device's 2026 project repositories are public."""
-    action = body.get("action")
-    if action not in ("check", "forget") or set(body) != {"action"}:
-        raise ValueError("Invalid Replay open-source action.")
-    path = _replay_open_source_path()
-    if action == "forget":
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        return {"ok": True, "checked": 0}
-    with _refresh_lock:
-        files, local = _replay_files()
-        data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(_dt.date.today()))
-    slugs = _replay_slugs(data["folders"])
-    active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}
-    wanted = sorted({slugs[p] for p in active if p in slugs})[:80]
-    results, error = {}, ""
-    for slug in wanted:
-        try:
-            info = RP.check_repository(slug)
-        except RuntimeError as exc:
-            error = str(exc)
-            break
-        if info is not None:
-            results[slug] = info
-    if not results and error:
-        raise ValueError("GitHub didn't answer (" + error + "). Try again later.")
-    RP.save_open_source(path, {"version": 1, "checked_at": time.time(), "repos": results})
-    return {"ok": True, "checked": len(results), "public": sum(1 for v in results.values()
-                                                               if v.get("public") and v.get("license")),
-            "partial": bool(error)}
 
 
 def set_session_name(body):
@@ -3898,9 +3865,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/local-servers/start",
             "/api/local-servers/restart",
         }
-        if route in ("/api/replay/open-source", "/api/replay/save"):
-            # Both act for this machine (a GitHub lookup, a file in Downloads), so
-            # only this machine's own page may ask, through the usual JSON guard.
+        if route == "/api/replay/save":
+            # It writes a file into this machine's Downloads, so only this machine's
+            # own page may ask, through the usual JSON guard.
             if not self._loopback_client():
                 self._discard_small_post_body()
                 self._send(403, json.dumps({"error": "Replay files are saved only on this machine"}))
@@ -3914,7 +3881,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get("Transfer-Encoding") or not raw_length.isascii() or not raw_length.isdecimal():
                     raise ValueError("invalid request body length")
                 length = int(raw_length)
-                limit = 16384 if route == "/api/replay/open-source" else (RP.SAVE_LIMIT * 4) // 3 + 4096
+                limit = (RP.SAVE_LIMIT * 4) // 3 + 4096
                 if not 0 < length <= limit:
                     self._send(413, json.dumps({"error": "That file is too large to save."}))
                     return
@@ -3925,17 +3892,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, json.dumps({"error": "invalid JSON body"}))
                 return
             try:
-                if route == "/api/replay/open-source":
-                    result = replay_open_source(body)
-                else:
-                    if set(body) != {"name", "data"} or not isinstance(body.get("data"), str):
-                        raise ValueError("Invalid Replay save request.")
-                    try:
-                        data = base64.b64decode(body["data"], validate=True)
-                    except (binascii.Error, ValueError):
-                        raise ValueError("That isn't a finished Replay file.") from None
-                    saved = RP.save_file(body.get("name"), data)
-                    result = {"ok": True, "name": os.path.basename(saved), "folder": os.path.dirname(saved)}
+                if set(body) != {"name", "data"} or not isinstance(body.get("data"), str):
+                    raise ValueError("Invalid Replay save request.")
+                try:
+                    data = base64.b64decode(body["data"], validate=True)
+                except (binascii.Error, ValueError):
+                    raise ValueError("That isn't a finished Replay file.") from None
+                saved = RP.save_file(body.get("name"), data)
+                result = {"ok": True, "name": os.path.basename(saved), "folder": os.path.dirname(saved)}
                 self._send(200, json.dumps(result))
             except ValueError as e:
                 self._send(400, json.dumps({"error": str(e)}))
