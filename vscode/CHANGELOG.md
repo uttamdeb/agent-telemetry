@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.11 (pre-release)
+
+- The bundled AgentTelemetry 2.3.11 backend: Replay's open-source check no longer runs into GitHub's limit of 60 requests an hour, reads each project's license from its own folder, never sends the name of a project without a license, and says when the check couldn't finish. Check for updates no longer says "Up to date" when GitHub refused the check.
+
 ## 2.3.10 (pre-release)
 
 - The bundled AgentTelemetry 2.3.10 backend: Replay's open-source chapter is automatic. Making a Replay asks GitHub which of your projects' repositories are public; the chapter shows when one had work this year and is skipped when none did.
