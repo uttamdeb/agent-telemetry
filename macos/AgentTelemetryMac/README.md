@@ -5,7 +5,7 @@ of [GitHub Releases](https://github.com/uttamdeb/agent-telemetry/releases/latest
 open it and drag AgentTelemetry to Applications. Python is bundled; Swift and a terminal
 are not needed to run the download. It requires macOS 13+. These builds are ad-hoc signed
 and unnotarized; use System Settings → Privacy & Security → Open Anyway if macOS blocks
-the first open. Developer ID signing/notarization is separate from these download builds.
+the first open ([pictures of each step](../../README.md#first-launch-on-macos-and-windows)). Developer ID signing/notarization is separate from these download builds.
 
 For source installation, from the repository root, `python3 install.py` detects
 macOS, builds and installs `~/Applications/AgentTelemetry.app`, then opens it.

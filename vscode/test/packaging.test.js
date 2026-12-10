@@ -43,7 +43,8 @@ test('the store listing README points at every AgentTelemetry asset with absolut
   assert.ok(desktop, 'the desktop app section sits right after the screenshot, ahead of the feature list');
   for (const required of [
     'https://github.com/uttamdeb/agent-telemetry/releases/latest', 'https://agenttelemetry-app.vercel.app/',
-    'unsigned/unnotarized', 'Open Anyway', 'Run anyway', 'Apple Silicon or Intel', 'Windows 10/11 (x64']) {
+    'unsigned/unnotarized', 'Open Anyway', 'Run anyway',
+    'https://github.com/uttamdeb/agent-telemetry#first-launch-on-macos-and-windows', 'Apple Silicon or Intel', 'Windows 10/11 (x64']) {
     assert.ok(desktop.includes(required), `desktop app section is missing ${required}`);
   }
   for (const required of [
