@@ -476,3 +476,92 @@ def unregister(generation):
         _write("native-control.json", control)
         # A stale heartbeat cannot make a later process look running.
         _write("native-status.json", {})
+
+
+# One-click updates. The dashboard service downloads and checks a release; the app installs it, because only the
+# app can quit, replace itself and open again. Three small files beside native-control.json carry it, each tied to
+# the app's generation so a request never reaches a later or earlier app:
+#   native-update-support.json  app -> service  {"generation"}: this app can install an update
+#   native-update.json          service -> app  {"generation", "path", "sha256", "tag", "requested_at"}
+#   native-update-status.json   app -> service  {"generation", "state": "installing" | "failed", "error"}
+UPDATE_SUPPORT = "native-update-support.json"
+UPDATE_REQUEST = "native-update.json"
+UPDATE_STATUS = "native-update-status.json"
+UPDATE_REFUSED = "The downloaded update didn't check out, so nothing was changed. Use the release page."
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_UPDATE_TAG = re.compile(r"v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:-beta\.[1-9][0-9]{0,8})?")
+
+
+def _running_generation():
+    """The generation of the app that is running now, or None."""
+    current = status()
+    if not current["running"] or not current["requested"]:
+        return None
+    generation = _read("native-control.json").get("generation")
+    return generation if isinstance(generation, str) and generation else None
+
+
+def announce_update_support(generation):
+    """The app, at start: it can install an update the service has checked."""
+    if isinstance(generation, str) and generation:
+        _write(UPDATE_SUPPORT, {"generation": generation})
+
+
+def update_supported():
+    """True while an app that can install updates is running."""
+    generation = _running_generation()
+    return generation is not None and _read(UPDATE_SUPPORT).get("generation") == generation
+
+
+def request_update(path, sha256, tag):
+    """The service: hand a verified download to the running app. Returns False when no app can take it."""
+    generation = _running_generation()
+    if (generation is None or _read(UPDATE_SUPPORT).get("generation") != generation
+            or not isinstance(sha256, str) or not _SHA256.fullmatch(sha256)
+            or not isinstance(tag, str) or not _UPDATE_TAG.fullmatch(tag)):
+        return False
+    with _lock:
+        _write(UPDATE_STATUS, {})
+        _write(UPDATE_REQUEST, {"generation": generation, "path": str(path), "sha256": sha256, "tag": tag,
+                                "requested_at": time.time()})
+    return True
+
+
+def take_update_request(generation):
+    """The app: the request meant for it, once (the file is removed), or None."""
+    request = _read(UPDATE_REQUEST)
+    if not request or request.get("generation") != generation:
+        return None
+    try:
+        (support_dir() / UPDATE_REQUEST).unlink()
+    except FileNotFoundError:
+        return None
+    path, sha256, tag = request.get("path"), request.get("sha256"), request.get("tag")
+    if (not isinstance(path, str) or not os.path.isabs(path) or not isinstance(sha256, str)
+            or not _SHA256.fullmatch(sha256) or not isinstance(tag, str) or not _UPDATE_TAG.fullmatch(tag)):
+        report_update(generation, "failed", UPDATE_REFUSED)
+        return None
+    return {"path": path, "sha256": sha256, "tag": tag}
+
+
+def withdraw_update_request():
+    """The service: take back a request no app has taken. True when there was one."""
+    try:
+        (support_dir() / UPDATE_REQUEST).unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def report_update(generation, state, error=None):
+    """The app: what happened to the update it took."""
+    if state not in ("installing", "failed"):
+        raise ValueError("state must be installing or failed")
+    _write(UPDATE_STATUS, {"generation": generation, "state": state,
+                           "error": error if isinstance(error, str) else None, "time": time.time()})
+
+
+def update_report():
+    """The service: the app's last report, {} when there is none."""
+    report = _read(UPDATE_STATUS)
+    return report if report.get("state") in ("installing", "failed") else {}

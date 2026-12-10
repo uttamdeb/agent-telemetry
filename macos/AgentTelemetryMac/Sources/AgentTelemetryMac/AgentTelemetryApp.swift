@@ -17,7 +17,8 @@ struct AgentTelemetryApp: App {
         let backend = BackendController(settings: settings)
         _settings = StateObject(wrappedValue: settings)
         _backend = StateObject(wrappedValue: backend)
-        if settings.startMonitoringAutomatically {
+        // An update reopens the app with --resume-monitoring when monitoring was on before it (SelfUpdate).
+        if settings.startMonitoringAutomatically || CommandLine.arguments.contains(SelfUpdate.resumeArgument) {
             Task { @MainActor in backend.start() }
         }
     }
@@ -33,7 +34,7 @@ struct AgentTelemetryApp: App {
             openRecentSessions: { openDashboard(view: "sessions", range: "7d") },
             quit: { quit() }
         )
-        let _ = nativeControl.start(quit: { quit() })
+        let _ = nativeControl.start(quit: { quit() }, monitoring: { backend.isReady })
 
         WindowGroup("AgentTelemetry", id: "dashboard") {
             DashboardWindow(backend: backend, settings: settings)

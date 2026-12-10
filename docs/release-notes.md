@@ -51,8 +51,12 @@ unreadable. A git checkout has no channel: its update follows its branch.
 The existing Git update flow remains available to source checkouts. It fast-forwards
 only when local edits and unpublished commits do not block the update, preserves the
 ledger before applying, and restarts after saving. Packaged macOS and Windows copies
-can check release metadata, but installation is a manual download from the official
+check release metadata the same way. When the app is open and can replace itself, the footer
+offers **Update to vX**: the dashboard downloads that release's file for this computer from
+GitHub, keeps it only when its size and SHA-256 match the release's `SHA256SUMS.txt` (and
+GitHub's own digest), and the app installs it and opens again. Otherwise, or when anything
+fails, the footer links the official
 [GitHub Releases page](https://github.com/uttamdeb/agent-telemetry/releases) (the offered
-release's own page).
+release's own page) for a manual download.
 Release notes do not change the ledger schema, clear archived history, or require a
 cache rebuild.

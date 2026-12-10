@@ -11,12 +11,12 @@ import native
 
 ROOT = Path(__file__).resolve().parent
 BACKEND_FILES = ("dashboard.py", "editor_snapshot.py", "parser.py", "antigravity.py", "cursor_data.py", "native.py", "session_names.py", "accounts.py",
-                 "release_notes.py", "replay.py",
+                 "release_notes.py", "update_install.py", "replay.py",
                  "local_servers.py", "local_servers_windows.py", "ledger_backups.py",
                  "session_timeline.py", "native_activity.py", "diagnostics.py", "index.html", "chart.umd.min.js",
                  "manifest.json", "sw.js", "LICENSE")
 WINDOWS_FILES = ("tray.py", "monitor.py", "win32.py", "popover.py", "presentation.py",
-                 "glass_window.py", "webview2.py")
+                 "glass_window.py", "webview2.py", "self_update.py")
 WINDOWS_ASSETS = ("AgentTelemetry.ico", "TrayIcon.ico")
 PRIVATE_TELEMETRY_NAMES = {".usage-backups", ".usage_cache.json", ".peers.json", ".peers",
                           ".local_servers.json", "mcp-access.json", "mcp-access.lock", "server.log",

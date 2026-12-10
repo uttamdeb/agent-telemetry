@@ -1763,6 +1763,10 @@ function renderVersion(){
   let action = "";
   if(!v.git){
     if(UPD && UPD.busy) action = `<span class="dim">${esc(UPD.busy)}</span>`;
+    else if(UPD && UPD.installError) action = `<span class="ver-err" title="${esc(UPD.installError)}">${esc(UPD.installError)}</span>${
+      oneClickOffer(UPD) ? ` <button class="link" data-upd="install">Try again</button>` : ""}${
+      typeof releaseNotesDownloadAction==="function" && releaseNotesDownloadAction(UPD) ? " · "+releaseNotesDownloadAction(UPD) : ""}`;
+    else if(oneClickOffer(UPD)) action = `<button class="btn sm primary" data-upd="install" title="Downloads ${esc(oneClickOffer(UPD))}, checks it, and the app installs it and opens again">Update to ${esc(oneClickOffer(UPD))}</button>`;
     else if(UPD && UPD.error && typeof releaseNotesLink==="function") action = `<span class="ver-err" title="${esc(UPD.error)}">${esc(UPD.error)}</span> <button class="link" data-upd="check">Retry</button>`;
     else if(UPD && UPD.error) action = `<span class="ver-err" title="${esc(UPD.error)}">${esc(UPD.error)}</span>`;
     else if(UPD && typeof releaseNotesDownloadAction==="function" && releaseNotesDownloadAction(UPD)) action = releaseNotesDownloadAction(UPD);
@@ -1777,7 +1781,52 @@ function renderVersion(){
   const notesLink=typeof releaseNotesLink==="function"?releaseNotesLink():"";
   el.innerHTML = `<span class="ver" title="${esc(title)}">${esc(versionLabel(v))}</span>${action?`<span class="ver-a">${action}</span>`:""}${notesLink}`;
 }
+/* One-click updates for a packaged copy: the service downloads and checks the release the
+   check offered, and the open app installs it and opens again (update_install.py). */
+function oneClickOffer(u){
+  if(!u || !u.download_only || !u.install || !u.install.supported || !u.install.app) return "";
+  const notes = u.release_notes && typeof u.release_notes==="object" ? u.release_notes : {};
+  const tag = notes.update_available && notes.latest && notes.latest.tag;
+  return typeof tag==="string" ? tag : "";
+}
+function installProgress(st){
+  const v = st.version || "the update";
+  if(st.state==="downloading") return `Downloading ${v}${typeof st.progress==="number" ? ` · ${Math.round(st.progress*100)}%` : ""}…`;
+  return `Installing ${v}… AgentTelemetry opens again by itself`;
+}
+async function installUpdate(){
+  const offered = UPD;
+  UPD = {busy:"Preparing the update…"}; renderVersion();
+  const fail = message => { UPD = Object.assign({}, offered, {installError: message}); renderVersion(); };
+  try{
+    let r = await fetch("/api/update",{method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"install"})});
+    let out = await r.json();
+    if(!r.ok) throw new Error(out.error||"request failed");
+    const was = (RAW.version||{}).describe;
+    let handedOver = false;
+    for(let i=0;i<1800;i++){                     // up to 30 minutes for the download and the install
+      const st = out.install || {};
+      if(st.state==="failed") return fail(st.error || "The update couldn't be prepared.");
+      if(st.state!=="downloading" && st.state!=="installing") return fail(handedOver
+        ? `The update didn't install, so this copy is still ${was||"the same version"}. Try again, or use the release page.`
+        : "The update stopped. Try again.");
+      handedOver = handedOver || st.state==="installing";
+      UPD = {busy: installProgress(st)}; renderVersion();
+      await new Promise(res=>setTimeout(res,1000));
+      try{
+        if(st.state==="installing"){
+          const x = await (await fetch("/api/data",{cache:"no-store"})).json();
+          if(x.version && x.version.describe && x.version.describe!==was){ location.reload(); return; }
+        }
+        r = await fetch("/api/update",{cache:"no-store"}); out = await r.json();
+      }catch(e){ out = {install:{state:"installing", version:st.version}}; }  // the app is closing or opening
+    }
+    fail("The update is taking long. Reload the page.");
+  }catch(e){ fail(String(e.message||e)); }
+}
 async function updateAction(action){
+  if(action==="install") return installUpdate();
   UPD = {busy: action==="apply" ? "Updating…" : "Checking…"}; renderVersion();
   try{
     const r = await fetch("/api/update",{method:"POST",

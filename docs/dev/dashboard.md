@@ -111,7 +111,7 @@ reloads once the new commit answers. A copy that isn't a git checkout shows no b
 The re-exec drops `--rebuild` (and any prefix argparse would accept for it) from the
 arguments: it would delete the cache that was just saved, archived history included.
 
-A packaged copy (no git) only offers a download, from the channel picked in Settings ›
+A packaged copy (no git) offers the release from the channel picked in Settings ›
 Updates: Stable or Beta, saved per machine in `update-channel.json` beside the release-notes
 state. `release_notes.py` owns it (`channel_choice`, `set_channel`, `_effective_channel`);
 the rules, the default for a copy that never picked one, and why an older version is never
@@ -120,6 +120,45 @@ written into `release-notes.json`: older versions reject a file whose releases t
 parse. A product whose channels are separate apps (AgentTelemetry Pro) puts a `channel_note`
 string in its `/api/release-notes` answer; Settings › Updates then shows that note and no
 switch.
+
+**One-click updates for packaged copies** (`update_install.py`, the app halves in
+`macos/.../SelfUpdate.swift` + `NativeControl.swift` and `windows/self_update.py` + `windows/tray.py`):
+- A clicked check remembers what it offered (`_offer_from_check` → `UPDATER.offer(tag)`) and
+  answers `install` (`supported`: a packaged copy with a release file for this OS and machine;
+  `app`: an app that can install is running). The footer shows **Update to vX** only when both
+  are true; otherwise the Download link as before.
+- `POST /api/update {"action":"install"}` (nothing else in the body: the page never picks the
+  release) starts a background download of the offered tag only. `GET /api/update` (loopback)
+  is the progress: `state` idle | downloading | installing | failed, `progress`, a static `error`.
+- The service reads the release from GitHub's API (published, not a draft, tag matches), takes
+  the one asset named for this computer whose `browser_download_url` is the release's own
+  address, and requires `SHA256SUMS.txt` and GitHub's `digest` (when given) to agree. The
+  download follows redirects only within GitHub's download hosts, has no proxy, is bounded by
+  the asset size, and is kept in `<native support dir>/updates/` only when size and SHA-256
+  match. Earlier downloads there are removed; a verified file is reused.
+- The hand-over is three files beside `native-control.json`, tied to the app's generation:
+  `native-update-support.json` (the app at start, only when it can replace itself),
+  `native-update.json` (the service's request: path, sha256, tag) and
+  `native-update-status.json` (the app's `installing`/`failed` report, which the page shows).
+  A request no app takes within 30 s is withdrawn and reported.
+- **macOS:** the app checks the SHA-256 again, mounts the DMG read-only, and requires this
+  app's bundle id, `AgentTelemetryBuildVersion` equal to the tag (or `<tag>-N-g<hash>` for
+  rebuilt assets), `CFBundleShortVersionString` equal to its number, and
+  `codesign --verify --deep --strict`. It copies the app beside itself and a `/bin/sh` helper
+  waits for the app to quit, swaps the bundles (putting the old one back if the move fails)
+  and opens the new one, with `--resume-monitoring` when monitoring was on. A translocated or
+  read-only copy never offers it.
+- **Windows:** only an installer build (`BUILD-INFO.json`, bundled runtime) offers it. The
+  tray checks the file name and SHA-256 again, starts the installer from the updates folder,
+  detached, with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /RELAUNCH=1 /LOG=…`, then quits
+  through its normal path. The installer waits for that quit (it never ends a process),
+  upgrades in place and opens the app (`/RELAUNCH=1`); its log is
+  `%LOCALAPPDATA%\AgentTelemetryNative\update-install.log`. Nothing runs from the
+  installation folder while it is replaced. A product with its own updater sets
+  `Tray.ONE_CLICK_UPDATES = False` in its subclass.
+- The page polls the progress, then `/api/data` until a new `version.describe` answers, and
+  reloads. A failure shows its reason beside the release page link.
+- The first update INTO a version with this feature is still manual.
 
 `_upstream()` asks the remote (`ls-remote`) whether the branch's upstream still exists, and
 falls back to the remote's default branch when it doesn't. A feature branch that was merged

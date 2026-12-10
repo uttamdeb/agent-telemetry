@@ -479,6 +479,66 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
   vm.runInContext("RAW.version.git=false;renderVersion()",updating);
   assert.doesNotMatch(versionNode.innerHTML,/data-upd=/,'Packaged build offers unsupported git update');
   console.log('Update checks remain repeatable after an up-to-date result.');
+  // One-click updates for a packaged copy: Update appears only when this copy and its open app can install the
+  // offer; it shows progress, reloads on the new version and keeps the release page on failure.
+  {
+    const node={innerHTML:''}, calls=[];
+    const escape=value=>String(value).replace(/[&<>"']/g,ch=>`&#${ch.charCodeAt(0)};`);
+    let answers=[];
+    const offer={download_only:true,release_notes:{update_available:true,latest:{tag:'v2.3.9-<b>beta</b>.1',url:'https://github.com/uttamdeb/agent-telemetry/releases/tag/v2.3.9-beta.1'}},
+      install:{supported:true,app:true,state:'idle'}};
+    let reloaded=0;
+    const ctx=vm.createContext({RAW:{version:{git:false,describe:'v2.3.8-beta.1'}},esc:escape,location:{reload(){reloaded++}},
+      setTimeout:fn=>fn(),
+      releaseNotesDownloadAction:result=>result&&result.download_only?'<a class="link" href="https://github.com/x">Download</a>':'',
+      document:{getElementById:()=>node,addEventListener(){}},
+      fetch:async(url,options)=>{calls.push([url,options&&options.method||'GET',options&&options.body]);
+        const next=answers.shift(); if(next instanceof Error) throw next; return {ok:next.ok!==false,json:async()=>next.body}}});
+    vm.runInContext(views.slice(views.indexOf('let UPD ='),views.indexOf('/* ---------------- STORAGE')),ctx);
+    vm.runInContext('UPD=null',ctx);
+    ctx.UPD_FIXTURE=offer;
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.match(node.innerHTML,/data-upd="install"[^>]*>Update to v2\.3\.9-&#60;b&#62;beta&#60;\/b&#62;\.1</,'Update was not offered, or its tag was not escaped');
+    for(const install of [{supported:false,app:true},{supported:true,app:false},undefined]){
+      ctx.UPD_FIXTURE=Object.assign({},offer,{install});
+      vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+      assert.doesNotMatch(node.innerHTML,/data-upd="install"/,'Update was offered without a copy and app that can install it');
+      assert.match(node.innerHTML,/Download/,'The release page link went missing');
+    }
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{update_available:false,latest:{tag:'v2.3.8-beta.1'}}});
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.doesNotMatch(node.innerHTML,/data-upd="install"/,'Update was offered with nothing newer');
+    // Download, hand over, the app closes (fetch fails), then the new version answers: the page reloads.
+    answers=[{body:{install:{state:'downloading',version:'v2.3.9-beta.1',progress:0.25}}},
+      {body:{install:{state:'installing',version:'v2.3.9-beta.1'}}},
+      {body:{version:{describe:'v2.3.8-beta.1'}}}, {body:{install:{state:'installing',version:'v2.3.9-beta.1'}}},
+      new Error('closing'), {body:{version:{describe:'v2.3.9-beta.1'}}}];
+    ctx.UPD_FIXTURE=offer;
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.deepEqual(calls[0],['/api/update','POST',JSON.stringify({action:'install'})]);
+    assert.deepEqual(calls.slice(1).map(call=>call[0]),['/api/update','/api/data','/api/update','/api/data','/api/data']);
+    assert.equal(reloaded,1,'The page did not reload on the new version');
+    // A failure shows its reason and keeps the release page.
+    calls.length=0; answers=[{body:{install:{state:'downloading',version:'v2.3.9-beta.1',progress:0}}},
+      {body:{install:{state:'failed',version:'v2.3.9-beta.1',error:'The download didn\'t match its checksum, so it wasn\'t kept. Try again.'}}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.match(node.innerHTML,/class="ver-err"[^>]*>The download didn&#39;t match its checksum/);
+    assert.match(node.innerHTML,/Download/,'A failed update lost the release page');
+    assert.match(node.innerHTML,/data-upd="install">Try again</,'A failed update offered no retry');
+    // The app reopened on the old version: say so instead of waiting.
+    answers=[{body:{install:{state:'installing',version:'v2.3.9-beta.1'}}}, {body:{version:{describe:'v2.3.8-beta.1'}}},
+      {body:{install:{state:'idle'}}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.match(node.innerHTML,/didn&#39;t install, so this copy is still v2\.3\.8-beta\.1/);
+    answers=[{ok:false,body:{error:'Check for updates first.'}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.match(node.innerHTML,/Check for updates first\./);
+    console.log('One-click updates: offered only when installable, progress, reload on the new version, failures keep the release page.');
+  }
   // Settings › Updates: the switch shows the channel, saves a pick through the loopback
   // release-notes endpoint, and drops what the footer offered for the other channel.
   {

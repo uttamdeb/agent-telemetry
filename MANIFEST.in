@@ -17,6 +17,7 @@ include parser.py
 include antigravity.py
 include cursor_data.py
 include release_notes.py
+include update_install.py
 include replay.py
 include native.py
 include accounts.py

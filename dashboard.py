@@ -33,6 +33,7 @@ if __package__:
     from . import native_activity as NA
     from . import editor_snapshot as ES
     from . import release_notes as RN
+    from . import update_install as UI
     from . import replay as RP
     from .local_servers import LocalServerInventory
 else:
@@ -48,6 +49,7 @@ else:
     import native_activity as NA
     import editor_snapshot as ES
     import release_notes as RN
+    import update_install as UI
     import replay as RP
     from local_servers import LocalServerInventory
 
@@ -200,6 +202,17 @@ VERSION = _version()
 def _release_notes_status():
     """Read locally cached release metadata without contacting GitHub."""
     return RN.ReleaseNotes(APP_DIR, VERSION).status()
+
+
+# One-click updates for a packaged copy (update_install.py): installs only the release the user's check offered.
+UPDATER = UI.UpdateInstaller(packaged=lambda: not VERSION.get("git"))
+
+
+def _offer_from_check(notes):
+    """Remember what a clicked check offered, so Update installs that release and nothing else."""
+    latest = notes.get("latest") if isinstance(notes, dict) else None
+    tag = latest.get("tag") if isinstance(latest, dict) and notes.get("update_available") else None
+    UPDATER.offer(tag if isinstance(tag, str) and tag.startswith("v") else ("v" + tag if isinstance(tag, str) else None))
 
 
 def _release_notes_check():
@@ -3687,6 +3700,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(refresh_sync()))
         elif route == "/api/accounts":
             self._send(200, json.dumps(build_account_payload()))
+        elif route == "/api/update":
+            # What a one-click update is doing (update_install.py); no network.
+            if not self._loopback_client():
+                self._send(403, json.dumps({"error": "updates are available only on this machine"}))
+                return
+            self._send(200, json.dumps({"install": UPDATER.snapshot()}))
         elif route == "/api/release-notes":
             if not self._loopback_client():
                 self._send(403, json.dumps({"error": "release notes are available only on this machine"}))
@@ -4032,11 +4051,17 @@ class Handler(BaseHTTPRequestHandler):
                     notify_refresh()
                 elif route == "/api/update":
                     action = body.get("action")
-                    if action not in ("check", "apply"):
+                    if action not in ("check", "apply", "install") or set(body) != {"action"}:
                         raise ValueError("unknown action")
-                    result = update_action(action)
+                    if action == "install":
+                        result = {"install": UPDATER.start()}
+                    else:
+                        result = update_action(action)
                     if action == "check":
                         result["release_notes"] = _release_notes_check()
+                        if result.get("download_only"):
+                            _offer_from_check(result["release_notes"])
+                            result["install"] = UPDATER.snapshot()
                 elif route == "/api/devices":
                     result = devices_action(body)
                     notify_refresh()

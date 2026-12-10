@@ -30,6 +30,10 @@ _WM_APP_DASHBOARD = 0x8004
 
 
 class Tray:
+    # One-click updates (windows/self_update.py, imported only when on). A product with its own updater turns this
+    # off in its subclass.
+    ONE_CLICK_UPDATES = True
+
     def __init__(self, generation=None, self_test=False, dashboard_sta=True):
         self.self_test = self_test
         self.settings_path = native.support_dir() / "tray-settings.json"
@@ -44,6 +48,8 @@ class Tray:
                                sys.executable, interval)
         self.generation = None if self_test else native.register(generation)
         self.quitting = False
+        self.updating = False
+        self.self_update = None  # the windows.self_update module while this installation can update itself
         self.pending_ui = 0
         self.queue = queue.Queue()
         self.next_poll = 0
@@ -80,6 +86,11 @@ class Tray:
             destroy_window(self.window)
             return
         threading.Thread(target=self.worker, daemon=True).start()
+        if self.ONE_CLICK_UPDATES:
+            from windows import self_update
+            if self_update.supported(ROOT):
+                self.self_update = self_update
+                native.announce_update_support(self.generation)
         set_timer(self.window, 1, 1000, None)
         if generation or self.settings.get("auto_start"):
             self.submit("start")
@@ -141,6 +152,34 @@ class Tray:
                 # Only the UI thread updates HWNDs and its pending-operation count.
                 post(self.window, 0x8002, int(quit_ok),
                      int(operation == "quit") | (int(operation != "poll") << 1))
+
+    def check_update(self):
+        """UI thread, once a second: take an update the service checked for this app, once."""
+        if self.self_update is None or self.quitting or self.updating:
+            return
+        request = native.take_update_request(self.generation)
+        if request is not None:
+            self.updating = True
+            threading.Thread(target=self.install_update, args=(request,), daemon=True).start()
+
+    def install_update(self, request):
+        """Check the download again, start its installer and close the app. The installer waits for the app to
+        finish saving, installs, and opens it again."""
+        updater = self.self_update
+        try:
+            installer = updater.installer_for(request, native.support_dir() / "updates")
+            native.report_update(self.generation, "installing")
+            updater.start_installer(installer, native.support_dir() / updater.LOG_NAME)
+        except updater.UpdateFailed as error:
+            native.report_update(self.generation, "failed", str(error))
+            self.updating = False
+            return
+        except Exception:
+            traceback.print_exc()
+            native.report_update(self.generation, "failed", updater.FAILED)
+            self.updating = False
+            return
+        post(self.window, 0x10, 0, 0)  # WM_CLOSE: quit through the normal path, on the UI thread
 
     def post_dashboard(self, url, intent):
         self.dashboard_requests.put((url, intent))
@@ -258,6 +297,7 @@ class Tray:
             elif message == 0x113:
                 if not native.heartbeat(self.generation, closing=self.quitting):
                     self.quit()
+                self.check_update()
                 if not self.quitting and self.monitor.requested.is_set() and time.time() >= self.next_poll and not self.queue.unfinished_tasks:
                     self.next_poll = time.time() + 1
                     self.submit("poll")
