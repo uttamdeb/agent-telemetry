@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 SCRIPT = Path(__file__).resolve()
 ROOT = SCRIPT.parents[2] if SCRIPT.parent.name == "installer" else SCRIPT.parents[1]
@@ -40,13 +41,31 @@ def update_login(previous, current):
         pass
 
 
-def main():
+def close_running_app(*, timeout=120, clock=time.monotonic, sleep=time.sleep):
+    """Ask the tray to save and quit through its normal native control."""
+    if not native.status()["running"]:
+        return
+    native.action(False)
+    deadline = clock() + timeout
+    while native.status()["running"]:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise ValueError("AgentTelemetry is still closing. Wait for its ledger save and try again.")
+        sleep(min(0.5, remaining))
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("check", "register", "unregister", "launch"))
-    args = parser.parse_args()
+    parser.add_argument("operation", choices=("check", "close", "register", "unregister", "launch"))
+    args = parser.parse_args(argv)
     try:
         if args.operation == "check":
             return 10 if native.status()["running"] else 0
+        if args.operation == "close":
+            if sys.platform != "win32":
+                raise ValueError("The Windows installer can only close the Windows tray.")
+            close_running_app()
+            return 0
         if args.operation == "launch":
             native.action(True)
             return 0

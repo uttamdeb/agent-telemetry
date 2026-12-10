@@ -38,7 +38,7 @@ def main():
                      "/NORESTART", "/DIR=" + str(app)]
 
         def install():
-            return subprocess.run(arguments, env=environment, timeout=90)
+            return subprocess.run(arguments, env=environment, timeout=150)
 
         assert install().returncode == 0, "Clean offline install failed."
         assert ledger.read_bytes() == fixture
@@ -75,24 +75,24 @@ def main():
         tray = subprocess.Popen([str(pythonw), str(entry)], env=environment)
         try:
             wait_for(lambda: (support / "native-status.json").exists())
-            assert install().returncode != 0, "Installer replaced a running tray client."
+            assert install().returncode == 0, "Installer failed to close the running tray gracefully."
+            assert tray.wait(timeout=30) == 0, "The tray did not complete its normal quit."
             assert ledger.read_bytes() == fixture
         finally:
             control = support / "native-control.json"
-            if control.exists():
+            if tray.poll() is None and control.exists():
                 value = json.loads(control.read_text())
                 value["enabled"] = False
                 temporary = support / "test-control.tmp"
                 temporary.write_text(json.dumps(value))
                 os.replace(temporary, control)
             tray.wait(timeout=30)
-        assert install().returncode == 0, "Upgrade after graceful Quit failed."
         subprocess.run([str(app / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
                        env=environment, check=True, timeout=60)
         assert ledger.read_bytes() == fixture, "Uninstall changed usage history."
         assert not entry.exists()
         assert json.loads((support / "native-install.json").read_text()) == {}
-        print("PASS offline EXE install, bundled runtime/Win32 UI, running-app guard, upgrade and uninstall preserve archived telemetry.")
+        print("PASS offline EXE install, bundled runtime/Win32 UI, graceful running-app upgrade and uninstall preserve archived telemetry.")
 
 
 if __name__ == "__main__":
