@@ -1770,6 +1770,7 @@ function renderVersion(){
     else if(UPD && UPD.error && typeof releaseNotesLink==="function") action = `<span class="ver-err" title="${esc(UPD.error)}">${esc(UPD.error)}</span> <button class="link" data-upd="check">Retry</button>`;
     else if(UPD && UPD.error) action = `<span class="ver-err" title="${esc(UPD.error)}">${esc(UPD.error)}</span>`;
     else if(UPD && typeof releaseNotesDownloadAction==="function" && releaseNotesDownloadAction(UPD)) action = releaseNotesDownloadAction(UPD);
+    else if(checkFailed(UPD)) action = `<span class="ver-err" title="${esc(checkFailed(UPD))}">${esc(checkFailed(UPD))}</span> <button class="link" data-upd="check">Retry</button>`;
     else if(UPD) action = `<span class="dim">Up to date · </span><button class="link" data-upd="check">Check for updates</button>`;
     else action = `<button class="link" data-upd="check">Check for updates</button>`;
   }
@@ -1780,6 +1781,14 @@ function renderVersion(){
   else action = `<button class="link" data-upd="check">Check for updates</button>`;
   const notesLink=typeof releaseNotesLink==="function"?releaseNotesLink():"";
   el.innerHTML = `<span class="ver" title="${esc(title)}">${esc(versionLabel(v))}</span>${action?`<span class="ver-a">${action}</span>`:""}${notesLink}`;
+}
+/* A packaged copy learns about releases only from GitHub. When that part of the check failed (rate limited,
+   offline) and found nothing newer, the copy doesn't know whether it is up to date: say why, never "Up to date". */
+function checkFailed(u){
+  const notes = u && u.release_notes && typeof u.release_notes==="object" ? u.release_notes : null;
+  if(!notes || notes.update_available) return "";
+  if(typeof notes.error==="string" && notes.error) return notes.error;
+  return notes.status==="unavailable" ? "Couldn't reach GitHub to check for updates. Try again later." : "";
 }
 /* One-click updates for a packaged copy: the service downloads and checks the release the
    check offered, and the open app installs it and opens again (app_update.py). */
