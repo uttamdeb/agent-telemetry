@@ -41,8 +41,9 @@ def update_login(previous, current):
         pass
 
 
-def close_running_app(app_root, *, timeout=120, clock=time.monotonic, sleep=time.sleep):
-    """Ask the tray to save and quit through its normal native control."""
+def close_running_app(app_root, *, timeout=300, clock=time.monotonic, sleep=time.sleep):
+    """Ask the tray to save and quit through its normal native control. The wait covers the tray's own stop,
+    which retries a slow ledger save for up to about four and a half minutes (Monitor.stop)."""
     if not native.status()["running"]:
         return
     entry = native._read("native-install.json").get("entry")

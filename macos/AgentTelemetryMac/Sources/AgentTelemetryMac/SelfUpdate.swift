@@ -199,12 +199,17 @@ enum SelfUpdate {
         if open_app; then
           rm -rf "$backup"
         else
-          mv "$target" "$staged"; mv "$backup" "$target"; rm -rf "$staged"; opened=0
-          if open_app; then :; else :; fi
+          # Put the old app back; if a move fails, keep both copies rather than leave the path empty.
+          if mv "$target" "$staged"; then
+            if mv "$backup" "$target"; then rm -rf "$staged"; else mv "$staged" "$target"; fi
+          fi
+          opened=0
+          open_app || true
         fi
       else
-        mv "$backup" "$target"
-        rm -rf "$staged"; opened=0
+        # The backup is deleted only once the old app is back in place.
+        if mv "$backup" "$target"; then rm -rf "$staged"; fi
+        opened=0
         open_app || true
       fi
     else
