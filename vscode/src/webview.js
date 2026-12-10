@@ -30,7 +30,7 @@ function getHtml(webview, extensionUri, nonce) {
       <div class="brand"><img class="brand-mark" src="${mediaUri('app-icon.png')}" alt="" width="28" height="28"><span>AgentTelemetry<span class="brand-separator">/</span><strong>Agent desk</strong></span></div>
       <nav aria-label="Agent desk actions" class="top-actions">
         <button type="button" class="quiet" data-action="refresh" data-focus="refresh" title="Refresh recorded usage"><span aria-hidden="true">↻</span> Refresh</button>
-        <button type="button" class="quiet" data-action="openReplay" data-focus="replay" title="Replay 2026: your year with AI agents, in the full local dashboard">Replay 2026 <span aria-hidden="true">↗</span></button>
+        <button type="button" class="replay-launch" data-action="openReplay" data-focus="replay" title="Replay 2026: your year with AI agents, in the full local dashboard"><span class="replay-launch-glow" aria-hidden="true"></span><svg class="replay-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2" y="2.2" width="12" height="11.6" rx="2.4"/><path d="M6.6 5.6v4.8L10.6 8z"/></svg><span class="replay-launch-txt"><b>Replay 2026</b><small>Your year with AI Agents</small></span></button>
         <button type="button" class="quiet" data-action="openBrowser" data-focus="browser" title="Open the full local dashboard">Dashboard <span aria-hidden="true">↗</span></button>
         <button type="button" class="quiet icon-button" data-action="openSettings" data-focus="settings" title="AgentTelemetry settings" aria-label="AgentTelemetry settings">⚙</button>
       </nav>

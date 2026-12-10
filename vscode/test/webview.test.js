@@ -123,7 +123,12 @@ test('webview uses text DOM, exact message actions and no telemetry storage', ()
 });
 test('top actions offer Replay 2026 beside Dashboard, posting the bare openReplay action', () => {
   const html = getHtml(webview, uri, nonce);
-  assert.match(html, /data-action="openReplay" data-focus="replay" title="Replay 2026: your year with AI agents, in the full local dashboard">Replay 2026/);
+  assert.match(html, /class="replay-launch" data-action="openReplay" data-focus="replay" title="Replay 2026: your year with AI agents, in the full local dashboard">/);
+  // The dashboard sidebar's glowing button, same two lines: the editor's link used to be a plain "Replay 2026 ↗".
+  assert.match(html, /<span class="replay-launch-txt"><b>Replay 2026<\/b><small>Your year with AI Agents<\/small><\/span><\/button>/);
+  const css = fs.readFileSync(path.join(__dirname, '../media/desk.css'), 'utf8');
+  for (const rule of ['.top-actions .replay-launch {', '.replay-launch-glow::after {', '@keyframes replay-halo', 'body.vscode-high-contrast .top-actions .replay-launch'])
+    assert.ok(css.includes(rule), rule);
   assert.ok(html.indexOf('data-action="openReplay"') < html.indexOf('data-action="openBrowser"'), 'Replay sits before Dashboard');
   const js = fs.readFileSync(path.join(__dirname, '../media/desk.js'), 'utf8');
   assert.match(js, /const allowed = \[[^\]]*'openReplay'[^\]]*\]/);
