@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.10 (pre-release)
+
+- The bundled AgentTelemetry 2.3.10 backend: Replay's open-source chapter is automatic. Making a Replay asks GitHub which of your projects' repositories are public; the chapter shows when one had work this year and is skipped when none did.
+
 ## 2.3.9 (pre-release)
 
 - The bundled AgentTelemetry 2.3.9 backend, which reports version 2.3.9. A Copilot chat in VS Code with no folder open now reads as "(no folder)" instead of a project named after the chat's ID. Each model's name shows its maker's mark (Anthropic, OpenAI, Google, Meta, Microsoft and others) next to its colour swatch. The rest of this release is in the Mac and Windows apps (one-click updates, Windows Setup closing the app first) and the first-launch guide.
