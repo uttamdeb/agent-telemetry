@@ -788,6 +788,7 @@ def open_source_activity(rows, slug_of, results):
 # ---------------------------------------------------------------------------
 # Saving a finished file from the native apps, whose web views can't download.
 # ---------------------------------------------------------------------------
+# "Recaps" was the share images' name until 2.3.8; a page still open from before the update sends it.
 _SAVE_NAME = re.compile(r"AgentTelemetry (?:Replay|Recaps) 2026[A-Za-z0-9 ,.'()&+\-–]{0,80}\.(mp4|png|zip)")
 SAVE_LIMIT = 200 * 1024 * 1024     # a full minute is about 20–50 MB; the ZIP about 30 MB
 _MAGIC = {"mp4": (4, b"ftyp"), "png": (0, b"\x89PNG\r\n\x1a\n"), "zip": (0, b"PK\x03\x04")}

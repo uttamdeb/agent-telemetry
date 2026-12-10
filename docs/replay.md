@@ -186,7 +186,7 @@ shimmer until each PNG is drawn.
   has no sound and why. Both encoders are closed however an export ends (saved, cancelled,
   or failed), so a cancelled export never holds a hardware encoder.
 - **PNGs and ZIP:** each chapter's settled frame on the lit desk with the small
-  "AgentTelemetry · Recaps 2026" mark; summary cards at 1080×1920, 1080×1080 and 1200×630.
+  "AgentTelemetry · Replay 2026" mark; summary cards at 1080×1920, 1080×1080 and 1200×630.
   The ZIP is stored (PNGs are already compressed) with UTF-8 names.
 - **Browsers** download the file. **Native apps** (`?nativeApp=1`) can't download blobs,
   so the page posts it to `POST /api/replay/save` (loopback, `_csrf_ok()`, base64 JSON,

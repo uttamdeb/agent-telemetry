@@ -323,7 +323,7 @@ function intro(ctx, t, p, o) {
     const y = 1034 + (1 - a) * 87;
     stationery(ctx, 92, y, 766, 253);
     tape(ctx, 649, y - 21, 155, 52);
-    txt(ctx, 123, y + 38, (p.year || 2026) + " REPLAY", 99, INK, "big", "lt", 681);
+    txt(ctx, 123, y + 38, "REPLAY " + (p.year || 2026), 99, INK, "big", "lt", 681);
     note(ctx, 124, y + 161, coverage(p), 48, INK, 690);
   }
   strip(ctx, t, p, "cold", [], [.12, 1.33]);
@@ -961,7 +961,7 @@ function narration(key, p, o = {}) {
 
 /* ------------------------------------------------------------ share images */
 /* A share-safe still of a chapter: the film's artwork framed on the desk, with room
-   around it for phone-story overlays and a small AgentTelemetry · Recaps mark. */
+   around it for phone-story overlays and a small AgentTelemetry · Replay mark. */
 function drawSlide(ctx, scene, p, o, film) {
   const seconds = SCENES[scene].seconds;
   const fctx = film.getContext("2d");
@@ -979,7 +979,7 @@ function drawSlide(ctx, scene, p, o, film) {
   ctx.restore();
   rr(ctx, x, y, x + width - 1, y + height - 1, null, 24, "#3B5856", 2);
   tapeLine(ctx, x + 3, 1616, MINT);
-  mono(ctx, x + 68, 1617, "AGENTTELEMETRY · RECAPS " + (p.year || 2026), 22, MINT);
+  mono(ctx, x + 68, 1617, "AGENTTELEMETRY · REPLAY " + (p.year || 2026), 22, MINT);
   ctx.restore();
 }
 
@@ -1063,7 +1063,7 @@ function drawCard(ctx, p, layoutName) {
   const [mx, my] = L.mark;
   tapeLine(ctx, mx, my + 5, CARD.INK);
   txt(ctx, mx + 66, my, "AgentTelemetry", 25, CARD.INK, "black");
-  mono(ctx, mx + 67, my + 41, "RECAPS " + (p.year || 2026), 18, CARD.INK);
+  mono(ctx, mx + 67, my + 41, "REPLAY " + (p.year || 2026), 18, CARD.INK);
   mono(ctx, L.date[0], L.date[1], coverage(p), 21, CARD.INK, "rt");
   ctx.restore();
 }
