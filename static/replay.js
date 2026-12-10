@@ -340,6 +340,7 @@ function renderIntro() {
   const devices = Sc.devicesNote(p, when, Date.now() / 1000);
   $("replayDevices").textContent = devices.line;
   $("replayDevicesWarn").textContent = devices.warn;
+  $("replayOpenSource").textContent = Sc.openSourceNote(R.data && R.data.open_source ? R.data.open_source.status : "");
 }
 
 function renderChapters() {

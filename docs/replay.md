@@ -137,22 +137,59 @@ it again. The VS Code / Open VSX extension's Agent desk button and the
 
 The "You built in the open" chapter is in the film whenever the year has open-source work,
 and skipped when it hasn't: there is nothing to switch on. When a Replay is made
-(`build_replay()`, so also Pro's web Replay, which the device makes), the repositories this
-device's 2026 projects push to (origin read from each folder's own `.git/config`, worktrees
-included) are looked up by `replay.refresh_open_source()`:
-`api.github.com/repos/{owner/repo}`, unauthenticated, no proxy, no redirects, six at a time,
-at most 80. GitHub sees the repository names and this computer's address.
+(`build_replay()`, so also Pro's web Replay, which the device makes), each 2026 project's
+checkout is read from disk, and only then is GitHub asked.
 
-- Answers live in `<native support dir>/replay-open-source.json` (version 2: `repos`, and
-  `at` per repository) and are asked again after a day (`RECHECK_AFTER`); a repository
-  that went public shows up the next day.
+1. **Which repository.** The origin read from each folder's own `.git/config` (worktrees
+   included, via `_checkout()`), as written in the remote: that slug is the name shown, and
+   its repo part is the label.
+2. **Which license, from disk.** `detect_license()` reads the checkout root's `LICENSE`,
+   `LICENCE`, `COPYING` or `UNLICENSE` (any case, optional `.md`/`.txt`/`.rst`), at most
+   64 KB each, and `license_from_text()` maps it to an SPDX id with narrow signature phrases
+   after lower-casing and collapsing whitespace and punctuation. The order is the safety:
+   the licenses that quote others go first (Apache, MPL and EPL name the GPL; GPL-3.0 names
+   the AGPL; LGPL before GPL, since an LGPL 2.x quotes "the ordinary GNU General Public License,
+   version 2"; BSD-3-Clause, which has "Neither the name of", before BSD-2).
+   Covered: MIT, Apache-2.0, MPL-2.0, EPL-2.0, BSL-1.0, CC0-1.0, Unlicense, AGPL-3.0,
+   LGPL-3.0/2.1/2.0 (2.x also under its older "Library" title), GPL-3.0/2.0, ISC, 0BSD,
+   BSD-2/3-Clause. Anything else is "" and is not counted. **A project with no recognised license is never asked about: its name stays on
+   this computer.**
+3. **Is it public?** `replay.check_repository()` sends git's own discovery request,
+   `GET https://github.com/{owner}/{repo}.git/info/refs?service=git-upload-pack`. It does not
+   count against the REST API's 60-requests-an-hour-per-network quota, which is shared by
+   everything on the connection and was routinely used up. A public repository answers 200
+   with a body starting `001e# service=git-upload-pack`; a private or missing one answers 401
+   (404 is read the same). No credentials, no proxy, a fixed `AgentTelemetry` User-Agent, six
+   at a time, at most 80, and never more than the first kilobyte of the answer (a big
+   repository's ref list follows it). A redirect (a renamed repository) is followed only to
+   an `https://github.com/` address, at most three hops; any other, or one that can't be parsed,
+   is treated as not public. A cut-off or garbled answer counts as unreachable.
+   GitHub sees the repository names and this computer's address.
+
+- Answers live in `<native support dir>/replay-open-source.json` (version 3: `repos`, `at`
+  per repository, and a pause with its `paused_reason`) and are asked again after a day
+  (`RECHECK_AFTER`); a repository that went public shows up the next day. Names compare
+  case-insensitively, as GitHub's do: two spellings are one repository and one answer.
+  Only `public` is read from a stored answer. Version 1 and 2 files, whose answers carried GitHub's license
+  and name, still load; those fields are ignored and the license is read from the checkout
+  at every Replay.
 - A Replay waits for GitHub at most `CHECK_BUDGET` (5 s). A check still running carries on
   and keeps each answer as it comes, so the next opening has them.
-- Rate limited (403/429: 60 unauthenticated requests an hour) pauses checks for an hour;
-  GitHub unreachable pauses them for ten minutes, so an offline Replay doesn't wait each
-  time. Both write to stderr.
-- Only public repositories with a detected license count. A private one answers 404 and
+- Rate limited (429, or 403 with `Retry-After` / `X-RateLimit-Remaining: 0` / a rate-limit
+  message) pauses checks for an hour; GitHub unreachable pauses them for ten minutes, so an
+  offline Replay doesn't wait each time. Both write to stderr.
+- Only public repositories with a recognised license count. A private one answers 401 and
   stays out.
+
+**Saying when the check couldn't finish.** `/api/replay` returns
+`open_source: {candidates, checked, checked_at, status}`, where `candidates` are the
+licensed repositories asked about and `status` is `open_source_status()`: `ok` (each has a
+stored answer, or there is nothing to ask), `rate_limited` (GitHub's limit, from the stored
+`paused_reason`, only while that pause lasts), `unreachable` (anything else that stopped the
+last check), or `checking` (still running past the wait). The info panel
+(`#replayOpenSource`, next to "Up to date as of") shows one muted line for the three that
+aren't `ok` (`openSourceNote()` in `replay-scenes.js`), so the chapter
+isn't left out without a word.
 
 Projects seen only on a paired device have no folder here, so their repositories aren't
 looked up from this device.

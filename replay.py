@@ -14,6 +14,7 @@ device's folders. See docs/replay.md.
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -629,16 +630,20 @@ def chapters(p):
 
 # ---------------------------------------------------------------------------
 # Open source: which of the projects' GitHub repositories are public with a license.
-# Asked when a Replay is made (refresh_open_source): the repository names go to
-# api.github.com, unauthenticated; the answers are kept and asked again after a day.
+# The license is read from the checkout on disk (detect_license), so only a project that
+# has a recognised license file is ever asked about. Whether it is public is asked when a
+# Replay is made (refresh_open_source) of github.com's git endpoint, which doesn't count
+# against the REST API's 60 requests an hour per network; the answers are kept and asked
+# again after a day.
 # ---------------------------------------------------------------------------
 _SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _OS_LOCK = threading.Lock()
 OPEN_SOURCE_FILE = "replay-open-source.json"
 
 
-def git_origin(folder):
-    """github.com owner/repo of a checkout's origin, read from its own config file."""
+def _checkout(folder):
+    """(root, config file) of the checkout holding `folder`: the nearest folder above it
+    with a .git, whether a directory or a worktree's pointer file. None if there is none."""
     if not isinstance(folder, str) or not folder:
         return None
     path = folder
@@ -663,12 +668,114 @@ def git_origin(folder):
         except OSError:
             return None
         if config:
-            return _origin_from_config(config)
+            return path, config
         parent = os.path.dirname(path)
         if parent == path:
             return None
         path = parent
     return None
+
+
+def git_origin(folder):
+    """github.com owner/repo of a checkout's origin, read from its own config file."""
+    found = _checkout(folder)
+    return _origin_from_config(found[1]) if found else None
+
+
+# The files that hold a project's license, at the checkout's root.
+_LICENSE_FILE = re.compile(r"(?:licen[cs]e|copying|unlicense)(?:\.(?:md|txt|rst))?", re.IGNORECASE)
+LICENSE_READ = 64 * 1024
+
+
+def _plain(text):
+    """Lower case, punctuation and line breaks gone, one space between words. A dot stays
+    only between digits, so "2.0" survives and a sentence's end doesn't join its words."""
+    text = re.sub(r"[^a-z0-9.]+", " ", text.casefold())
+    return " ".join(re.sub(r"\.(?!\d)|(?<!\d)\.", " ", text).split())
+
+
+def _has(text, *phrases):
+    return all(phrase in text for phrase in phrases)
+
+
+_PERMISSION = "permission is hereby granted free of charge to any person obtaining a copy of this software"
+_FEE = "permission to use copy modify and or distribute this software for any purpose with or without fee is hereby granted"
+_FEE_OLD = "permission to use copy modify and distribute this software for any purpose with or without fee is hereby granted"
+_REDISTRIBUTION = "redistribution and use in source and binary forms with or without modification are permitted provided that the following conditions are met"
+
+
+def license_from_text(text):
+    """The SPDX id a license text is, or "" when it isn't one of the well-known ones.
+    Signatures are deliberately narrow: an unrecognised text means "not counted".
+    Order matters: the GNU licenses quote each other (GPL-3.0 names the AGPL, the MPL and
+    EPL name the GPL as a secondary license), so the more specific header goes first."""
+    t = _plain(text) if isinstance(text, str) else ""
+    if not t:
+        return ""
+    if _has(t, "apache license version 2.0"):
+        return "Apache-2.0"
+    if _has(t, "mozilla public license version 2.0"):
+        return "MPL-2.0"
+    if _has(t, "eclipse public license v 2.0") or _has(t, "eclipse public license version 2.0"):
+        return "EPL-2.0"
+    if _has(t, "boost software license version 1.0"):
+        return "BSL-1.0"
+    if _has(t, "cc0 1.0 universal"):
+        return "CC0-1.0"
+    if _has(t, "this is free and unencumbered software released into the public domain"):
+        return "Unlicense"
+    if _has(t, "gnu affero general public license version 3"):
+        return "AGPL-3.0"
+    if _has(t, "gnu lesser general public license version 3"):
+        return "LGPL-3.0"
+    if _has(t, "gnu lesser general public license version 2.1") or _has(t, "gnu library general public license version 2.1"):
+        return "LGPL-2.1"
+    if _has(t, "gnu library general public license version 2"):
+        return "LGPL-2.0"           # quotes "the ordinary GNU General Public License, version 2"
+    if _has(t, "gnu general public license version 3"):
+        return "GPL-3.0"
+    if _has(t, "gnu general public license version 2"):
+        return "GPL-2.0"
+    if _has(t, _PERMISSION, "the above copyright notice and this permission notice shall be included in all copies or substantial portions of the software"):
+        return "MIT"
+    if _has(t, _FEE) or _has(t, _FEE_OLD):
+        return ("ISC" if "provided that the above copyright notice and this permission notice appear in all copies" in t
+                else "0BSD")
+    if _has(t, _REDISTRIBUTION, "redistributions of source code must retain the above copyright notice",
+            "redistributions in binary form must reproduce the above copyright notice"):
+        if "all advertising materials mentioning features" in t:
+            return ""               # BSD-4-Clause: not an open-source license worth guessing at
+        return "BSD-3-Clause" if "neither the name of" in t else "BSD-2-Clause"
+    return ""
+
+
+def detect_license(root):
+    """The SPDX id of the license file at a checkout's root, or "". Reads at most 64 KB
+    of each LICENSE / LICENCE / COPYING / UNLICENSE file; nothing leaves the machine."""
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return ""
+    for name in names:
+        if not _LICENSE_FILE.fullmatch(name):
+            continue
+        full = os.path.join(root, name)
+        try:
+            if not os.path.isfile(full):
+                continue
+            with open(full, "rb") as fh:
+                found = license_from_text(fh.read(LICENSE_READ).decode("utf-8", errors="replace"))
+        except OSError:
+            continue
+        if found:
+            return found
+    return ""
+
+
+def checkout_license(folder):
+    """The license of the checkout `folder` is in ("" if none is recognised)."""
+    found = _checkout(folder)
+    return detect_license(found[0]) if found else ""
 
 
 def _origin_from_config(config):
@@ -712,6 +819,10 @@ def load_open_source(path):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("repos"), dict):
         return None
+    for key in ("paused_until", "checked_at"):     # times are compared with now: never a string
+        value = data.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            data.pop(key)
     return data
 
 
@@ -733,38 +844,81 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def check_repository(slug, opener=None, timeout=6):
-    """Ask GitHub whether owner/repo is public and which license it detected."""
-    if not _SLUG.fullmatch(slug or ""):
-        return None
-    url = "https://api.github.com/repos/" + slug
-    request = urllib.request.Request(url, headers={
-        "Accept": "application/vnd.github+json", "User-Agent": "AgentTelemetry",
-        "X-GitHub-Api-Version": "2022-11-28"}, method="GET")
-    opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+GIT_ADVERTISEMENT = b"001e# service=git-upload-pack"
+MAX_REDIRECTS = 3
+
+
+def _github_url(url):
+    """A plain https://github.com/ address: no credentials, no port, nothing else."""
+    from urllib.parse import urlsplit
     try:
-        with opener.open(request, timeout=timeout) as response:
-            body = response.read(2_000_000)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return {"public": False}
-        raise RuntimeError("rate limited" if error.code in (403, 429) else f"HTTP {error.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise RuntimeError("Could not reach GitHub.") from error
-    data = json.loads(body.decode("utf-8"))
-    lic = data.get("license") if isinstance(data.get("license"), dict) else {}
-    spdx = lic.get("spdx_id") if isinstance(lic.get("spdx_id"), str) else ""
-    return {"public": data.get("private") is False and data.get("visibility", "public") == "public",
-            "license": spdx if spdx and spdx != "NOASSERTION" else "",
-            "name": display_text(data.get("name") or slug.split("/")[-1], 60),
-            "slug": display_text(data.get("full_name") or slug, 120)}
+        parts = urlsplit(url)
+        return (parts.scheme == "https" and parts.hostname == "github.com"
+                and parts.username is None and parts.password is None and parts.port is None)
+    except ValueError:
+        return False
+
+
+def check_repository(slug, opener=None, timeout=6):
+    """Ask GitHub whether owner/repo is public: {"public": bool}, or None for a bad name.
+
+    This is git's own discovery request, `GET github.com/{slug}.git/info/refs?service=
+    git-upload-pack`. A public repository answers 200 with a pkt-line starting
+    "001e# service=git-upload-pack"; a private or missing one answers 401. Unlike the REST
+    API it doesn't count against its 60 requests an hour per network. No credentials, no
+    proxy, and no more than the first kilobyte of the answer is read (a big repository's
+    ref list follows it). It says nothing about the license, which is read from disk.
+    Raises RuntimeError: "rate limited", "HTTP <code>" or "Could not reach GitHub."
+    """
+    if not isinstance(slug, str) or not _SLUG.fullmatch(slug) or any(not p.strip(".") for p in slug.split("/")):
+        return None
+    from urllib.parse import urljoin
+    url = f"https://github.com/{slug}.git/info/refs?service=git-upload-pack"
+    opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    for _ in range(MAX_REDIRECTS + 1):
+        request = urllib.request.Request(url, headers={"User-Agent": "AgentTelemetry", "Accept": "*/*"}, method="GET")
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                body = response.read(1024)
+            return {"public": body.startswith(GIT_ADVERTISEMENT)}
+        except urllib.error.HTTPError as error:
+            code = error.code
+            if code in (301, 302, 303, 307, 308):
+                where = (error.headers.get("Location") if error.headers else "") or ""
+                try:
+                    nxt = urljoin(url, where) if where else ""
+                except ValueError:                  # e.g. "https://[::1/x"
+                    nxt = ""
+                if not _github_url(nxt):
+                    return {"public": False}        # only ever followed within github.com
+                url = nxt
+                continue
+            if code in (401, 404):
+                return {"public": False}
+            if code == 429 or (code == 403 and _rate_limit_sign(error)):
+                raise RuntimeError("rate limited") from None
+            raise RuntimeError(f"HTTP {code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
+            raise RuntimeError("Could not reach GitHub.") from error   # HTTPException: a cut-off or garbled answer
+    return {"public": False}                        # too many redirects
+
+
+def _rate_limit_sign(error):
+    headers = error.headers
+    if headers is not None and (headers.get("Retry-After") or headers.get("X-RateLimit-Remaining") == "0"):
+        return True
+    try:
+        text = error.read(1024).decode("utf-8", errors="replace").casefold()
+    except (OSError, AttributeError, ValueError, http.client.HTTPException):
+        return False
+    return "rate limit" in text or "abuse" in text
 
 
 CHECK_LIMIT = 80               # repositories asked about per Replay, at most
 CHECK_BUDGET = 5.0             # seconds a Replay waits for GitHub; later answers are kept for the next one
 CHECK_WORKERS = 6
 RECHECK_AFTER = 86400          # a repository's answer is asked again after a day
-PAUSE_RATE_LIMITED = 3600      # GitHub allows 60 unauthenticated requests an hour
+PAUSE_RATE_LIMITED = 3600      # GitHub asked for a wait (429, or 403 with a rate-limit sign)
 PAUSE_UNREACHABLE = 600        # offline: don't make every Replay wait for the timeout
 _CHECKS = {}                   # path -> the thread asking GitHub for it
 
@@ -778,23 +932,37 @@ def open_source_due(stored, slugs, now):
     repos = stored.get("repos") if isinstance(stored.get("repos"), dict) else {}
     at = stored.get("at") if isinstance(stored.get("at"), dict) else {}
     legacy = stored.get("checked_at") or 0          # version 1 kept one time for every answer
+    answered = {k.casefold() for k in repos}        # GitHub names are case-insensitive
+    when = {}
+    for k, v in at.items():
+        if isinstance(v, (int, float)):
+            when[k.casefold()] = max(v, when.get(k.casefold(), v))
     return [s for s in slugs[:CHECK_LIMIT]
-            if s not in repos or now - (at.get(s) or legacy) > RECHECK_AFTER]
+            if s.casefold() not in answered or now - (when.get(s.casefold()) or legacy) > RECHECK_AFTER]
 
 
-def _keep_answers(path, answers, pause=0.0, now=None):
-    """Merge answers in, each stamped with the time its check began."""
+STORE_VERSION = 3              # 2 also kept GitHub's license and name; only "public" is read now
+
+
+def _keep_answers(path, answers, pause=0.0, now=None, reason=""):
+    """Merge answers in, each stamped with the time its check began. A pause is stored with
+    why it began ("rate_limited" or "unreachable"), so a Replay can say so."""
     now = time.time() if now is None else now
     with _OS_LOCK:
         stored = load_open_source(path) or {}
         repos = dict(stored.get("repos") or {})
         at = dict(stored.get("at") or {})
         for slug, info in answers.items():
+            for old in [k for k in repos if k != slug and k.casefold() == slug.casefold()]:
+                repos.pop(old, None)                # one answer per repository, whatever its spelling
+                at.pop(old, None)
             repos[slug] = info
             at[slug] = now
-        data = {"version": 2, "checked_at": now if answers else stored.get("checked_at"), "repos": repos, "at": at}
+        data = {"version": STORE_VERSION, "checked_at": now if answers else stored.get("checked_at"),
+                "repos": repos, "at": at}
         if pause:
             data["paused_until"] = now + pause
+            data["paused_reason"] = reason
         save_open_source(path, data)
 
 
@@ -813,7 +981,8 @@ def _ask_github(path, slugs, check, now):
                     other.cancel()
                 limited = str(error) == "rate limited"
                 sys.stderr.write(f"[replay] GitHub check stopped: {error}\n")
-                _keep_answers(path, {}, PAUSE_RATE_LIMITED if limited else PAUSE_UNREACHABLE, now)
+                _keep_answers(path, {}, PAUSE_RATE_LIMITED if limited else PAUSE_UNREACHABLE, now,
+                              "rate_limited" if limited else "unreachable")
                 return
             except Exception as error:      # one odd answer doesn't stop the rest
                 sys.stderr.write(f"[replay] GitHub check of a repository failed: {type(error).__name__}: {error}\n")
@@ -843,27 +1012,52 @@ def refresh_open_source(path, slugs, budget=CHECK_BUDGET, check=None, now=None):
         return load_open_source(path) or {}
 
 
-def open_source_activity(rows, slug_of, results):
+def open_source_status(path, slugs, now=None):
+    """Whether the check of `slugs` (the licensed candidates) finished, for the Replay page:
+    "ok" when each has a stored answer; otherwise why not: "checking" (still asking GitHub),
+    "rate_limited" (GitHub's limit, while that pause lasts) or "unreachable" (anything else
+    that stopped the last check)."""
+    now = time.time() if now is None else now
+    slugs = list(slugs)[:CHECK_LIMIT]
+    with _OS_LOCK:
+        stored = load_open_source(path) or {}
+        job = _CHECKS.get(path)
+        running = job is not None and job.is_alive()
+    answered = {k.casefold() for k in (stored.get("repos") or {})}
+    if all(s.casefold() in answered for s in slugs):
+        return "ok"
+    if running:
+        return "checking"
+    limited = stored.get("paused_reason") == "rate_limited" and (stored.get("paused_until") or 0) > now
+    return "rate_limited" if limited else "unreachable"
+
+
+def open_source_activity(rows, slug_of, results, licenses):
     """Projects whose checkout is a public, licensed GitHub repository.
 
-    `slug_of` maps project id -> owner/repo read from that folder's git config;
-    `results` maps owner/repo -> what GitHub said about it."""
-    repos = {}
-    for slug, info in results.items():
-        if isinstance(info, dict) and info.get("public") and info.get("license"):
-            repos[slug.casefold()] = info
+    `slug_of` maps project id -> owner/repo as written in that folder's git config;
+    `results` maps owner/repo -> what GitHub said (only "public" is read);
+    `licenses` maps owner/repo -> the SPDX id found in the checkout's license file."""
+    public = {slug.casefold() for slug, info in results.items() if isinstance(info, dict) and info.get("public")}
+    licensed = {}
+    for slug, spdx in licenses.items():
+        if spdx and slug.casefold() in public:
+            licensed.setdefault(slug.casefold(), spdx)
+    names = {}
+    for pid in sorted(slug_of):
+        names.setdefault((slug_of[pid] or "").casefold(), slug_of[pid])
     dates, devices, projects = defaultdict(set), defaultdict(set), defaultdict(set)
     for row in rows:
         key = (slug_of.get(row["project"]) or "").casefold()
-        if key in repos and row["user"]:
+        if key in licensed and row["user"]:
             dates[key].add(row["date"])
             devices[key].add(row["device"])
             projects[key].add(row["project"])
     if not dates:
         return None
     ordered = sorted(dates, key=lambda k: (-len(dates[k]), k))
-    return {"repositories": [{"slug": repos[k].get("slug") or k, "label": repos[k].get("name") or k.split("/")[-1],
-                              "license": repos[k]["license"], "active_days": len(dates[k]),
+    return {"repositories": [{"slug": names[k], "label": display_text(names[k].split("/")[-1], 60),
+                              "license": licensed[k], "active_days": len(dates[k]),
                               "projects": sorted(projects[k])} for k in ordered],
             "dates": sorted(set().union(*dates.values())),
             "devices": len(set().union(*devices.values()))}

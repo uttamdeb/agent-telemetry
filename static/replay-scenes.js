@@ -686,6 +686,17 @@ function devicesNote(p, when, now) {
   return {line, warn: warn.join(" ")};
 }
 
+/* Why the open-source chapter may be missing: GitHub couldn't be asked to the end. One short
+   line for the info panel; "ok" (and anything unknown) says nothing. */
+const OPEN_SOURCE_NOTES = {
+  rate_limited: "Couldn’t ask GitHub which projects are open source (too many requests from this network). Replay will try again in an hour.",
+  unreachable: "Couldn’t reach GitHub to check which projects are open source. Replay will try again in a few minutes.",
+  checking: "Still checking GitHub for open-source projects. Open Replay again in a moment.",
+};
+function openSourceNote(status) {
+  return Object.prototype.hasOwnProperty.call(OPEN_SOURCE_NOTES, status) ? OPEN_SOURCE_NOTES[status] : "";
+}
+
 function coverageNote(p) {
   const c = p.token_coverage || {};
   if (c.complete !== false) return "";
@@ -1069,7 +1080,7 @@ function drawCard(ctx, p, layoutName) {
 }
 
 const api = {W, H, SCENES, LAYOUTS, draw, drawSlide, drawCard, timeline, narration, countBeats, tokenComparison,
-             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, devicesNote, tokenDetail, tokenLabel, tokenBasis, postcardStats,
+             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, devicesNote, openSourceNote, tokenDetail, tokenLabel, tokenBasis, postcardStats,
              TOKEN_CUES, TIMING_FPS, fontOf, shortName, graphScale,
              setCanvasFactory: f => { canvasFactory = f; }};
 root.ReplayScenes = api;
