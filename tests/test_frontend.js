@@ -516,6 +516,10 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
     for(const fn of clicks) await fn(click('beta'));
     assert.match(nodes.chanBox.innerHTML,/class="stg-msg err" id="chanMsg">Choose the stable or the beta channel\./);
     assert.match(nodes.chanBox.innerHTML,/data-chan="stable" aria-pressed="true"/,'A refused pick changed the switch');
+    status={channel:'beta',channel_choice:'beta',channel_note:'This is <b>Pro</b> Beta. Its Stable is a separate app.'};
+    await vm.runInContext('loadUpdateChannel()',channeling);
+    assert.equal(nodes.chanBox.innerHTML,'<div class="stg-note">This is &#60;b&#62;Pro&#60;/b&#62; Beta. Its Stable is a separate app.</div>',
+      'A product with its own channels was offered the switch, or its note was not escaped');
     nodes.chanBox.innerHTML=''; posts.length=0;
     vm.runInContext("RAW.version={git:true,branch:'beta',commit:'abc'}",channeling);
     await vm.runInContext('loadUpdateChannel()',channeling);

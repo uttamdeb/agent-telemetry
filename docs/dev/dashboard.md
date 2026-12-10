@@ -117,7 +117,9 @@ state. `release_notes.py` owns it (`channel_choice`, `set_channel`, `_effective_
 the rules, the default for a copy that never picked one, and why an older version is never
 offered are in [docs/release-notes.md](../release-notes.md#update-channel). Betas are never
 written into `release-notes.json`: older versions reject a file whose releases they can't
-parse.
+parse. A product whose channels are separate apps (AgentTelemetry Pro) puts a `channel_note`
+string in its `/api/release-notes` answer; Settings › Updates then shows that note and no
+switch.
 
 `_upstream()` asks the remote (`ls-remote`) whether the branch's upstream still exists, and
 falls back to the remote's default branch when it doesn't. A feature branch that was merged
