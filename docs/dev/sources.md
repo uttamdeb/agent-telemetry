@@ -210,13 +210,17 @@ format is identical across forks. Note newer builds nest sessions as
   session created under 1.3.16 or later (a V2 session with no version counts as new), and
   for any message whose reasoning exceeds its output, which proves it logged them apart. A
   session's `version` is the one it was created under, so an older session resumed under a
-  newer OpenCode is folded only where that proof exists. `reason` stays a subset of `out`. The JSON store predates the change and is read as logged. `_OPENCODE_DB_REVISION`
+  newer OpenCode is folded only where that proof exists. `reason` stays a subset of `out`.
+  The JSON store predates the change and is read as logged. `_OPENCODE_DB_REVISION`
   re-reads an unchanged `opencode.db` when the counting changes (3 also gives sessions
   their `reason`). Usage the ledger retains from before revision 2 (messages or sessions
   OpenCode deleted) is folded once by `_reconcile_store`, using the kept per-message
-  summaries, and a retained session gets back its `reason` total from them. A retained
-  session kept before summaries existed stays as counted, and so does
-  usage an entry read under revision 2 retained (beta only, between #128 and its follow-up).
+  summaries, and a retained session gets back its `reason` total from them. The summaries
+  don't say which table a message came from, so that refold treats a message with no
+  version as V2 whenever the store has V2 tables; a V1-only session with no version in a
+  mixed store may over-fold there. A retained session kept before summaries existed stays
+  as counted, and so does usage an entry read under revision 2 retained (beta only,
+  between #128 and its follow-up).
 - **Gemini CLI** is deliberately not parsed — its `chats/*.jsonl` hold only session
   bookkeeping, no prompts/tokens/model.
 - **OpenClaw** (`$OPENCLAW_STATE_DIR`, default `~/.openclaw`; the former names `~/.clawdbot`
