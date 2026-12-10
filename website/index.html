@@ -20,7 +20,7 @@
   <meta name="theme-color" content="#070d0d">
   <title>AgentTelemetry — Every agent. One clear picture.</title>
   <link rel="icon" type="image/png" href="assets/app-icon.png">
-  <link rel="stylesheet" href="styles.css?v=f484bd036c1f">
+  <link rel="stylesheet" href="styles.css?v=a492dfd61ba2">
   <link rel="stylesheet" href="glass.css?v=39611be7afad">
   <link rel="stylesheet" href="motion.css?v=6a8d95d4f3ba">
   <script src="analytics.js?v=c42cb3b53b44" defer></script>
@@ -318,13 +318,37 @@
           <div class="platform-heading"><span class="platform-mark apple-mark" aria-hidden="true"><img src="assets/platform-icons/apple.svg" width="24" height="24" alt=""></span><div><h3>macOS</h3><p>Native menu bar app · macOS 13+</p></div></div>
           <a class="download-link" href="https://github.com/uttamdeb/agent-telemetry/releases/download/v2.1.0/AgentTelemetry-2.1.0-macos-arm64.dmg" data-analytics-event="at_install_option_click" data-analytics-option="macos_arm64" data-analytics-placement="download_section" data-analytics-destination="github_release" data-release-asset="AgentTelemetry-2.1.0-macos-arm64.dmg" data-install-version="2.1.0"><span><b>Download for Apple silicon</b><small>macOS · DMG · Python included</small></span><span class="download-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></span></a>
           <a class="download-link download-link-secondary" href="https://github.com/uttamdeb/agent-telemetry/releases/download/v2.1.0/AgentTelemetry-2.1.0-macos-x86_64.dmg" data-analytics-event="at_install_option_click" data-analytics-option="macos_intel" data-analytics-placement="download_section" data-analytics-destination="github_release" data-release-asset="AgentTelemetry-2.1.0-macos-x86_64.dmg" data-install-version="2.1.0"><span><b>Download for Intel</b><small>macOS · DMG · Python included</small></span><span class="download-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></span></a>
-          <p class="platform-note">Unsigned and unnotarized. See <a href="https://github.com/uttamdeb/agent-telemetry/releases/tag/v2.1.0" target="_blank" rel="noopener noreferrer">release notes</a> for install guidance.</p>
+          <details class="command-alternative first-launch" id="first-launch-macos">
+            <summary>First launch on macOS</summary>
+            <div class="alternative-install-content">
+              <p class="command-note">macOS stops apps that are not notarized the first time you open them. It takes about a minute.</p>
+              <ol class="first-launch-steps">
+              <li><img src="assets/first-launch/mac-not-opened.svg" width="560" height="300" loading="lazy" alt="Step 1. A macOS alert reads “AgentTelemetry” Not Opened. The Done button is circled; do not choose Move to Trash."><p><b aria-hidden="true">1</b><span>Open the downloaded disk image, drag AgentTelemetry to Applications, then open it. macOS says “AgentTelemetry” Not Opened. Click <b>Done</b>. Do not click Move to Trash.</span></p></li>
+              <li><img src="assets/first-launch/mac-open-anyway.svg" width="560" height="300" loading="lazy" alt="Step 2. System Settings, Privacy &amp; Security. Under Security it says “AgentTelemetry” was blocked to protect your Mac. The Open Anyway button is circled."><p><b aria-hidden="true">2</b><span>Open System Settings, click <b>Privacy &amp; Security</b>, and scroll down to Security. It says “AgentTelemetry” was blocked to protect your Mac. Click <b>Open Anyway</b> next to it. The button stays for about an hour after the attempt; if it is gone, open the app again.</span></p></li>
+              <li><img src="assets/first-launch/mac-confirm.svg" width="560" height="300" loading="lazy" alt="Step 3. The prompt reappears. The Open Anyway button is circled (some macOS versions label it Open)."><p><b aria-hidden="true">3</b><span>The prompt reappears. Click <b>Open Anyway</b> (some macOS versions label this button <b>Open</b>).</span></p></li>
+              <li><img src="assets/first-launch/mac-password.svg" width="560" height="300" loading="lazy" alt="Step 4. A password prompt. Enter your Mac password and click OK, or use Touch ID. The OK button is circled."><p><b aria-hidden="true">4</b><span>Enter your Mac password and click <b>OK</b>, or use Touch ID. The app opens, and from now on it opens with a double-click.</span></p></li>
+              </ol>
+              <p class="command-note">Needs macOS 13 or later. On older macOS the first message may be worded differently; the steps are the same. Since macOS 15 Sequoia, Control-click then Open no longer works for apps that are not notarized, so use Privacy &amp; Security.</p>
+            </div>
+          </details>
+          <p class="platform-note">Unsigned and unnotarized: follow the first-open steps above. See <a href="https://github.com/uttamdeb/agent-telemetry/releases/tag/v2.1.0" target="_blank" rel="noopener noreferrer">release notes</a> for install guidance.</p>
         </div>
         <div class="download-platform">
           <div class="platform-heading"><span class="platform-mark windows-mark" aria-hidden="true"><img src="assets/platform-icons/windows.svg" width="24" height="24" alt=""></span><div><h3>Windows</h3><p>Native system tray app · Windows 10/11</p></div></div>
           <a class="download-link" href="https://github.com/uttamdeb/agent-telemetry/releases/download/v2.1.0/AgentTelemetry-2.1.0-windows-x64-setup.exe" data-analytics-event="at_install_option_click" data-analytics-option="windows_x64" data-analytics-placement="download_section" data-analytics-destination="github_release" data-release-asset="AgentTelemetry-2.1.0-windows-x64-setup.exe" data-install-version="2.1.0"><span><b>Download for Windows</b><small>x64 · EXE · Python included</small></span><span class="download-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></span></a>
           <div class="download-assurance"><span aria-hidden="true">◇</span><p>Ready-to-run installer<br><small>No Python setup needed</small></p></div>
-          <p class="platform-note">Unsigned installer. Review <a href="https://github.com/uttamdeb/agent-telemetry/releases/tag/v2.1.0">release details</a> and <a href="https://github.com/uttamdeb/agent-telemetry/releases/download/v2.1.0/SHA256SUMS.txt">SHA-256 checksums</a>.</p>
+          <details class="command-alternative first-launch" id="first-launch-windows">
+            <summary>First launch on Windows</summary>
+            <div class="alternative-install-content">
+              <p class="command-note">Windows SmartScreen stops installers it does not recognize. It takes about a minute.</p>
+              <ol class="first-launch-steps">
+              <li><img src="assets/first-launch/win-protected.svg" width="560" height="300" loading="lazy" alt="Step 1. The Windows protected your PC window says Microsoft Defender SmartScreen prevented an unrecognized app from starting. The More info link is circled."><p><b aria-hidden="true">1</b><span>Run the setup file you downloaded. Windows shows “Windows protected your PC”. Click <b>More info</b>.</span></p></li>
+              <li><img src="assets/first-launch/win-run-anyway.svg" width="560" height="300" loading="lazy" alt="Step 2. After More info the window shows App: the setup file name, and Publisher: Unknown publisher. The Run anyway button is circled."><p><b aria-hidden="true">2</b><span>The window now shows the setup file as App and Unknown publisher as Publisher. Click <b>Run anyway</b>, then follow the installer.</span></p></li>
+              </ol>
+              <p class="command-note">Windows 10 and 11. If Run anyway never appears, Windows 11’s Smart App Control or a work or school policy is blocking unsigned apps.</p>
+            </div>
+          </details>
+          <p class="platform-note">Unsigned installer: follow the first-open steps above. Review <a href="https://github.com/uttamdeb/agent-telemetry/releases/tag/v2.1.0">release details</a> and <a href="https://github.com/uttamdeb/agent-telemetry/releases/download/v2.1.0/SHA256SUMS.txt">SHA-256 checksums</a>.</p>
         </div>
       </div>
       <div class="download-options integration-options" role="group" aria-label="Editor options">

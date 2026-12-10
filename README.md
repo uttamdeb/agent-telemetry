@@ -50,11 +50,74 @@ starting monitoring. On macOS, opening the app manually also lets you import fir
 
 These builds are unsigned/unnotarized. macOS may require **System Settings → Privacy &
 Security → Open Anyway**; Windows SmartScreen may require **More info → Run anyway**.
+[Step-by-step pictures for both](#first-launch-on-macos-and-windows).
 [Product and install page](https://agenttelemetry-app.vercel.app/) ·
 [All releases](https://github.com/uttamdeb/agent-telemetry/releases) ·
 [What's new in 2.3.0](docs/releases/v2.3.0.md) ·
 [SHA-256 checksums in release assets](https://github.com/uttamdeb/agent-telemetry/releases/latest) ·
 [PyPI package 2.3.0](https://pypi.org/project/agenttelemetry-app/2.3.0/)
+
+### First launch on macOS and Windows
+
+The apps are not signed or notarized, so macOS Gatekeeper and Windows SmartScreen stop the first open
+and ask you to confirm once. It takes about a minute.
+
+<details>
+<summary><b>Show the steps with pictures</b></summary>
+
+#### macOS 13 or later
+
+On older macOS the first message may be worded differently; the steps are the same.
+
+1. Open the DMG, drag **AgentTelemetry** to Applications and open it. macOS says
+   “AgentTelemetry” Not Opened. Click **Done**, not Move to Trash.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-not-opened-dark.svg">
+     <img src="docs/assets/first-launch/mac-not-opened-light.svg" width="380" alt="Step 1. A macOS alert reads “AgentTelemetry” Not Opened, with the Done button circled; do not choose Move to Trash.">
+   </picture>
+2. Open **System Settings → Privacy & Security** and scroll down to **Security**. It says
+   “AgentTelemetry” was blocked to protect your Mac. Click **Open Anyway**. The button stays for about
+   an hour after the attempt; if it is gone, open the app again.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-open-anyway-dark.svg">
+     <img src="docs/assets/first-launch/mac-open-anyway-light.svg" width="380" alt="Step 2. System Settings, Privacy and Security. Under Security it says “AgentTelemetry” was blocked to protect your Mac, with the Open Anyway button circled.">
+   </picture>
+3. The prompt reappears. Click **Open Anyway** (some macOS versions label this button **Open**).<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-confirm-dark.svg">
+     <img src="docs/assets/first-launch/mac-confirm-light.svg" width="380" alt="Step 3. The prompt reappears, with the Open Anyway button circled (some macOS versions label it Open).">
+   </picture>
+4. Enter your Mac password and click **OK**, or use Touch ID. The app opens, and from now on it opens
+   with a double-click.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-password-dark.svg">
+     <img src="docs/assets/first-launch/mac-password-light.svg" width="380" alt="Step 4. Enter your Mac password and click OK, or use Touch ID. The OK button is circled.">
+   </picture>
+
+Since macOS 15 Sequoia, Control-click then Open no longer works for apps that are not notarized
+([Apple](https://developer.apple.com/news/?id=saqachfa)), so use Privacy & Security.
+
+#### Windows 10 and 11
+
+1. Run the setup `.exe`. Windows shows **Windows protected your PC**. Click **More info**.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/win-protected-dark.svg">
+     <img src="docs/assets/first-launch/win-protected-light.svg" width="380" alt="Step 1. The Windows protected your PC window says Microsoft Defender SmartScreen prevented an unrecognized app from starting, with the More info link circled.">
+   </picture>
+2. The window now shows **App:** the setup file name and **Publisher: Unknown publisher**. Click
+   **Run anyway**, then follow the installer.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/win-run-anyway-dark.svg">
+     <img src="docs/assets/first-launch/win-run-anyway-light.svg" width="380" alt="Step 2. After More info the window shows the App name and Publisher: Unknown publisher, with the Run anyway button circled.">
+   </picture>
+
+If **Run anyway** never appears, Windows 11’s Smart App Control or a work or school policy is blocking
+unsigned apps ([Microsoft](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)).
+
+The pictures are simplified mockups, not screenshots. Check the SHA-256 checksums in the release assets
+before you open a download you want to verify.
+
+</details>
 
 ---
 
