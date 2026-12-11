@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.12 (pre-release)
+
+- The bundled AgentTelemetry 2.3.12 backend: GPT-6.3 Astra is priced at OpenAI's published rates.
+
 ## 2.3.11 (pre-release)
 
 - The bundled AgentTelemetry 2.3.11 backend: Replay's open-source check no longer runs into GitHub's limit of 60 requests an hour, reads each project's license from its own folder, never sends the name of a project without a license, and says when the check couldn't finish. Check for updates no longer says "Up to date" when GitHub refused the check.
