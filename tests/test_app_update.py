@@ -205,8 +205,75 @@ class DownloadTests(unittest.TestCase):
             handler.redirect_request(request, None, 302, "Found", {}, "https://evil.example/x")
 
 
+class DownloadSizeTests(unittest.TestCase):
+    """The size of a release file without GitHub's API: one byte of it is asked for, the length comes back."""
+
+    def ask(self, *, status=206, headers=None, error=None):
+        seen = []
+
+        class Response(FakeResponse):
+            pass
+
+        class Opener:
+            def open(self, request, timeout):
+                seen.append(request)
+                if error is not None:
+                    raise error
+                response = Response(b"x")
+                response.status = status
+                response.headers = headers or {}
+                return response
+        with patch.object(UI, "_opener", return_value=Opener()):
+            try:
+                return UI.download_size(BASE + NAME)
+            finally:
+                self.requests = seen
+
+    def test_reads_the_length_from_a_range_answer(self):
+        self.assertEqual(self.ask(headers={"Content-Range": "bytes 0-0/36225136"}), 36225136)
+        self.assertEqual(self.requests[0].get_header("Range"), "bytes=0-0")
+        self.assertEqual(self.ask(status=200, headers={"Content-Length": "4096"}), 4096)
+
+    def test_refuses_what_it_cannot_trust(self):
+        cases = (
+            ({"status": 206, "headers": {"Content-Range": "bytes 0-0/*"}}, UI.NOT_FOR_THIS_COMPUTER),
+            ({"status": 206, "headers": {"Content-Range": "bytes 0-9/100"}}, UI.NOT_FOR_THIS_COMPUTER),
+            ({"status": 206, "headers": {"Content-Range": "bytes 0-0/0"}}, UI.NOT_FOR_THIS_COMPUTER),
+            ({"status": 206, "headers": {"Content-Range": "bytes 0-0/%d" % (UI.MAX_INSTALLER_BYTES + 1)}},
+             UI.NOT_FOR_THIS_COMPUTER),
+            ({"status": 200, "headers": {"Content-Length": "-1"}}, UI.NOT_FOR_THIS_COMPUTER),
+            ({"status": 204}, UI.NOT_FOR_THIS_COMPUTER),
+            ({"error": UI.urllib.error.HTTPError(BASE + NAME, 404, "Not Found", {}, None)}, UI.NOT_FOR_THIS_COMPUTER),
+            ({"error": UI.urllib.error.HTTPError(BASE + NAME, 302, "refused redirect", {}, None)}, UI.UNREACHABLE),
+            ({"error": UI.urllib.error.URLError("offline")}, UI.UNREACHABLE),
+        )
+        for kwargs, reason in cases:
+            with self.subTest(kwargs=kwargs), self.assertRaises(UI.UpdateError) as caught:
+                self.ask(**kwargs)
+            self.assertEqual(str(caught.exception), reason)
+        with self.assertRaises(UI.UpdateError):
+            UI.download_size("https://evil.example/" + NAME)
+
+    def test_the_downloads_release_passes_the_same_checks_as_an_api_answer(self):
+        value = UI.release_from_downloads(TAG, NAME, size_of=lambda url: 1234)
+        file, digest, sums_url = UI.release_file(value, TAG, NAME)
+        self.assertEqual(file, {"name": NAME, "size": 1234, "url": BASE + NAME})
+        self.assertIsNone(digest)
+        self.assertEqual(sums_url, BASE + "SHA256SUMS.txt")
+
+    def test_only_the_apis_rate_limit_moves_to_the_downloads(self):
+        for limited, kind in ((True, UI._Limited), (False, UI.UpdateError)):
+            def refuse(url, limited=limited):
+                raise UI.RN._APIError("x", limited=limited)
+            with self.subTest(limited=limited), patch.object(UI.RN, "_fetch_json", side_effect=refuse), \
+                    self.assertRaises(UI.UpdateError) as caught:
+                UI.fetch_release(TAG)
+            self.assertIs(type(caught.exception), kind)
+            self.assertEqual(str(caught.exception), UI.UNREACHABLE)
+
+
 class InstallerTests(Controls):
-    def make(self, packaged=True, app_ready=True, lookup=None, sums=None, handover=True, name_for=None):
+    def make(self, packaged=True, app_ready=True, lookup=None, sums=None, handover=True, name_for=None, fallback=None):
         self.handed, self.downloads, threads = [], [], []
 
         def download(url, path, size, sha, progress):
@@ -222,6 +289,7 @@ class InstallerTests(Controls):
         installer = UI.UpdateInstaller(
             packaged=lambda: packaged, state_dir=self.root / "state",
             lookup=lookup or (lambda tag: release()),
+            fallback=fallback or (lambda tag, name: self.fail("the downloads fallback is only for a refused API")),
             fetch=lambda url: sums if sums is not None else f"{SHA}  {NAME}\n".encode(),
             download=download, name_for=name_for or (lambda tag: UI.asset_name(tag, "darwin", "arm64")),
             handover=hand, app_ready=lambda: app_ready, report=N.update_report,
@@ -254,6 +322,39 @@ class InstallerTests(Controls):
         installer.run_threads()
         self.assertEqual(len(self.downloads), 1)
         self.assertEqual(len(self.handed), 2)
+
+    def test_a_rate_limited_lookup_finds_the_files_at_their_download_addresses(self):
+        def limited(tag):
+            raise UI._Limited(UI.UNREACHABLE)
+        asked = []
+
+        def fallback(tag, name):
+            asked.append((tag, name))
+            return UI.release_from_downloads(tag, name, size_of=lambda url: len(PAYLOAD))
+        installer = self.make(lookup=limited, fallback=fallback)
+        self.run_app()
+        installer.offer(TAG)
+        installer.start()
+        installer.run_threads()
+        self.assertEqual(asked, [(TAG, NAME)])
+        self.assertEqual(self.downloads, [BASE + NAME])
+        self.assertEqual(installer.snapshot()["state"], "installing")
+
+        # The checksum file still decides: a download address with no matching line keeps nothing.
+        installer = self.make(lookup=limited, fallback=fallback, sums=b"")
+        installer.offer(TAG)
+        installer.start()
+        installer.run_threads()
+        self.assertEqual(installer.snapshot()["error"], UI.MISMATCH)
+
+        # Any other lookup failure is the failure shown; the fallback isn't tried.
+        def down(tag):
+            raise UI.UpdateError(UI.UNREACHABLE)
+        installer = self.make(lookup=down)
+        installer.offer(TAG)
+        installer.start()
+        installer.run_threads()
+        self.assertEqual(installer.snapshot()["error"], UI.UNREACHABLE)
 
     def test_a_request_no_app_takes_is_withdrawn(self):
         now = [1000.0]

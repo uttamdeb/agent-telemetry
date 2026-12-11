@@ -4,7 +4,8 @@ Only after the user presses Update, and only for a copy installed from a release
 installer) whose app is running and says it can install. This module:
 
 1. reads that release from GitHub (the tag the user's own check offered, nothing from the request), finds the one
-   file for this computer and the release's SHA256SUMS.txt;
+   file for this computer and the release's SHA256SUMS.txt; when GitHub's API refuses this network (it allows 60
+   requests an hour per network without signing in), the same two files are found at their download addresses;
 2. requires the checksum file, GitHub's own digest for the asset (when GitHub gives one) and the size to agree;
 3. streams the file from GitHub's download hosts into the native support folder, bounded by its size, and keeps it
    only when its size and SHA-256 match;
@@ -76,6 +77,10 @@ FAILED = "The update couldn't be prepared. Try again, or use the release page."
 
 class UpdateError(Exception):
     """A failure with the reason the page shows."""
+
+
+class _Limited(UpdateError):
+    """GitHub's API refused this network for now; its download hosts still answer."""
 
 
 def asset_name(tag: str, system: str = sys.platform, machine: Optional[str] = None) -> Optional[str]:
@@ -185,7 +190,43 @@ def fetch_release(tag: str) -> dict:
     try:
         return RN._fetch_json(RN._API_ROOT + "/releases/tags/" + urllib.parse.quote(tag, safe=""))
     except RN._APIError as error:
+        raise (_Limited if error.limited else UpdateError)(UNREACHABLE) from error
+
+
+def download_size(url: str) -> int:
+    """A release file's size from its download host, which answers a request for its first byte with the whole
+    file's length. A draft's files aren't served there, so an answer also means the release is published."""
+    if not download_url_ok(url):
+        raise UpdateError(UNREACHABLE)
+    request = urllib.request.Request(url, method="GET", headers={"Range": "bytes=0-0", "User-Agent": _USER_AGENT})
+    try:
+        with _opener().open(request, timeout=READ_TIMEOUT_SECONDS) as response:
+            if response.status == 206:
+                match = re.fullmatch(r"bytes 0-0/([0-9]{1,12})", (response.headers.get("Content-Range") or "").strip())
+                size = int(match.group(1)) if match else None
+            elif response.status == 200:    # a host that ignores the range sends the file: its length, unread
+                length = (response.headers.get("Content-Length") or "").strip()
+                size = int(length) if re.fullmatch(r"[0-9]{1,12}", length) else None
+            else:
+                size = None
+    except urllib.error.HTTPError as error:
+        raise UpdateError(NOT_FOR_THIS_COMPUTER if error.code == 404 else UNREACHABLE) from error
+    except (OSError, http.client.HTTPException) as error:
         raise UpdateError(UNREACHABLE) from error
+    if size is None or not 0 < size <= MAX_INSTALLER_BYTES:
+        raise UpdateError(NOT_FOR_THIS_COMPUTER)
+    return size
+
+
+def release_from_downloads(tag: str, name: str, size_of: Callable[[str], int] = download_size) -> dict:
+    """What ``release_file`` needs, from the release's download addresses instead of GitHub's API: the file for
+    this computer with its size, and SHA256SUMS.txt. GitHub's own digest isn't known this way; the checksum file
+    still has to agree with the download."""
+    base = REPO_DOWNLOADS + urllib.parse.quote(tag, safe="") + "/"
+    return {"tag_name": tag, "draft": False, "assets": [
+        {"name": name, "browser_download_url": base + name, "size": size_of(base + name)},
+        {"name": SUMS_NAME, "browser_download_url": base + SUMS_NAME},
+    ]}
 
 
 def parse_sums(raw: bytes) -> dict[str, str]:
@@ -259,6 +300,7 @@ class UpdateInstaller:
 
     def __init__(self, *, packaged: Callable[[], bool], state_dir: Optional[Path] = None,
                  lookup: Callable[[str], dict] = fetch_release, fetch: Callable[[str], bytes] = fetch_small,
+                 fallback: Callable[[str, str], dict] = release_from_downloads,
                  download: Callable[..., str] = download, name_for: Callable[[str], Optional[str]] = asset_name,
                  handover: Callable[[str, str, str], Any] = native.request_update,
                  app_ready: Callable[[], bool] = native.update_supported,
@@ -271,6 +313,7 @@ class UpdateInstaller:
         self._packaged = packaged
         self._state_dir = state_dir
         self._lookup, self._fetch, self._download, self._name_for = lookup, fetch, download, name_for
+        self._fallback = fallback
         self._handover, self._app_ready, self._report = handover, app_ready, report
         self._withdraw, self._clock = withdraw, clock
         self._pending, self._running = pending, running
@@ -374,7 +417,11 @@ class UpdateInstaller:
         name = self._name_for(tag)
         if name is None:
             raise UpdateError(NOT_SUPPORTED)
-        file, digest, sums_url = release_file(self._lookup(tag), tag, name)
+        try:
+            release = self._lookup(tag)
+        except _Limited:
+            release = self._fallback(tag, name)
+        file, digest, sums_url = release_file(release, tag, name)
         expected = parse_sums(self._fetch(sums_url)).get(name)
         if expected is None or (digest is not None and digest != expected):
             raise UpdateError(MISMATCH)

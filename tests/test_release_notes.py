@@ -31,6 +31,34 @@ def _release(tag, body="Release notes", **extra):
     return value
 
 
+def _limited(request):
+    raise urllib.error.HTTPError(request.full_url, 403, "rate limit exceeded", {}, io.BytesIO(b"private"))
+
+
+def _moved(location):
+    def reply(request):
+        raise urllib.error.HTTPError(request.full_url, 302, "Found", {"Location": location}, None)
+    return reply
+
+
+def _feed(*entries):
+    """An Atom releases feed: each entry is a tag, or (href, title) for an entry with a link of its own."""
+    parts = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en-US">']
+    for item in entries:
+        href, title = item if isinstance(item, tuple) else (RN._RELEASE_ROOT + item, "AgentTelemetry " + item)
+        parts.append('<entry><id>tag:github.com,2008:Repository/1/%s</id><updated>2026-12-10T21:02:40Z</updated>'
+                     '<link rel="alternate" type="text/html" href="%s"/><title>%s</title>'
+                     '<content type="html">&lt;p&gt;ignored&lt;/p&gt;</content></entry>' % (title, href, title))
+    parts.append("</feed>")
+    return ("raw", "".join(parts).encode("utf-8"))
+
+
+def _notes_url(tag):
+    version = RN._release_tag_version(tag)[0].split("-")[0]
+    return "https://raw.githubusercontent.com/uttamdeb/agent-telemetry/%s/docs/releases/v%s.md" % (tag, version)
+
+
 class _Response:
     def __init__(self, value, url, *, raw=None, status=200, headers=None):
         if raw is None:
@@ -509,6 +537,128 @@ class UpdateChannelTests(unittest.TestCase):
         result = self.packaged("v2.3.7-beta.1").check()
         self.assertFalse(result["update_available"])
         self.assertIn("invalid release information", result["error"])
+
+
+class RateLimitFallbackTests(unittest.TestCase):
+    """GitHub's API allows 60 requests an hour per network without signing in. When it refuses, the check reads
+    github.com's own pages instead: shown, never stored, and the API is not asked again in that check."""
+
+    setUp = ReleaseNotesTests.setUp
+    api = ReleaseNotesTests.api
+
+    def packaged(self, version):
+        return RN.ReleaseNotes(self.app, {"git": False, "describe": version})
+
+    def saved_releases(self):
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        return [(list(entry["releases"]), entry.get("latest_key")) for entry in saved["installs"].values()]
+
+    def test_stable_check_reads_the_latest_redirect_the_feed_and_the_notes_files(self):
+        RN.set_channel("stable")
+        urls, _, _ = self.api(
+            _limited,
+            _moved(RN._RELEASE_ROOT + "v2.3.1"), ("raw", "## 2.3.1\n\nFixed things.\n".encode()),
+            _feed("v2.3.2-beta.1", "v2.3.0"), ("raw", "## 2.3.0\n\nFirst.\n".encode()),
+        )
+        result = self.packaged("v2.3.0").check()
+        self.assertEqual(urls, [RN._API_ROOT + "/releases/latest", RN._WEB_LATEST, _notes_url("v2.3.1"),
+                                RN._WEB_FEED, _notes_url("v2.3.0")], "the API is asked once, then never again")
+        self.assertEqual(result["status"], "available")
+        self.assertNotIn("error", result, "the fallback answered, so nothing failed")
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["latest"]["tag"], "v2.3.1")
+        self.assertEqual(result["latest"]["body"], "## 2.3.1\n\nFixed things.")
+        self.assertEqual(result["latest"]["url"], RN._RELEASE_ROOT + "v2.3.1")
+        self.assertIsNone(result["latest"]["published_at"])
+        self.assertEqual(result["download_url"], RN._RELEASE_ROOT + "v2.3.1")
+        self.assertEqual((result["release"]["tag"], result["release"]["body"]), ("v2.3.0", "## 2.3.0\n\nFirst."))
+        self.assertEqual(result["release"]["published_at"], "2026-12-10T21:02:40Z")
+        self.assertEqual(self.saved_releases(), [([], None)], "a page-read release is never stored")
+
+    def test_beta_check_offers_the_newest_release_in_the_feed(self):
+        urls, _, _ = self.api(
+            _limited,
+            _moved(RN._RELEASE_ROOT + "v2.3.0"), ("raw", b"stable notes"),
+            _feed("v2.3.10-beta.1", "v2.3.11-beta.1", "v2.3.9-beta.1"), ("raw", b"beta notes"),
+        )
+        result = self.packaged("v2.3.9-beta.1").check()
+        self.assertEqual(urls[-2:], [RN._WEB_FEED, _notes_url("v2.3.11-beta.1")])
+        self.assertEqual(sum(url.startswith(RN._API_ROOT) for url in urls), 1)
+        self.assertEqual((result["status"], result["channel"], result["stable_version"]), ("available", "beta", "2.3.0"))
+        self.assertNotIn("error", result)
+        self.assertTrue(result["update_available"])
+        self.assertEqual((result["latest"]["tag"], result["latest"]["body"]), ("v2.3.11-beta.1", "beta notes"))
+        self.assertEqual(result["latest"]["name"], "AgentTelemetry v2.3.11-beta.1")
+
+    def test_the_api_running_out_midway_moves_the_rest_of_the_check_to_the_pages(self):
+        urls, _, _ = self.api(_release("v2.3.0"), _limited, _feed("v2.3.11-beta.1"), ("raw", b"beta notes"))
+        result = self.packaged("v2.3.9-beta.1").check()
+        self.assertEqual(urls, [RN._API_ROOT + "/releases/latest", RN._API_ROOT + "/releases?per_page=10",
+                                RN._WEB_FEED, _notes_url("v2.3.11-beta.1")])
+        self.assertNotIn("error", result)
+        self.assertEqual(result["latest"]["tag"], "v2.3.11-beta.1")
+        self.assertEqual(self.saved_releases(), [(["v2.3.0"], "v2.3.0")], "the API's own answer is still stored")
+
+    def test_only_our_own_release_links_count_and_a_feed_with_a_doctype_is_refused(self):
+        RN.set_channel("beta")
+        self.api(_limited, _moved(RN._RELEASE_ROOT + "v2.3.0"), ("raw", b"stable"), _feed(
+            ("https://evil.example/uttamdeb/agent-telemetry/releases/tag/v9.0.0", "Evil"),
+            (RN._RELEASE_ROOT + "v9.0.0-rc.1", "Not a release tag"),
+            (RN._RELEASE_ROOT + "v9.0.0%2F..%2Fx", "Odd"),
+            "v2.3.11-beta.1",
+        ), ("raw", b"beta notes"))
+        result = self.packaged("v2.3.9-beta.1").check()
+        self.assertEqual(result["latest"]["tag"], "v2.3.11-beta.1")
+
+        bomb = b'<?xml version="1.0"?><!DOCTYPE feed [<!ENTITY a "aaaa">]><feed xmlns="http://www.w3.org/2005/Atom">&a;</feed>'
+        urls, _, _ = self.api(_limited, _moved(RN._RELEASE_ROOT + "v2.3.0"), ("raw", b"stable"), ("raw", bomb))
+        result = self.packaged("v2.3.9-beta.1").check()
+        self.assertEqual(len(urls), 4)
+        self.assertEqual(result["latest"]["tag"], "v2.3.0", "the stable answer stands")
+        self.assertIn("rate limited", result["error"])
+
+    def test_pages_that_fail_or_point_elsewhere_leave_the_rate_limit_error_and_the_saved_notes(self):
+        client = self.packaged("v2.0.0")
+        self.api(_release("v2.0.0", "Saved notes"))
+        self.assertEqual(client.check()["status"], "available")
+        saved = self.path.read_bytes()
+        for elsewhere in (_moved("https://evil.example/releases/tag/v3.0.0"), _moved(RN._RELEASE_ROOT + "v3.0.0-beta.1"),
+                          _moved(RN._RELEASE_ROOT + "v3.0.0?x=1"), _moved(""), _limited,
+                          urllib.error.URLError("offline"), ("raw", b"a page, not a redirect")):
+            with self.subTest(reply=elsewhere):
+                urls, _, _ = self.api(_limited, elsewhere)
+                result = client.check()
+                self.assertEqual(len(urls), 2, "nothing more is asked once the pages fail too")
+                self.assertEqual(result["status"], "unavailable")
+                self.assertIn("rate limited", result["error"])
+                self.assertEqual((result["latest"]["body"], result["release"]["body"]), ("Saved notes", "Saved notes"))
+                self.assertEqual(self.path.read_bytes(), saved)
+
+    def test_notes_that_cannot_be_read_keep_the_saved_copy_or_stay_unavailable(self):
+        client = self.packaged("v2.0.0")
+        self.api(_release("v2.0.0", "Saved notes"))
+        client.check()
+        missing = urllib.error.HTTPError("x", 404, "missing", {}, io.BytesIO(b""))
+        self.api(_limited, _moved(RN._RELEASE_ROOT + "v2.0.0"), missing)
+        result = client.check()
+        self.assertNotIn("error", result)
+        self.assertEqual((result["latest"]["body"], result["release"]["body"]), ("Saved notes", "Saved notes"))
+
+        self.api(_limited, _moved(RN._RELEASE_ROOT + "v2.1.0"), ("raw", b"\xff\xfe not utf-8"), _feed())
+        result = client.check()
+        self.assertTrue(result["update_available"])
+        self.assertEqual((result["latest"]["tag"], result["latest"]["availability"]), ("v2.1.0", "unavailable"))
+        self.assertEqual(result["latest"]["body"], "", "unreadable notes are never shown as text")
+
+    def test_the_rate_limit_is_recognised_on_403_and_429_only(self):
+        for code, limited in ((403, True), (429, True), (404, False), (500, False), (503, False)):
+            def reply(request, code=code):
+                raise urllib.error.HTTPError(request.full_url, code, "x", {}, io.BytesIO(b""))
+            with self.subTest(code=code):
+                self.api(reply)
+                with self.assertRaises(RN._APIError) as caught:
+                    RN._fetch_json(RN._API_ROOT + "/releases/latest")
+                self.assertEqual(caught.exception.limited, limited)
 
 
 if __name__ == "__main__":
