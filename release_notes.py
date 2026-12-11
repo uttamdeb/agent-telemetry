@@ -12,6 +12,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import hmac
+import http.client
 import json
 import math
 import os
@@ -25,6 +26,7 @@ from typing import Optional, Tuple
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 if __package__:
     from . import native
@@ -67,10 +69,17 @@ class ReleaseNotesError(ValueError):
 
 
 class _APIError(Exception):
-    def __init__(self, message: str, *, missing: bool = False):
+    def __init__(self, message: str, *, missing: bool = False, limited: bool = False):
         super().__init__(message)
         self.message = message
         self.missing = missing
+        self.limited = limited      # GitHub refused this network (403/429): its own pages still answer
+
+
+_LIMITED = "GitHub update information is temporarily rate limited. Try again later."
+_UNAVAILABLE = "GitHub update information is temporarily unavailable. Try again later."
+_UNREACHABLE = "Could not reach GitHub. Check your connection and try again."
+_INVALID = "GitHub returned invalid release information."
 
 
 def _canonical_path(path) -> str:
@@ -492,10 +501,10 @@ def _fetch_json(url: str, *, listing: bool = False):
         if exc.code == 404:
             raise _APIError("GitHub has no published release for this version.", missing=True) from None
         if exc.code in (403, 429):
-            raise _APIError("GitHub update information is temporarily rate limited. Try again later.") from None
-        raise _APIError("GitHub update information is temporarily unavailable. Try again later.") from None
+            raise _APIError(_LIMITED, limited=True) from None
+        raise _APIError(_UNAVAILABLE) from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        raise _APIError("Could not reach GitHub. Check your connection and try again.") from None
+        raise _APIError(_UNREACHABLE) from None
     try:
         geturl = getattr(response, "geturl", None)
         if callable(geturl) and geturl() != url:
@@ -505,8 +514,8 @@ def _fetch_json(url: str, *, listing: bool = False):
             if getcode() == 404:
                 raise _APIError("GitHub has no published release for this version.", missing=True)
             if getcode() in (403, 429):
-                raise _APIError("GitHub update information is temporarily rate limited. Try again later.")
-            raise _APIError("GitHub update information is temporarily unavailable. Try again later.")
+                raise _APIError(_LIMITED, limited=True)
+            raise _APIError(_UNAVAILABLE)
         headers = getattr(response, "headers", None)
         content_length = headers.get("Content-Length") if headers is not None else None
         if content_length is not None:
@@ -552,6 +561,155 @@ def _fetch_newest_release() -> Optional[dict]:
             newest = release
     return newest
 
+
+# ---------------------------------------------------------------------------
+# When GitHub's API refuses: it allows 60 requests an hour per network without signing in, shared
+# by every device and tool on that network, so a busy network routinely has none left. The same
+# facts then come from github.com's own pages, which that limit doesn't count: the latest stable
+# release from /releases/latest's redirect, the newest releases from the releases feed, and a
+# release's notes from the docs/releases file its tag carries (the file its release text is made
+# from). Nothing read this way is stored; the next check asks the API again.
+# ---------------------------------------------------------------------------
+_WEB_LATEST = "https://github.com/uttamdeb/agent-telemetry/releases/latest"
+_WEB_FEED = "https://github.com/uttamdeb/agent-telemetry/releases.atom"
+_WEB_NOTES = "https://raw.githubusercontent.com/uttamdeb/agent-telemetry/{tag}/docs/releases/v{version}.md"
+_ATOM = "{http://www.w3.org/2005/Atom}"
+_MAX_NOTES_BYTES = 4 * _MAX_BODY_CHARS
+
+
+def _fetch_web(url: str, *, limit: int = _MAX_API_BYTES, location: bool = False):
+    """The bytes of one of github.com's own pages, never the API. No redirect is followed; with
+    ``location``, a redirect's Location is returned (a str) instead."""
+    request = urllib.request.Request(url, headers={"User-Agent": "AgentTelemetry release notes"}, method="GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    try:
+        response = opener.open(request, timeout=8)
+    except urllib.error.HTTPError as exc:
+        if location and exc.code in (301, 302, 303, 307, 308):
+            where = exc.headers.get("Location") if exc.headers is not None else None
+            return where if isinstance(where, str) else ""
+        if exc.code == 404:
+            raise _APIError("GitHub has no published release for this version.", missing=True) from None
+        if exc.code in (403, 429):
+            raise _APIError(_LIMITED, limited=True) from None
+        raise _APIError(_UNAVAILABLE) from None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException):
+        raise _APIError(_UNREACHABLE) from None
+    try:
+        geturl = getattr(response, "geturl", None)
+        if callable(geturl) and geturl() != url:
+            raise _APIError("GitHub redirected the release request, so the response was not used.")
+        getcode = getattr(response, "getcode", None)
+        if callable(getcode) and getcode() != 200:
+            raise _APIError(_UNAVAILABLE)
+        raw = response.read(limit + 1)
+        if not isinstance(raw, bytes) or len(raw) > limit:
+            raise _APIError("GitHub returned release information that was too large.")
+    except _APIError:
+        raise
+    except (OSError, ValueError, http.client.HTTPException):
+        raise _APIError("GitHub release information could not be read safely.") from None
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+    return raw
+
+
+def _web_release(tag: str, name: str = "", published: Optional[str] = None) -> dict:
+    """A release known from github.com's pages, with its notes from the docs/releases file at its tag:
+    the same fields as an API answer. Notes that can't be read, a missing file included, leave it
+    "unavailable": the release is still offered, its notes are not invented."""
+    parsed = _release_tag_version(tag)
+    if parsed is None:
+        raise _APIError("GitHub returned an unsupported release tag.")
+    version = "%d.%d.%d" % parsed[1][:3]
+    body, truncated, availability = "", False, "available"
+    try:
+        raw = _fetch_web(_WEB_NOTES.format(tag=urllib.parse.quote(tag, safe=""), version=version),
+                         limit=_MAX_NOTES_BYTES)
+        text = raw.decode("utf-8", "strict")
+        truncated = len(text) > _MAX_BODY_CHARS
+        body = _clean_text(text, _MAX_BODY_CHARS, allow_newlines=True)
+    except (_APIError, UnicodeError):
+        body, truncated, availability = "", False, "unavailable"
+    title = _clean_text(name, 200) if isinstance(name, str) else ""
+    return {
+        "key": tag,
+        "tag": tag,
+        "name": title or "AgentTelemetry " + tag,
+        "published_at": _valid_published_at(published),
+        "url": _tag_url(tag),
+        "body": body,
+        "truncated": truncated,
+        "empty": availability == "available" and not body.strip(),
+        "availability": availability,
+    }
+
+
+def _web_latest_stable() -> Optional[dict]:
+    """The latest stable release: github.com/…/releases/latest redirects to its tag page."""
+    try:
+        where = _fetch_web(_WEB_LATEST, location=True)
+    except _APIError as exc:
+        if exc.missing:
+            return None                 # nothing published as stable yet
+        raise
+    if not isinstance(where, str) or not where.startswith(_RELEASE_ROOT):
+        raise _APIError("GitHub returned an unsupported release tag.")
+    tag = urllib.parse.unquote(where[len(_RELEASE_ROOT):])
+    if _tag_version(tag) is None or _tag_url(tag) != where:
+        raise _APIError("GitHub returned an unsupported release tag.")
+    return _web_release(tag)
+
+
+def _web_feed() -> list:
+    """The releases feed's entries that are releases of ours, as (order, tag, title, updated). The feed
+    lists the most recent published releases only, drafts never; a tag ending -beta.N is a beta, as
+    the API's prerelease flag says for every release so far."""
+    raw = _fetch_web(_WEB_FEED)
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:       # an Atom feed declares neither
+        raise _APIError(_INVALID)
+    try:
+        root = ET.fromstring(raw)
+    except (ET.ParseError, ValueError):
+        raise _APIError(_INVALID) from None
+    if root.tag != _ATOM + "feed":
+        raise _APIError(_INVALID)
+    entries = []
+    for entry in root.findall(_ATOM + "entry")[:_MAX_LISTED_RELEASES]:
+        links = [link.get("href") for link in entry.findall(_ATOM + "link")
+                 if link.get("rel", "alternate") == "alternate"]
+        href = links[0] if len(links) == 1 else None
+        if not isinstance(href, str) or not href.startswith(_RELEASE_ROOT):
+            continue
+        tag = urllib.parse.unquote(href[len(_RELEASE_ROOT):])
+        parsed = _release_tag_version(tag)
+        if parsed is None or _tag_url(tag) != href:
+            continue                    # not a release tag of ours
+        entries.append((parsed[1], tag, entry.findtext(_ATOM + "title") or "", entry.findtext(_ATOM + "updated")))
+    return entries
+
+
+def _web_from_feed(entries: list, tags=None) -> Optional[dict]:
+    """The newest release among the feed's entries (the beta channel), or with ``tags`` the one
+    carrying one of those tags; None when there is none."""
+    chosen = None
+    for item in entries:
+        if tags is not None and item[1] not in tags:
+            continue
+        if chosen is None or item[0] > chosen[0]:
+            chosen = item
+    return _web_release(chosen[1], chosen[2], chosen[3]) if chosen else None
+
+
+def _prefer_saved(read: dict, saved) -> dict:
+    """A release read from github.com's pages, or the saved copy of that same release when its notes
+    couldn't be read this time and the saved copy has them."""
+    if (read.get("availability") != "available" and isinstance(saved, dict)
+            and saved.get("key") == read.get("key") and saved.get("availability") == "available"):
+        return saved
+    return read
 
 def channel_choice() -> Optional[str]:
     """The channel the user picked on this machine, or None when they never picked one."""
@@ -745,15 +903,45 @@ class ReleaseNotes:
         errors = []
         latest_success = False
         current_success = False
+        # Once the API refuses this network, every later answer comes from github.com's own pages
+        # (see _fetch_web); they are shown, never stored. If those fail too, the API's refusal is the
+        # error shown and nothing else is asked.
+        limited = False
+        web = {"ok": True, "feed": None}
+        web_latest = None
+        web_current = None
+
+        def from_web(read):
+            if not web["ok"]:
+                return False, None
+            try:
+                return True, read()
+            except _APIError:
+                web["ok"] = False
+                errors.append(_LIMITED)
+                return False, None
+
+        def feed():
+            if web["feed"] is None:
+                web["feed"] = _web_feed()
+            return web["feed"]
+
         try:
             fetched_latest = _fetch_release(_API_ROOT + "/releases/latest")
             latest_success = True
         except _APIError as exc:
-            errors.append(exc.message)
+            limited = exc.limited
+            if not limited:
+                errors.append(exc.message)
+        if limited:
+            latest_success, web_latest = from_web(_web_latest_stable)
 
         if self.current_version:
             if fetched_latest and _tag_version(fetched_latest["tag"])[0] == self.current_version:
                 fetched_current = fetched_latest
+                current_success = True
+            elif web_latest and _tag_version(web_latest["tag"])[0] == self.current_version:
+                web_current = web_latest
                 current_success = True
             else:
                 tag = self._current_tag or ("v" + self.current_version)
@@ -761,7 +949,7 @@ class ReleaseNotes:
                 tags = [tag]
                 if alternate_tag != tag:
                     tags.append(alternate_tag)
-                for candidate in tags:
+                for candidate in ([] if limited else tags):
                     try:
                         fetched_current = _fetch_release(
                             _API_ROOT + "/releases/tags/" + urllib.parse.quote(candidate, safe=""),
@@ -770,9 +958,16 @@ class ReleaseNotes:
                         current_success = True
                         break
                     except _APIError as exc:
+                        if exc.limited:
+                            limited = True
+                            break
                         if not exc.missing:
                             errors.append(exc.message)
                             break
+                if limited:
+                    # The feed holds the recent releases; an older one keeps its saved notes.
+                    found, web_current = from_web(lambda: _web_from_feed(feed(), set(tags)))
+                    current_success = bool(found and web_current)
 
         if state_problem is None:
             try:
@@ -791,11 +986,11 @@ class ReleaseNotes:
         if fetched_latest:
             latest_value = fetched_latest
         else:
-            latest_value = cached.get("latest")
+            latest_value = _prefer_saved(web_latest, cached.get("latest")) if web_latest else cached.get("latest")
         if fetched_current:
             current_value = fetched_current
         else:
-            current_value = cached.get("release")
+            current_value = _prefer_saved(web_current, cached.get("release")) if web_current else cached.get("release")
             if current_value and current_value.get("availability") != "available":
                 current_value = None
 
@@ -805,14 +1000,20 @@ class ReleaseNotes:
         newest = latest_value
         beta_success = False
         if channel["channel"] == "beta":
-            try:
-                listed = _fetch_newest_release()
-                beta_success = True
-                if listed and (newest is None or _release_tag_version(listed["tag"])[1]
-                               > _release_tag_version(newest["tag"])[1]):
-                    newest = listed
-            except _APIError as exc:
-                errors.append(exc.message)
+            listed = None
+            if not limited:
+                try:
+                    listed = _fetch_newest_release()
+                    beta_success = True
+                except _APIError as exc:
+                    limited = exc.limited
+                    if not limited:
+                        errors.append(exc.message)
+            if limited:
+                beta_success, listed = from_web(lambda: _web_from_feed(feed()))
+            if listed and (newest is None or _release_tag_version(listed["tag"])[1]
+                           > _release_tag_version(newest["tag"])[1]):
+                newest = listed
         update_available = bool(
             self._running and newest and _release_tag_version(newest["tag"])[1] > self._running[1]
         )

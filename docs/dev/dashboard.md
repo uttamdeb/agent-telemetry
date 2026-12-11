@@ -148,7 +148,12 @@ switch.
   the one asset named for this computer whose `browser_download_url` is the release's own
   address, and requires `SHA256SUMS.txt` and GitHub's `digest` (when given) to agree. When
   GitHub gives no digest, the `SHA256SUMS.txt` fallback is the check: the downloaded file's
-  SHA-256 must still match it (and the size). The download follows redirects only within
+  SHA-256 must still match it (and the size). When the API refuses for its rate limit
+  (`fetch_release` raises `_Limited`), `release_from_downloads` builds the same two assets from
+  the release's download addresses, with the size from a `Range: bytes=0-0` answer
+  (`download_size`; a draft's files aren't served there, a 404 means no file for this computer);
+  `release_file` and the checksum file then decide as usual, with no GitHub digest. The check's
+  own fallback is in [docs/release-notes.md](../release-notes.md). The download follows redirects only within
   GitHub's download hosts, has no proxy, is bounded by the asset size and by 20 minutes in all
   (`DOWNLOAD_DEADLINE_SECONDS`; each read takes what one receive brings, `read1`, so a host
   dripping bytes cannot hold one read past it), and is kept in

@@ -25,6 +25,18 @@ releases, all with bounded response sizes and timeouts. The latest stable notes 
 cached for offline display after a version upgrade. Release text is treated as text by
 the UI; the dashboard does not interpret it as HTML.
 
+GitHub's API answers 60 requests an hour per network without signing in, shared by every
+device and program on that network, so a check can find none left. When the API refuses
+(403 or 429), the rest of that check reads github.com's own pages, which that limit doesn't
+count: the latest stable release from where `/releases/latest` redirects, the ten most
+recent releases from the `releases.atom` feed, and each release's notes from the
+`docs/releases/vX.Y.Z.md` file at its tag on `raw.githubusercontent.com` (the file the
+release text is published from). Only links to this repository's own release tags count;
+a feed with a DOCTYPE is refused. What these pages say is shown, never stored: the next
+check asks the API again. Notes that can't be read leave the release offered with its notes
+unavailable, or keep the saved copy of the same release. If the pages fail too, the check
+reports the rate limit and keeps what was saved.
+
 ## Update channel
 
 Settings › **Updates** picks **Stable** or **Beta** for every packaged AgentTelemetry on
@@ -54,7 +66,9 @@ ledger before applying, and restarts after saving. Packaged macOS and Windows co
 check release metadata the same way. When the app is open and can replace itself, the footer
 offers **Update to vX**: the dashboard downloads that release's file for this computer from
 GitHub, keeps it only when its size and SHA-256 match the release's `SHA256SUMS.txt` (and
-GitHub's own digest), and the app installs it and opens again. Otherwise, or when anything
+GitHub's own digest), and the app installs it and opens again. When GitHub's API refuses
+the release lookup for its rate limit, the file and `SHA256SUMS.txt` are found at their
+download addresses instead, and the size comes from the download host. Otherwise, or when anything
 fails, the footer links the official
 [GitHub Releases page](https://github.com/uttamdeb/agent-telemetry/releases) (the offered
 release's own page) for a manual download.
