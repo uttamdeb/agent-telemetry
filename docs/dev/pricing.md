@@ -53,6 +53,12 @@ Model price notes, dated changes still to make, and the steps for a new or chang
 - **GPT-6.2 Astra ($8 / $40) and Sol ($2 / $10)** launched 2026-11-17 and are priced from
   OpenAI's pricing page at the short-context rate, like 6.1; the >272K and Ultrafast
   rows are not modeled (Ultrafast is 3x Standard through 2027-02-28, then 6x).
+- **GPT-6.3 Astra ($8 / $40, cached $0.40, 30-minute write $10)** is priced from the
+  `gpt-6.3-astra` model page and OpenAI's pricing page, verified 2026-12-12 at the
+  short-context rate, the same as 6.2 Astra; its Fast row is 2x ($16 / $80). The >272K rows
+  ($16 / $60 per request) are not modeled, and it has no Ultrafast mode. **GPT-6.3 Sol is not
+  published** (its model page is a 404 and the pricing page has no row), so it keeps its name
+  and stays unpriced until OpenAI lists it: add its row from the page then, never a guess.
 - **OpenAI's Fast tier is in `FAST_PRICING`** (Codex's `/fast`, service tier "priority";
   OpenAI renamed priority processing to Fast mode on 2026-07-30). The rows come from the Fast
   table on the [pricing page](https://developers.openai.com/api/docs/pricing), verified
