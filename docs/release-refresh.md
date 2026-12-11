@@ -92,3 +92,6 @@ both stores. The stable extension that follows must be 2.3.11 or later.
 
 The 2.3.11 betas (`v2.3.11-beta.<n>`) ship the app and the extension as **2.3.11**, the extension as a pre-release on
 both stores. The stable extension that follows must be 2.3.12 or later.
+
+The 2.3.12 betas (`v2.3.12-beta.<n>`) ship the app and the extension as **2.3.12**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.13 or later.

@@ -78,22 +78,26 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(P.price_of("GPT-6 Astra", "2026-11-18"), (10, 50, 12.50, 0, 1), "GPT-6 Astra unchanged")
         self.assertEqual(P.price_of("GPT-6.1 Sol", "2026-11-18"), (2, 10, 2.50, 0, 0.10), "6.1 Sol unchanged")
 
-    def test_gpt_6_3_astra_and_sol_are_named_from_every_source_and_not_priced_before_launch(self):
-        # Not released on 2026-12-10: no model page, pricing row or Codex catalog entry yet. Usage that
-        # arrives first must already be named like 6.2 and read $0, not borrow a 6.2 rate. Prices are
-        # computed when a page is served, so adding the verified rows at launch reprices it all.
+    def test_gpt_6_3_astra_is_priced_and_sol_waits_for_its_own_published_rates(self):
+        # Astra launched by 2026-12-12: its model page and OpenAI's pricing page list $8 / $40, cached
+        # $0.40, 30-minute cache write $10 (short context), Fast 2x. Sol has no model page or pricing row
+        # yet, so it keeps its name and reads $0 rather than borrowing a rate; adding its verified row
+        # later reprices everything, because prices are computed when a page is served.
+        rates = {"Astra": (8, 40, 10.00, 0, 0.40), "Sol": (0, 0, 0, 0, 0)}
+        fast = {"Astra": (16, 80, 20, 0, 0.80), "Sol": (0, 0, 0, 0, 0)}
         for tier in ("Astra", "Sol"):
             name = f"GPT-6.3 {tier}"
             for raw in (f"gpt-6.3-{tier.lower()}", f"openai/gpt-6.3-{tier.lower()}", name, f"OpenAI: {name}",
                         f"gpt-6.3-{tier.lower()}-2026-12-16"):
                 with self.subTest(raw=raw):
                     self.assertEqual(P._canonicalize(raw), name)
-                    self.assertEqual(P.price_of(raw, "2026-12-10"), (0, 0, 0, 0, 0))
+                    self.assertEqual(P.price_of(raw, "2026-12-12"), rates[tier])
             self.assertEqual(P.normalize_codex(f"gpt-6.3-{tier.lower()}"), name)
             self.assertEqual(P.normalize_copilot(f"gpt-6.3-{tier.lower()}", ""), name)
             self.assertEqual(P._normalize_opencode(f"gpt-6.3-{tier.lower()}", "openai"), name)
             self.assertEqual(P.vendor_of(name), "OpenAI")
-            self.assertEqual(P.price_of(name + P.FAST_SUFFIX), (0, 0, 0, 0, 0))
+            self.assertEqual(P.price_of(name + P.FAST_SUFFIX), fast[tier])
+        self.assertEqual(P.price_of("GPT-6.2 Astra", "2026-12-12"), rates["Astra"], "6.2 Astra unchanged")
 
     def test_mai_code_models_are_named_and_priced_from_every_source(self):
         # GitHub's models-and-pricing page (2026-11-18): MAI Code 2 $0.50 / $2.50, cached $0.025 and

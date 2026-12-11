@@ -282,6 +282,12 @@ PRICING = {
     # long-context (>272K) and Ultrafast rows are not modeled; Fast is in FAST_PRICING.
     "GPT-6.2 Astra": (8, 40, 10.00, 0, 0.40),
     "GPT-6.2 Sol": (2, 10, 2.50, 0, 0.10),
+    # GPT-6.3 Astra: the gpt-6.3-astra model page and developers.openai.com/api/docs/pricing,
+    # verified 2026-12-12 — $8 / $40, cached $0.40, 30-minute cache write $10, short context
+    # (<=272K), the same rates as 6.2 Astra. The >272K rows ($16 / $60) are per request and not
+    # modeled; Fast is in FAST_PRICING (it has no Ultrafast mode). GPT-6.3 Sol is not published
+    # yet (its model page is a 404 and the pricing page has no row), so it stays unpriced.
+    "GPT-6.3 Astra": (8, 40, 10.00, 0, 0.40),
     # OpenAI GPT-5.4 / 5.5 — verified from OpenAI API pricing docs (2026-07).
     # NOTE: GPT-5.5 has a >272K-input surcharge (2x in / 1.5x out for the session)
     # not modeled here, so heavy-context Codex sessions may cost somewhat more.
@@ -423,6 +429,7 @@ FAST_PRICING = {
     "Claude Opus 5.5": (8, 40, 10, 16, 0.40),
     "Claude Opus 5": (10, 50, 12.5, 20, 1.0),
     "Claude Opus 4.8": (10, 50, 12.5, 20, 1.0),
+    "GPT-6.3 Astra": (16, 80, 20, 0, 0.80),
     "GPT-6.2 Astra": (16, 80, 20, 0, 0.80),
     "GPT-6.2 Sol": (4, 20, 5, 0, 0.20),
     "GPT-6.1 Sol": (4, 20, 5, 0, 0.20),
