@@ -41,20 +41,45 @@ final class MenuBarPopoverLayout: ObservableObject {
     @Published var maximumScrollHeight: CGFloat = 400
     @Published var detailsExpanded = false
     var contentHeight: CGFloat = 400
-    var desiredHeight: CGFloat { min(contentHeight, detailsExpanded ? 400 : 360) }
+    var desiredHeight: CGFloat { min(contentHeight, detailsExpanded ? 400 : 390) }
 
     func constrainScrollHeight(availableHeight: CGFloat, fixedHeight: CGFloat) {
         maximumScrollHeight = max(0, min(desiredHeight, availableHeight - fixedHeight))
     }
 }
 
-private struct PreferenceSwitch: ToggleStyle {
+/// Match the tray and dashboard switches, keeping keyboard focus and VoiceOver's toggle semantics.
+private struct DesktopSwitch: ToggleStyle {
+    var iconOnly = false
+
     func makeBody(configuration: Configuration) -> some View {
-        HStack {
-            configuration.label.accessibilityHidden(true)
-            Spacer()
+        let on = configuration.isOn
+        let width: CGFloat = iconOnly ? 40 : 36
+        let height: CGFloat = width / 2
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack {
+                if !iconOnly {
+                    configuration.label
+                    Spacer()
+                }
+                Capsule()
+                    .fill(on ? Color.primary : Color.secondary.opacity(0.35))
+                    .frame(width: width, height: height)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Circle()
+                            .fill(on ? Color(nsColor: .windowBackgroundColor) : Color.primary)
+                            .frame(width: height - 4, height: height - 4)
+                            .padding(2)
+                    }
+            }
+            .frame(minHeight: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }
-                .labelsHidden()
                 .toggleStyle(.switch)
         }
     }
@@ -149,10 +174,13 @@ struct StatusMenu: View {
                     Image(systemName: "arrow.up.right")
                     Spacer()
                 }
-                .padding(.vertical, 2)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                .frame(minHeight: 32)
+                .background(Color.primary, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
+            .buttonStyle(.plain)
             .padding(.top, 8)
 
             HStack {
@@ -637,8 +665,7 @@ struct StatusMenu: View {
             }
             Spacer(minLength: 8)
             Toggle("Monitoring", isOn: monitoringBinding)
-                .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(DesktopSwitch(iconOnly: true))
                 .disabled(backend.status == .starting || backend.status == .stopping)
                 .accessibilityLabel(backend.isMonitoring ? "Stop monitoring" : "Start monitoring")
         }
@@ -729,7 +756,7 @@ struct StatusMenu: View {
             .help("Copy an existing AgentTelemetry cache into this app without changing the original.")
         }
         .font(.system(size: 12))
-        .toggleStyle(PreferenceSwitch())
+        .toggleStyle(DesktopSwitch())
         .controlSize(.small)
         .padding(10)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))

@@ -301,6 +301,21 @@ def main():
                         screenshot(panel.window, options.screenshots / ("%s-%s-%s.png" % (
                             "dark" if dark else "light", int(scale * 100), "expanded" if expanded else "collapsed")), panel.colors["bg"])
                         assert panel.expanded == expanded, "Printing toggled settings"
+                # Also capture a typical short list so the card heights and navigation
+                # can be compared with the Mac menu independently of truncation.
+                detail_fixture(app, server_count=1)
+                for row, title in zip(app.monitor.activity["sessions"], (
+                        "Polish the settings drawer", "Review the tray layout", "Check keyboard shortcuts")):
+                    row["title"] = title
+                app.monitor.servers["servers"][0]["title"] = "Dashboard preview"
+                panel.expanded = False
+                panel.update(force=True)
+                pump()
+                screenshot(panel.window, options.screenshots / ("dark-menu.png" if dark else "light-menu.png"),
+                           panel.colors["bg"])
+                detail_fixture(app)
+                panel.expanded = True
+                panel.update(force=True)
             assert len(panel.detail_view["sessions"]) == 3
             assert len(panel.detail_view["servers"]) == 3
             assert "session tokens" in panel.detail_labels[200]

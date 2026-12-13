@@ -372,7 +372,7 @@ class Popover:
 
     def setting_tops(self, setting_start):
         """Share control positions with keyboard scrolling and extended settings."""
-        return {10: setting_start + 4, 11: setting_start + 4, 20: setting_start + 43,
+        return {10: setting_start + 6, 11: setting_start + 6, 20: setting_start + 43,
                 6: setting_start + 79, 5: setting_start + 108,
                 7: setting_start + 138 + self.form_extra,
                 14: self.detail_layout["activity_link_y"], 13: self.detail_layout["server_link_y"]}
@@ -387,12 +387,12 @@ class Popover:
         w.show_scrollbar(self.panel, 1, scrolling)
         w.show_window(self.panel, 5)
         width = self.settings_width = PANEL_WIDTH - (22 if scrolling else 0)
-        picker = width - 126
+        picker = width - 126 - 8
         half = (picker - 4) // 2
         tops = self.setting_tops(g["settings_start"] or 0)
         for identifier, x, size, h in ((10, 126, half, 28), (11, 130 + half, picker - half - 4, 28),
-                                       (20, 126, picker, 170), (6, 0, width, 26),
-                                       (5, 0, width, 26), (7, 0, width, 28)):
+                                       (20, 126, picker, 170), (6, 8, width - 16, 26),
+                                       (5, 8, width - 16, 26), (7, 8, width - 16, 28)):
             self._place(identifier, x, tops[identifier] - self.scroll, size, h, self.expanded)
         for link in (14, 13):
             self._place(link, 8, tops[link] - self.scroll, width - 16, 22)
@@ -517,8 +517,10 @@ class Popover:
                           tone="warning" if view[kind + "_stale"] else "muted", flags=0x8024)
         if self.expanded:
             start = self.geometry["settings_start"] - self.scroll
-            self.text(dc, "Tray display", self.rect(0, start + 4, 120, 28), 12)
-            self.text(dc, "Refresh interval", self.rect(0, start + 43, 120, 28), 12)
+            bottom = self.geometry["list_start"] - self.scroll - 10
+            self.box(dc, self.rect(0, start, width, bottom - start), self.colors["card"], 9, self.colors["line"])
+            self.text(dc, "Tray display", self.rect(9, start + 6, 112, 28), 12)
+            self.text(dc, "Refresh interval", self.rect(9, start + 43, 112, 28), 12)
 
     def draw_detail(self, item):
         row = self.detail_rows.get(item.id)
@@ -547,7 +549,7 @@ class Popover:
 
     def draw_preference(self, dc, label, checked, enabled):
         """Native button hit area with the same right-aligned switch for each preference."""
-        x = self.settings_width - 38
+        x = self.settings_width - 16 - 38
         self.text(dc, label, self.rect(0, 0, x - 6, 26), 12,
                   tone="text" if enabled else "muted", flags=0x8024)
         active = checked and enabled
@@ -561,7 +563,7 @@ class Popover:
         focused = bool(item.state & 0x10)
         pressed = bool(item.state & 1)
         tone = "text" if enabled else "muted"
-        self.box(dc, rect, self.colors["bg"])
+        self.box(dc, rect, self.colors["card" if identifier in (5, 6, 7, 10, 11) else "bg"])
         if identifier == 2:
             on = self.snapshot["requested"]
             track = self.rect(5, 5, 40, 20)
@@ -573,7 +575,7 @@ class Popover:
             self.draw_preference(dc, title, checked, enabled)
         elif identifier in (10, 11):
             selected = (self.tray.settings.get("display", "icon") == "icon") == (identifier == 10)
-            self.box(dc, rect, self.colors["hover"] if selected else self.colors["card"], 5, self.colors["line"])
+            self.box(dc, rect, self.colors["hover"] if selected else self.colors["bg"], 5, self.colors["line"])
             self.text(dc, "Icon" if identifier == 10 else "Numbers", rect, 12, 600 if selected else 400, tone, 0x25)
         elif identifier == 1:
             self.box(dc, rect, self.colors["accent"] if enabled else self.colors["line"], 6)
@@ -583,7 +585,7 @@ class Popover:
             label = "View sessions  ↗" if identifier == 14 else "Manage all servers  ↗"
             self.text(dc, label, rect, 11, 600, "link" if enabled else "muted", 0x25)
         elif identifier in (7, 12):
-            self.box(dc, rect, self.colors["hover"] if pressed else self.colors["card"], 7, self.colors["line"])
+            self.box(dc, rect, self.colors["hover"] if pressed else self.colors["bg"], 7, self.colors["line"])
             self.text(dc, self.labels[identifier], rect, 12, 600, tone, 0x25)
         elif identifier == 9:
             self.text(dc, "⚙  Settings", rect, 12, 600, tone)

@@ -79,7 +79,7 @@ struct MacNativeRegression {
             let directory = URL(fileURLWithPath: CommandLine.arguments[3])
             let layout = MenuBarPopoverLayout()
             layout.detailsExpanded = expanded
-            layout.maximumScrollHeight = expanded ? 400 : 360
+            layout.maximumScrollHeight = layout.desiredHeight
             let background = NSColor(calibratedWhite: dark ? 0.13 : 0.94, alpha: 1)
             let preview = StatusMenu(
                 backend: backend,
@@ -145,9 +145,9 @@ struct MacNativeRegression {
         let compactHost = NSHostingView(rootView: compactPreview)
         compactHost.appearance = NSAppearance(named: .aqua)
         compactHost.frame = NSRect(x: 0, y: 0, width: MenuBarPopoverLayout.width, height: 900)
-        compactLayout.maximumScrollHeight = 360
+        compactLayout.maximumScrollHeight = compactLayout.desiredHeight
         compactHost.layoutSubtreeIfNeeded()
-        let compactFixedHeight = compactHost.fittingSize.height - 360
+        let compactFixedHeight = compactHost.fittingSize.height - compactLayout.maximumScrollHeight
         compactLayout.constrainScrollHeight(availableHeight: 320, fixedHeight: compactFixedHeight)
         try await Task.sleep(nanoseconds: 100_000_000)
         compactHost.layoutSubtreeIfNeeded()
