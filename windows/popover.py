@@ -497,6 +497,8 @@ class Popover:
         if not row:
             return
         rect = item.rect
+        # The child HWND owns all four corners, including pixels outside the rounded fill.
+        w.fill_rect(item.dc, C.byref(rect), self.brush)
         self.box(item.dc, rect, self.colors["hover" if item.state & 1 else "card"], 8)
         age = row.get("age")
         if age:
@@ -513,6 +515,16 @@ class Popover:
             focus = W.RECT(inset, inset, rect.right - inset, rect.bottom - inset)
             w.draw_focus(item.dc, C.byref(focus))
 
+    def draw_preference(self, dc, label, checked, enabled):
+        """Native button hit area with the same right-aligned switch for each preference."""
+        x = self.settings_width - 38
+        self.text(dc, label, self.rect(0, 0, x - 6, 26), 12,
+                  tone="text" if enabled else "muted", flags=0x8024)
+        active = checked and enabled
+        self.box(dc, self.rect(x, 4, 36, 18), self.colors["accent" if active else "line"], 9)
+        self.box(dc, self.rect(x + (20 if checked else 2), 6, 14, 14),
+                 self.colors["on_accent" if active else "text"], 7)
+
     def draw_button(self, item):
         identifier, dc, rect = item.id - 100, item.dc, item.rect
         enabled = w.is_enabled(item.window)
@@ -527,11 +539,8 @@ class Popover:
             self.box(dc, self.rect(27 if on else 7, 7, 16, 16), self.colors["on_accent"] if on and enabled else self.colors["text"], 8)
         elif identifier in (5, 6):
             checked = self.tray.settings.get("auto_start", False) if identifier == 5 else self.tray.login_enabled()
-            self.box(dc, self.rect(0, 6, 14, 14), self.colors["accent"] if checked else self.colors["bg"], 3, self.colors["line"])
-            if checked:
-                self.text(dc, "✓", self.rect(1, 4, 13, 18), 12, 600, "on_accent", 0x25)
             title = "Open at login" if identifier == 6 else "Start monitoring automatically"
-            self.text(dc, title, self.rect(22, 0, self.settings_width - 22, 26), 12, tone=tone)
+            self.draw_preference(dc, title, checked, enabled)
         elif identifier in (10, 11):
             selected = (self.tray.settings.get("display", "icon") == "icon") == (identifier == 10)
             self.box(dc, rect, self.colors["hover"] if selected else self.colors["card"], 5, self.colors["line"])
@@ -544,6 +553,9 @@ class Popover:
             self.text(dc, "Local servers", rect, 12, 600, tone, 0x25)
         elif identifier == 14:
             self.text(dc, "View sessions ↗", rect, 12, 600, tone, 0x26)
+        elif identifier in (7, 12):
+            self.box(dc, rect, self.colors["hover"] if pressed else self.colors["card"], 7, self.colors["line"])
+            self.text(dc, self.labels[identifier], rect, 12, 600, tone, 0x25)
         elif identifier == 9:
             self.text(dc, "Settings", rect, 13, 600, tone)
             self.text(dc, "−" if self.expanded else "+", self.rect(PANEL_WIDTH - 26, 0, 24, 32), 15, 600, tone, 0x25)

@@ -657,7 +657,9 @@ struct StatusMenu: View {
 
     private var settingsContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LabeledContent("Menu bar display") {
+            HStack {
+                Text("Menu bar display")
+                Spacer()
                 Picker("Menu bar display", selection: $settings.menuBarDisplay) {
                     ForEach(AppSettings.MenuBarDisplay.allCases) { mode in
                         Text(mode.title).tag(mode)
@@ -668,7 +670,9 @@ struct StatusMenu: View {
                 .frame(width: 154)
             }
 
-            LabeledContent("Shared refresh") {
+            HStack {
+                Text("Shared refresh")
+                Spacer()
                 Picker("Shared refresh", selection: $settings.refreshIntervalSeconds) {
                     Text("15 sec").tag(15)
                     Text("1 min").tag(60)
@@ -677,7 +681,7 @@ struct StatusMenu: View {
                     Text("Manual").tag(0)
                 }
                 .labelsHidden()
-                .frame(width: 154)
+                .frame(width: 154, alignment: .trailing)
                 .disabled(!backend.isMonitoring || backend.changingInterval)
             }
 

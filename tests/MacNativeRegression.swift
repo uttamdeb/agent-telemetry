@@ -93,6 +93,7 @@ struct MacNativeRegression {
                 quit: {},
                 onDisclosureChange: { _ in layout.maximumScrollHeight = layout.desiredHeight }
             )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(nsColor: background))
             let host = NSHostingView(rootView: preview)
             host.frame = NSRect(x: 0, y: 0, width: MenuBarPopoverLayout.width, height: ceil(host.fittingSize.height))
@@ -107,7 +108,8 @@ struct MacNativeRegression {
             previewWindow.orderFrontRegardless()
             previewWindow.displayIfNeeded()
             host.layoutSubtreeIfNeeded()
-            previewWindow.setContentSize(host.fittingSize)
+            previewWindow.setContentSize(NSSize(width: MenuBarPopoverLayout.width, height: ceil(host.fittingSize.height)))
+            previewWindow.displayIfNeeded()
             host.layoutSubtreeIfNeeded()
             let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
             host.cacheDisplay(in: host.bounds, to: bitmap)
