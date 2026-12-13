@@ -72,28 +72,34 @@ _WEIGHTS = re.compile(r"\.(gguf|ggml|bin|safetensors|pt|pth|onnx|ckpt|h5|keras|n
                       r"mlpackage|llamafile|model)$", re.IGNORECASE)
 
 
-def model_name(raw):
-    """The model a row's tokens went to, as the dashboard names it, or "" when no
-    model answered (prompt rows, placeholders). Fast and US-only rows are the model,
-    in either order ("Claude Opus 5 (fast) (US)"). A local server can name its model
-    by the file it loaded ("/Users/me/models/x.gguf", "team/weights/x.gguf"): only the
-    file's own name is kept, taken before the name is shortened, so no folder is shown
-    or travels in a copy. A name with three or more parts keeps its last ("org/team/x");
-    an "owner/model" id stays whole."""
-    if not isinstance(raw, str):
-        return ""
-    raw = raw.strip()
-    parts = [p for p in re.split(r"[/\\]", raw) if p]
-    if (_PATHLIKE.match(raw) or "\\" in raw or len(parts) > 2
-            or (len(parts) > 1 and _WEIGHTS.search(raw.split("?")[0]))):
-        raw = parts[-1] if parts else ""
-    name = display_text(raw)
+def _without_suffixes(name):
     stripped = True
     while stripped:
         stripped = False
         for suffix in MODEL_SUFFIXES:
             if name.endswith(suffix):
                 name, stripped = name[:-len(suffix)].strip(), True
+    return name
+
+
+def model_name(raw):
+    """The model a row's tokens went to, as the dashboard names it, or "" when no
+    model answered (prompt rows, placeholders). Fast and US-only rows are the model,
+    in either order ("Claude Opus 5 (fast) (US)"). A local server can name its model
+    by the file it loaded ("/Users/me/models/x.gguf", "team/weights/x.gguf"): only the
+    file's own name is kept (no query or fragment), taken after those suffixes are set
+    aside and before the name is shortened, so no folder is shown or travels in a copy.
+    A name with three or more parts keeps its last ("org/team/x"); an "owner/model" id
+    stays whole."""
+    if not isinstance(raw, str):
+        return ""
+    name = _without_suffixes(" ".join(raw.split()))
+    bare = re.split(r"[?#]", name, maxsplit=1)[0]
+    parts = [p for p in re.split(r"[/\\]", bare) if p]
+    if (_PATHLIKE.match(name) or "\\" in name or len(parts) > 2
+            or (len(parts) > 1 and _WEIGHTS.search(bare))):
+        name = parts[-1] if parts else ""
+    name = _without_suffixes(display_text(name))
     return "" if name.casefold() in NOT_MODELS else name
 
 

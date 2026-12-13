@@ -55,8 +55,9 @@ models answered, and the next two.
   rows (`parser.FAST_SUFFIX`, `US_SUFFIX`, in either order or both) are the same model. A
   model named by a file path (a local server reporting the file it loaded: absolute, or
   relative with a weights extension such as `.gguf`, or three or more parts) keeps only the
-  file's name, taken before the name is shortened, so no folder is shown or travels in a
-  copy. An `owner/model` id stays whole. Rows with no model that answered
+  file's name (no URL query or fragment), taken after the request options are set aside
+  and before the name is shortened, so no folder is shown or travels in a copy, and the
+  other device reads the same name again. An `owner/model` id stays whole. Rows with no model that answered
   (`(user)`, `Unknown`, Cursor's `Auto`, `(synthetic)`, Codex's `codex-auto-review`) are
   under `""`: never the favorite, but counted in the whole.
 - **The share** is of the year's tokens (`profile()["tokens"]`) where that is more than the

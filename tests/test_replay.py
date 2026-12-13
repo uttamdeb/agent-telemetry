@@ -1277,6 +1277,13 @@ class FavoriteModel(unittest.TestCase):
         self.assertEqual(R.model_name("private-team/weights/fine-tune.gguf"), "fine-tune.gguf")
         self.assertEqual(R.model_name("private-team/fine-tune.gguf"), "fine-tune.gguf", "weights, not an id")
         self.assertEqual(R.model_name("org/team/fine-tune"), "fine-tune")
+        self.assertEqual(R.model_name("private-team/fine-tune.gguf (fast) (US)"), "fine-tune.gguf",
+                         "the request options are set aside first")
+        self.assertEqual(R.model_name("https://models.example/fine-tune.gguf?tag=sample#demo"), "fine-tune.gguf")
+        for raw in ("private-team/fine-tune.gguf (fast) (US)", deep + " (US)", "Qwen/Qwen3-Coder-30B (fast)",
+                    "Claude Opus 5 (US) (fast)", "https://h/x.bin?a=1", " GPT-6.1  Terra "):
+            once = R.model_name(raw)
+            self.assertEqual(R.model_name(once), once, "a copy's names are read again on the other device")
         files = [agg(project="x", cwd="/Users/me/x",
                      records={"2026-04-01\t/Users/me/private-team/fine-tune.gguf": {"in": 50, "asst": 1}})]
         copy = R.portable(files, "pc", home="/Users/me", through=TODAY)
