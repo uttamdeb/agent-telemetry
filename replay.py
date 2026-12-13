@@ -44,6 +44,13 @@ NOT_PROJECTS = {"", "(unknown)", "unknown", "(other)", "(user)", "user", "(none)
 _STATES = ("recorded", "partial", "unavailable")
 DEVICE_STATES = ("off", "update", "offline")
 LABEL_LIMIT = 100
+# Request options a parser carries as a suffix on the model name (parser.FAST_SUFFIX,
+# parser.US_SUFFIX): the same model, priced differently. Replay counts them as the model.
+MODEL_SUFFIXES = (" (fast)", " (US)")
+# Names a parser records when no model answered: prompts, Claude Code's own messages,
+# Cursor's automatic choice, an unreadable name, and Codex's built-in reviewer.
+NOT_MODELS = {"", "(user)", "user", "unknown", "(unknown)", "auto", "(synthetic)", "<synthetic>",
+              "codex-auto-review"}
 
 
 def display_text(value, limit=LABEL_LIMIT):
@@ -57,6 +64,31 @@ def display_text(value, limit=LABEL_LIMIT):
 def _leaf(path):
     parts = [p for p in re.split(r"[/\\]", path or "") if p]
     return parts[-1] if parts else ""
+
+
+def model_name(raw):
+    """The model a row's tokens went to, as the dashboard names it, or "" when no
+    model answered (prompt rows, placeholders). Fast and US-only rows are the model."""
+    name = display_text(raw)
+    for suffix in MODEL_SUFFIXES:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)].strip()
+    return "" if name.casefold() in NOT_MODELS else name
+
+
+_SPDX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,39}")
+
+
+def shared_repo(value):
+    """A public, licensed repository another device found for one of its projects, checked
+    field by field: {"slug": "owner/repo", "license": SPDX id}, or None."""
+    if not isinstance(value, dict):
+        return None
+    slug, spdx = value.get("slug"), value.get("license")
+    if (not isinstance(slug, str) or len(slug) > 200 or not _SLUG.fullmatch(slug)
+            or ".." in slug or not isinstance(spdx, str) or not _SPDX_RE.fullmatch(spdx)):
+        return None
+    return {"slug": slug, "license": spdx}
 
 
 def _norm_path(path):
@@ -117,12 +149,15 @@ def _combine(states):
 
 
 def _buckets(agg):
-    """(project label, working directory, records) per session where a file holds several."""
+    """(project label, working directory, records, shared repository) per session where a
+    file holds several. A paired device's copy names a public repository per session
+    (`replay_repo`, see dashboard._export_agg), since its sessions' folders don't travel."""
     sessions = agg.get("sessions", [])
     if sessions and all(isinstance(s, dict) and "records" in s for s in sessions):
         return [(s.get("project") or agg.get("project") or "", s.get("cwd") or agg.get("cwd"),
-                 s["records"]) for s in sessions]
-    return [(agg.get("project") or "", agg.get("cwd"), agg.get("records", {}))]
+                 s["records"], s.get("replay_repo") or (None if s.get("cwd") else agg.get("replay_repo")))
+                for s in sessions]
+    return [(agg.get("project") or "", agg.get("cwd"), agg.get("records", {}), agg.get("replay_repo"))]
 
 
 def window(today):
@@ -139,8 +174,10 @@ def collect(files, local_device, home=None, through=None, copies=()):
     years in the `portable()` form ({"device": id, "data": ...}), for devices reached
     some other way than pairing. Returns the rows, the hourly activity and courtesy
     counts of every device that shares them (each in its own local time), which
-    devices those came from, the resolved project labels and this device's project
-    folders (for the open-source lookup)."""
+    devices those came from, the resolved project labels, this device's project
+    folders (for the open-source lookup), the tokens per model and day ("" for tokens
+    no named model answered), and the public repositories other devices found for
+    their own projects (`shared_repos`, by project id)."""
     through = through or END
     first, last = START.isoformat(), min(END, through).isoformat()
     home_key = _norm_path(home) if home else ""
@@ -148,6 +185,9 @@ def collect(files, local_device, home=None, through=None, copies=()):
     hourly = defaultdict(lambda: [0, 0])
     courtesy = defaultdict(lambda: [0, 0, 0])
     hourly_devices, courtesy_devices = set(), set()
+    models = defaultdict(Counter)
+    model_devices = set()
+    shared = {}
     for agg in files:
         if not isinstance(agg, dict):
             continue
@@ -157,7 +197,7 @@ def collect(files, local_device, home=None, through=None, copies=()):
         device = agg.get("_device") or local_device
         remote = device != local_device
         per_key, overall = _status_map(agg)
-        for label, cwd, bucket in _buckets(agg):
+        for label, cwd, bucket, repo in _buckets(agg):
             label = display_text(label)
             ident = None
             if _is_project(label):
@@ -168,6 +208,8 @@ def collect(files, local_device, home=None, through=None, copies=()):
                     ident = ("cwd", device, folder)
             if not isinstance(bucket, dict):
                 continue
+            # Only another device names repositories: this device reads its own checkouts.
+            repo = shared_repo(repo) if remote and ident else None
             for key, r in bucket.items():
                 if not isinstance(key, str) or not isinstance(r, dict):
                     continue
@@ -189,6 +231,11 @@ def collect(files, local_device, home=None, through=None, copies=()):
                              and sum(_count((exact or {}).get(k)) for k in TOKEN_FIELDS) < tokens)
                 missing = (status in ("partial", "unavailable")
                            or (model != "(user)" and not tokens and (row["asst"] or row["req"])))
+                if tokens:
+                    models[model_name(model)][day] += tokens
+                    model_devices.add(device)
+                if repo and row["user"]:
+                    shared.setdefault(_project_id(ident), repo)
                 raw_rows.append({"date": day, "source": source, "device": device, "ident": ident,
                                  "label": label, "cwd": _norm_path(cwd) if isinstance(cwd, str) else "",
                                  "missing": bool(missing), "estimated": bool(estimated), **row})
@@ -210,13 +257,19 @@ def collect(files, local_device, home=None, through=None, copies=()):
                     courtesy[day][i] += _count(counts[i])
                 if _count(counts[0]):
                     courtesy_devices.add(device)
+    sinks = {"rows": raw_rows, "hourly": hourly, "courtesy": courtesy, "hourly_devices": hourly_devices,
+             "courtesy_devices": courtesy_devices, "models": models, "model_devices": model_devices,
+             "shared": shared}
     for copy in copies or ():
-        _add_copy(copy, first, last, raw_rows, hourly, courtesy, hourly_devices, courtesy_devices)
+        _add_copy(copy, first, last, sinks)
     rows, labels, folders = _resolve(raw_rows, local_device)
     return {"rows": rows, "hourly": dict(hourly), "courtesy": dict(courtesy),
             "hourly_devices": sorted(d for d in hourly_devices if isinstance(d, str)),
             "courtesy_devices": sorted(d for d in courtesy_devices if isinstance(d, str)),
-            "labels": labels, "folders": folders}
+            "labels": labels, "folders": folders,
+            "models": {name: dict(days) for name, days in models.items()},
+            "model_devices": sorted(d for d in model_devices if isinstance(d, str)),
+            "shared_repos": shared}
 
 
 # ---------------------------------------------------------------------------
@@ -227,6 +280,7 @@ def collect(files, local_device, home=None, through=None, copies=()):
 PORTABLE_FORMAT = 1
 PORTABLE_MAX_ROWS = 40_000
 PORTABLE_MAX_PROJECTS = 2_000
+PORTABLE_MAX_MODELS = 200
 SEEN_MIN, SEEN_MAX = 64, 4096
 _COPY_COUNTS = (*TOKEN_FIELDS, "user", "asst", "req")
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
@@ -273,12 +327,18 @@ def same_logs(seen, rate, ids, ids_rate=1):
     return shared > 0 and shared * 4 >= min(len(mine), len(theirs))
 
 
-def portable(files, local_device, home=None, through=None):
+def portable(files, local_device, home=None, through=None, repos=None):
     """This device's own year as another of the owner's devices adds it to its
     Replay: counts per day, tool and project, the hours and the please/thank-you
-    counts. No folders, file names, session titles, branches or prompts: a project
-    travels as its label only, under an id that means nothing outside this copy.
-    `device` is this device's pairing id, so a device paired here too isn't counted twice."""
+    counts, and tokens per model and day. No folders, file names, session titles,
+    branches or prompts: a project travels as its label only, under an id that means
+    nothing outside this copy. `device` is this device's pairing id, so a device
+    paired here too isn't counted twice.
+
+    `repos(folders)` (project id -> folder, for this device's projects with prompts)
+    returns the ones whose checkout is a public, licensed GitHub repository, as
+    {"slug", "license"}; only those names travel (`open_source`), since GitHub shows
+    them to anyone. Without it, a copy names no repository."""
     last = min(END, through or END)
     data = collect(files, local_device, home=home, through=last)
     labels = data["labels"]
@@ -298,16 +358,28 @@ def portable(files, local_device, home=None, through=None):
         rows.append({"date": day, "source": source, "project": project, "missing": missing,
                      "estimated": estimated, **{k: v for k, v in counts.items() if v}})
     rate, seen = seen_sample(conversation_ids(files))
-    return {"format": PORTABLE_FORMAT, "through": last.isoformat(), "device": local_device,
-            "projects": {ids[p]: labels[p]["label"] for p in order},
-            "rows": rows[:PORTABLE_MAX_ROWS],
-            "hourly": {f"{d}\t{h}": v for (d, h), v in sorted(data["hourly"].items())},
-            "courtesy": dict(sorted(data["courtesy"].items())),
-            "seen": seen, "seen_rate": rate}
+    ranked = sorted(data["models"].items(), key=lambda item: (-sum(item[1].values()), item[0]))
+    out = {"format": PORTABLE_FORMAT, "through": last.isoformat(), "device": local_device,
+           "projects": {ids[p]: labels[p]["label"] for p in order},
+           "rows": rows[:PORTABLE_MAX_ROWS],
+           "hourly": {f"{d}\t{h}": v for (d, h), v in sorted(data["hourly"].items())},
+           "courtesy": dict(sorted(data["courtesy"].items())),
+           "models": {name: dict(sorted(days.items())) for name, days in ranked[:PORTABLE_MAX_MODELS]},
+           "seen": seen, "seen_rate": rate}
+    if repos is not None:
+        active = {r["project"] for r in data["rows"] if r["user"] and r["project"] in ids}
+        found = repos({p: f for p, f in data["folders"].items() if p in active}) or {}
+        public = {ids[p]: repo for p, value in found.items()
+                  if p in active and (repo := shared_repo(value))}
+        if public:
+            out["open_source"] = dict(sorted(public.items()))
+    return out
 
 
-def _add_copy(copy, first, last, raw_rows, hourly, courtesy, hourly_devices, courtesy_devices):
-    """Another device's portable year, checked field by field: it came over a network."""
+def _add_copy(copy, first, last, sinks):
+    """Another device's portable year, checked field by field: it came over a network.
+    `sinks` holds collect()'s accumulators (rows, hourly, courtesy, models, shared, and
+    the sets of devices each came from)."""
     data = copy.get("data") if isinstance(copy, dict) else None
     device = copy.get("device") if isinstance(copy, dict) else None
     if (not isinstance(data, dict) or data.get("format") != PORTABLE_FORMAT
@@ -328,27 +400,45 @@ def _add_copy(copy, first, last, raw_rows, hourly, courtesy, hourly_devices, cou
         if not any(counts.values()):
             continue
         label = display_text(projects.get(project)) if project else ""
-        raw_rows.append({"date": day, "source": source, "device": device,
-                         "ident": ("copy", device, project) if project and _is_project(label) else None,
-                         "label": label, "cwd": "", "missing": r.get("missing") is True,
-                         "estimated": r.get("estimated") is True, **counts})
+        sinks["rows"].append({"date": day, "source": source, "device": device,
+                              "ident": ("copy", device, project) if project and _is_project(label) else None,
+                              "label": label, "cwd": "", "missing": r.get("missing") is True,
+                              "estimated": r.get("estimated") is True, **counts})
     raw_hourly = data.get("hourly") if isinstance(data.get("hourly"), dict) else {}
     for key, v in list(raw_hourly.items())[:20_000]:
         day, _, hour = str(key).partition("\t")
         if (_DAY_RE.fullmatch(day) and first <= day <= last and hour.isdigit() and int(hour) < 24
                 and isinstance(v, list) and len(v) == 2 and (_count(v[0]) or _count(v[1]))):
-            slot = hourly[(day, int(hour))]
+            slot = sinks["hourly"][(day, int(hour))]
             slot[0] += _count(v[0])
             slot[1] += _count(v[1])
-            hourly_devices.add(device)
+            sinks["hourly_devices"].add(device)
     raw_courtesy = data.get("courtesy") if isinstance(data.get("courtesy"), dict) else {}
     for day, counts in list(raw_courtesy.items())[:400]:
         if (isinstance(day, str) and _DAY_RE.fullmatch(day) and first <= day <= last
                 and isinstance(counts, list) and len(counts) == 3):
             for i in range(3):
-                courtesy[day][i] += _count(counts[i])
+                sinks["courtesy"][day][i] += _count(counts[i])
             if _count(counts[0]):
-                courtesy_devices.add(device)
+                sinks["courtesy_devices"].add(device)
+    # Since 2.3.14: tokens per model and day. A copy from an older version has none, and
+    # its device is then left out of the model chapter rather than guessed.
+    raw_models = data.get("models") if isinstance(data.get("models"), dict) else {}
+    for name, days in list(raw_models.items())[:PORTABLE_MAX_MODELS]:
+        if not isinstance(name, str) or not isinstance(days, dict):
+            continue
+        model = model_name(name)
+        for day, tokens in list(days.items())[:400]:
+            if isinstance(day, str) and _DAY_RE.fullmatch(day) and first <= day <= last and _count(tokens):
+                sinks["models"][model][day] += _count(tokens)
+                sinks["model_devices"].add(device)
+    # Since 2.3.14: the projects whose checkout that device found public and licensed.
+    raw_public = data.get("open_source") if isinstance(data.get("open_source"), dict) else {}
+    for project, repo in list(raw_public.items())[:PORTABLE_MAX_PROJECTS]:
+        repo = shared_repo(repo)
+        if (repo and isinstance(project, str) and len(project) <= 16
+                and _is_project(display_text(projects.get(project)))):
+            sinks["shared"].setdefault(_project_id(("copy", device, project)), repo)
 
 
 def _resolve(raw_rows, local_device):
@@ -519,9 +609,34 @@ def _devices_shown(devices, local_device, last_days):
     return out
 
 
+def _favorite_model(models, maker_of=None):
+    """The model that answered with the most tokens, its share of every token a model
+    answered with (tokens no named model answered count in the whole, under ""), the days
+    it worked and the next two. `maker_of(name)` names its maker ("" or "Other": none)."""
+    totals = {name: sum(_count(v) for v in days.values()) for name, days in (models or {}).items()
+              if isinstance(days, dict)}
+    whole = sum(totals.values())
+    named = sorted(((n, t) for n, t in totals.items() if n and t > 0), key=lambda x: (-x[1], x[0].casefold(), x[0]))
+    if not whole or not named:
+        return None
+    name, tokens = named[0]
+    maker = ""
+    if maker_of is not None:
+        try:
+            maker = display_text(maker_of(name), 40)
+        except Exception as error:      # the chapter still shows, without the maker
+            import sys
+            sys.stderr.write(f"[replay] naming {name}'s maker: {type(error).__name__}: {error}\n")
+    dates = sorted(d for d, v in models[name].items() if _count(v))
+    return {"name": name, "maker": "" if maker.casefold() == "other" else maker, "tokens": tokens,
+            "share": round(tokens / whole, 4), "days": len(dates), "dates": dates, "count": len(named),
+            "others": [{"name": n, "tokens": t, "share": round(t / whole, 4)} for n, t in named[1:3]]}
+
+
 def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_source=None,
-            hourly_devices=None, courtesy_devices=None):
-    """The facts each chapter and share card shows. Plain data, no wording."""
+            hourly_devices=None, courtesy_devices=None, models=None, maker_of=None):
+    """The facts each chapter and share card shows. Plain data, no wording.
+    `models` is collect()'s tokens per model and day; `maker_of(model)` names a maker."""
     # Replay covers the year up to the day it is watched, or later where a paired
     # device's own date already is.
     dates = sorted({r["date"] for r in rows})
@@ -573,6 +688,7 @@ def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_s
         "device_list": _devices_shown(devices, local_device, last_days),
         "courtesy": None,
         "open_source": None,
+        "model": _favorite_model(models, maker_of),
     }
     if project:
         p["project"] = {"id": project, "days": len(by_project[project]), "dates": sorted(by_project[project])}
@@ -620,6 +736,8 @@ def chapters(p):
         keys.append("streak")
     if p["tokens"]:
         keys.append("tokens")
+    if p.get("model"):
+        keys.append("model")
     if p["active_seconds"] >= 86400:
         keys.append("active_time")
     c = p.get("courtesy")

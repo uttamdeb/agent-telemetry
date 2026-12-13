@@ -110,7 +110,8 @@ def build(files, today=TODAY, open_source=None, devices=DEVICES):
     data = R.collect(files, HERE, home="/Users/me", through=R.window(today))
     return data, R.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
                            devices, HERE, today, open_source=open_source,
-                           hourly_devices=data["hourly_devices"], courtesy_devices=data["courtesy_devices"])
+                           hourly_devices=data["hourly_devices"], courtesy_devices=data["courtesy_devices"],
+                           models=data["models"], maker_of=P.vendor_of)
 
 
 def per_project(data):
@@ -336,7 +337,7 @@ class Chapters(unittest.TestCase):
     def test_sparse_year_uses_the_tool_chapter(self):
         _, profile = build([agg(source="codex", project="x", cwd="/Users/me/x",
                                 records=prompts("2026-11-30", 2, model="GPT-6", tokens=500))])
-        self.assertEqual(profile["chapters"], ["welcome", "days", "tool", "tokens", "bento"])
+        self.assertEqual(profile["chapters"], ["welcome", "days", "tool", "tokens", "model", "bento"])
         self.assertIsNone(profile["week"])
         self.assertIsNone(profile["rhythm"])
 
@@ -357,7 +358,7 @@ class Chapters(unittest.TestCase):
     def test_rich_year_has_every_chapter(self):
         data, profile = build(self.rich())
         self.assertEqual(profile["chapters"], ["welcome", "days", "project", "week", "streak", "tokens",
-                                               "active_time", "courtesy", "bento"])
+                                               "model", "active_time", "courtesy", "bento"])
         self.assertEqual(profile["devices"], 2)
         self.assertEqual(profile["device_names"], ["Desk PC", "Studio Mac"])
         self.assertEqual(profile["streak"]["days"], 300)
@@ -1234,6 +1235,265 @@ class LicenseDetection(unittest.TestCase):
             (work / "LICENSE").write_text(LICENSE_TEXTS["BSD-3-Clause"], encoding="utf-8")
             self.assertEqual(R.checkout_license(str(work / "pkg")), "BSD-3-Clause")
             self.assertEqual(R.git_origin(str(work / "pkg")), "me/repo")
+
+
+class FavoriteModel(unittest.TestCase):
+    """"Your favorite buddy": the model that answered with the most tokens, on every device."""
+
+    def records(self, day, **tokens_by_model):
+        out = {f"{day}\t(user)": {"user": 2}}
+        for model, tokens in tokens_by_model.items():
+            out[f"{day}\t{model}"] = {"in": tokens, "asst": 1}
+        return out
+
+    def test_names_follow_the_dashboard_and_placeholders_are_no_model(self):
+        self.assertEqual(R.model_name("Claude Opus 5.5"), "Claude Opus 5.5")
+        self.assertEqual(R.model_name("GPT-6.1 Terra (fast)"), "GPT-6.1 Terra")
+        self.assertEqual(R.model_name("Claude Opus 5.5 (US)"), "Claude Opus 5.5")
+        for placeholder in ("(user)", "Unknown", "Auto", "(synthetic)", "<synthetic>", "codex-auto-review", "", None, 7):
+            self.assertEqual(R.model_name(placeholder), "", placeholder)
+        self.assertEqual(R.MODEL_SUFFIXES, (P.FAST_SUFFIX, P.US_SUFFIX), "the parser's request-option suffixes")
+
+    def test_the_most_tokens_wins_across_tools_and_speeds(self):
+        files = [agg(source="claude", project="api", cwd="/Users/me/api",
+                     records={**self.records("2026-03-02", **{"Claude Opus 5.5": 600, "Unknown": 100}),
+                              **self.records("2026-03-03", **{"Claude Opus 5.5 (fast)": 100})}),
+                 agg(source="copilot", project="api", cwd="/Users/me/api",
+                     records=self.records("2026-03-04", **{"Claude Opus 5.5": 100, "GPT-6.2 Sol": 150})),
+                 agg(source="codex", project="web", cwd="/Users/me/web",
+                     records=self.records("2026-03-05", **{"GPT-6.2 Sol": 50, "GLM 5.3": 1}))]
+        _, profile = build(files)
+        m = profile["model"]
+        self.assertEqual(m["name"], "Claude Opus 5.5", "a Claude model in Copilot still counts as that model")
+        self.assertEqual(m["tokens"], 800)
+        self.assertEqual(m["share"], round(800 / 1101, 4), "tokens no named model answered stay in the whole")
+        self.assertEqual(m["dates"], ["2026-03-02", "2026-03-03", "2026-03-04"])
+        self.assertEqual(m["days"], 3)
+        self.assertEqual(m["maker"], "Anthropic")
+        self.assertEqual(m["count"], 3)
+        self.assertEqual([o["name"] for o in m["others"]], ["GPT-6.2 Sol", "GLM 5.3"])
+        self.assertEqual(profile["chapters"].index("model"), profile["chapters"].index("tokens") + 1)
+
+    def test_a_maker_that_is_not_known_is_left_unsaid(self):
+        _, profile = build([agg(project="x", cwd="/Users/me/x", records=self.records("2026-04-01", **{"GLM 5.3": 9}))])
+        self.assertEqual(profile["model"]["maker"], "")
+        self.assertEqual(profile["model"]["others"], [])
+
+    def test_no_named_model_means_no_chapter(self):
+        _, profile = build([agg(source="cursor", project="x", cwd="/Users/me/x",
+                                records=self.records("2026-04-01", Unknown=500, Auto=20))])
+        self.assertIsNone(profile["model"])
+        self.assertNotIn("model", profile["chapters"])
+        self.assertIn("tokens", profile["chapters"])
+
+    def test_paired_devices_and_copies_count_their_models(self):
+        here = [agg(project="x", cwd="/Users/me/x", records=self.records("2026-04-01", **{"GPT-6.2 Sol": 300}))]
+        paired = [agg(project="y", device=PC, records=self.records("2026-04-02", **{"Claude Opus 5.5": 200}))]
+        laptop = [agg(project="z", records=self.records("2026-04-03", **{"Claude Opus 5.5": 200}))]
+        copy = R.portable(laptop, "laptop-pairing-id", through=TODAY)
+        self.assertEqual(copy["models"], {"Claude Opus 5.5": {"2026-04-03": 200}})
+        data = R.collect(here + paired, HERE, home="/Users/me", through=R.window(TODAY),
+                         copies=[{"device": LAPTOP, "data": copy}])
+        self.assertEqual(data["model_devices"], sorted([HERE, PC, LAPTOP]))
+        p = R.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"], DEVICES, HERE, TODAY,
+                      models=data["models"])
+        self.assertEqual((p["model"]["name"], p["model"]["tokens"], p["model"]["days"]), ("Claude Opus 5.5", 400, 2))
+
+    def test_a_copy_from_an_older_version_has_no_models_and_is_left_out(self):
+        laptop = [agg(project="z", records=self.records("2026-04-03", **{"Claude Opus 5.5": 900}))]
+        copy = R.portable(laptop, "laptop", through=TODAY)
+        copy.pop("models")
+        here = [agg(project="x", cwd="/Users/me/x", records=self.records("2026-04-01", **{"GPT-6.2 Sol": 300}))]
+        data = R.collect(here, HERE, home="/Users/me", through=R.window(TODAY), copies=[{"device": LAPTOP, "data": copy}])
+        self.assertEqual(data["models"], {"GPT-6.2 Sol": {"2026-04-01": 300}})
+        self.assertEqual(data["model_devices"], [HERE])
+
+    def test_a_copys_models_are_checked_field_by_field(self):
+        copy = {"format": 1, "projects": {}, "rows": [],
+                "models": {"Claude Opus 5.5": {"2026-02-01": 10, "2025-12-31": 50, "x": 3, "2026-02-02": -4},
+                           "Bad\u0000Name\n": {"2026-02-01": 5}, "GPT-6 (fast)": {"2026-02-03": 2},
+                           "Unknown": {"2026-02-01": 7}, "Broken": ["2026-02-01"], "7": "nope"}}
+        data = R.collect([], HERE, through=R.window(TODAY), copies=[{"device": LAPTOP, "data": copy}])
+        self.assertEqual(data["models"], {"Claude Opus 5.5": {"2026-02-01": 10}, "Bad Name": {"2026-02-01": 5},
+                                          "GPT-6": {"2026-02-03": 2}, "": {"2026-02-01": 7}})
+
+
+class OpenSourceOnEveryDevice(unittest.TestCase):
+    """A public, licensed repository found on another device counts too: its folder isn't here."""
+    LIB = {"slug": "me/lib", "license": "MIT"}
+
+    def test_a_copy_names_only_the_public_repositories_its_device_found(self):
+        files = [agg(project="lib", cwd="/Users/me/lib", records=prompts("2026-05-01", 2)),
+                 agg(project="secret", cwd="/Users/me/secret", records=prompts("2026-05-02", 2)),
+                 agg(project="quiet", cwd="/Users/me/quiet", records={"2026-05-03\tGPT-6": {"in": 5, "asst": 1}})]
+        asked = []
+
+        def repos(folders):
+            asked.append(sorted(folders.values()))
+            return {pid: dict(self.LIB) for pid, folder in folders.items() if folder.endswith("/lib")}
+        copy = R.portable(files, "pc", home="/Users/me", through=TODAY, repos=repos)
+        self.assertEqual(asked, [["/Users/me/lib", "/Users/me/secret"]], "projects with prompts, by folder")
+        lib = next(k for k, v in copy["projects"].items() if v == "lib")
+        self.assertEqual(copy["open_source"], {lib: self.LIB})
+        self.assertNotIn("secret", json.dumps(copy["open_source"]))
+        self.assertNotIn("open_source", R.portable(files, "pc", home="/Users/me", through=TODAY),
+                         "without a way to look, no repository is named")
+        self.assertNotIn("/Users/me", json.dumps(copy))
+
+    def test_a_copys_repositories_are_checked_field_by_field(self):
+        copy = {"format": 1, "projects": {"p1": "lib", "p2": "two", "p3": "(unknown)", "p4": "four", "p5": "five"},
+                "rows": [{"date": "2026-02-01", "source": "claude", "project": p, "user": 1} for p in ("p1", "p2", "p3", "p4", "p5")],
+                "open_source": {"p1": {"slug": "me/lib", "license": "MIT"},
+                                "p2": {"slug": "../../etc", "license": "MIT"},
+                                "p3": {"slug": "me/x", "license": "MIT"},
+                                "p4": {"slug": "me/four", "license": "MIT <script>"},
+                                "p5": "me/five", "p9": {"slug": "me/nine", "license": "MIT"}}}
+        data = R.collect([], HERE, through=R.window(TODAY), copies=[{"device": LAPTOP, "data": copy}])
+        lib = R._project_id(("copy", LAPTOP, "p1"))
+        self.assertEqual(data["shared_repos"], {lib: {"slug": "me/lib", "license": "MIT"}})
+
+    def test_a_paired_device_names_its_repositories_per_log(self):
+        here = [agg(project="site", cwd="/Users/me/site", records=prompts("2026-05-01", 1))]
+        paired = [agg(project="lib", device=PC, records=prompts("2026-05-02", 3), replay_repo=dict(self.LIB)),
+                  agg(project="lib", device=PC, records=prompts("2026-05-03", 3)),
+                  agg(project="notes", device=PC, records={"2026-05-04\tGPT-6": {"in": 5, "asst": 1}},
+                      replay_repo={"slug": "me/notes", "license": "MIT"}),
+                  agg(project="store", device=PC, sessions=[
+                      {"project": "kit", "records": prompts("2026-05-05", 1), "replay_repo": {"slug": "me/kit", "license": "ISC"}},
+                      {"project": "other", "cwd": "/x/other", "records": prompts("2026-05-05", 1)}],
+                      replay_repo={"slug": "me/store", "license": "MIT"}),
+                  agg(project="site", cwd="/Users/me/site", records=prompts("2026-05-06", 1), replay_repo=dict(self.LIB))]
+        data = R.collect(here + paired, HERE, home="/Users/me", through=R.window(TODAY))
+        shared = {v["slug"] for v in data["shared_repos"].values()}
+        self.assertEqual(shared, {"me/lib", "me/kit"},
+                         "prompts needed; a session with its own folder names only its own; never this device's")
+
+    def test_the_dashboard_merges_repositories_from_every_device(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "lib")
+            (repo / ".git").mkdir(parents=True)
+            (repo / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/me/lib\n', encoding="utf-8")
+            (repo / "LICENSE").write_text(MIT_TEXT, encoding="utf-8")
+            here = [agg(project="lib", cwd=str(repo), records=prompts("2026-05-01", 3), path="/l/1.jsonl")]
+            pc = [agg(project="lib", records=prompts("2026-05-02", 2), path="/p/1.jsonl"),
+                  agg(project="tool", records=prompts("2026-05-03", 2), path="/p/2.jsonl")]
+
+            def pc_repos(folders):
+                return {}
+            copy = R.portable(pc, "pc-pairing", through=TODAY, repos=pc_repos)
+            ids = {v: k for k, v in copy["projects"].items()}
+            copy["open_source"] = {ids["lib"]: {"slug": "Me/Lib", "license": "MIT"},
+                                   ids["tool"]: {"slug": "me/tool", "license": "Apache-2.0"}}
+            asked = []
+            with mock.patch.object(D, "REPLAY_SOURCES", [DashboardDeviceSources.Source(
+                        [{"device": ACCOUNT_PC, "name": "Desk PC", "os": "Windows 11", "synced": 1.0,
+                          "status": "ok", "data": copy}])]), \
+                    mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                    mock.patch.object(D, "_replay_files", return_value=(here, HERE)), \
+                    mock.patch.object(D, "_devices_meta", return_value=[dict(DEVICES[0])]), \
+                    mock.patch.dict(D._state, {"files": {}}), \
+                    mock.patch.object(D, "_local_id", return_value=HERE), \
+                    mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                    mock.patch.object(R, "check_repository", lambda slug: asked.append(slug) or {"public": True}), \
+                    mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+                day.today.return_value = TODAY
+                profile = D.build_replay()["profile"]
+            self.assertEqual(asked, ["me/lib"], "GitHub is asked only about this device's own checkouts")
+            found = {r["slug"].casefold(): r for r in profile["open_source"]["repositories"]}
+            self.assertEqual(set(found), {"me/lib", "me/tool"})
+            self.assertEqual(found["me/lib"]["active_days"], 2, "one repository, worked on from both devices")
+            self.assertEqual(found["me/tool"]["license"], "Apache-2.0")
+            self.assertEqual(profile["open_source"]["devices"], 2)
+            self.assertIn("open_source", profile["chapters"])
+
+    def test_this_devices_own_check_stands_and_an_older_answer_gives_way(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "lib")
+            (repo / ".git").mkdir(parents=True)
+            (repo / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/me/lib\n', encoding="utf-8")
+            (repo / "LICENSE").write_text(MIT_TEXT, encoding="utf-8")
+            store = os.path.join(tmp, "os.json")
+            pc = [agg(project="old", records=prompts("2026-05-02", 2), path="/p/1.jsonl")]
+            copy = R.portable(pc, "pc-pairing", through=TODAY)
+            copy["open_source"] = {next(iter(copy["projects"])): {"slug": "me/old", "license": "MIT"}}
+            here = [agg(project="lib", cwd=str(repo), records=prompts("2026-05-01", 3), path="/l/1.jsonl")]
+            pc.append(agg(project="lib", records=prompts("2026-05-03", 2), path="/p/2.jsonl"))
+            copy2 = R.portable(pc, "pc-pairing", through=TODAY)
+            ids = {v: k for k, v in copy2["projects"].items()}
+            copy2["open_source"] = {ids["old"]: {"slug": "me/old", "license": "MIT"}, ids["lib"]: dict(self.LIB)}
+            # An answer kept here from long ago, about a repository with no checkout here now.
+            R.save_open_source(store, {"version": 3, "repos": {"me/old": {"public": False}}, "at": {"me/old": 1.0}})
+            with mock.patch.object(D, "REPLAY_SOURCES", [DashboardDeviceSources.Source(
+                        [{"device": ACCOUNT_PC, "name": "Desk PC", "synced": 1.0, "status": "ok", "data": copy2}])]), \
+                    mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                    mock.patch.object(D, "_replay_files", return_value=(here, HERE)), \
+                    mock.patch.dict(D._state, {"files": {}}), \
+                    mock.patch.object(D, "_local_id", return_value=HERE), \
+                    mock.patch.object(D, "_devices_meta", return_value=[dict(DEVICES[0])]), \
+                    mock.patch.object(D, "_replay_open_source_path", return_value=store), \
+                    mock.patch.object(R, "check_repository", lambda slug: {"public": False}), \
+                    mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+                day.today.return_value = TODAY
+                profile = D.build_replay()["profile"]
+            slugs = [r["slug"] for r in profile["open_source"]["repositories"]]
+            self.assertEqual(slugs, ["me/old"], "me/lib: this device asked GitHub just now; me/old: an old answer")
+
+    def test_this_devices_copy_asks_github_and_names_public_licensed_checkouts(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            def checkout(name, licensed=True):
+                repo = Path(tmp, name)
+                (repo / ".git").mkdir(parents=True)
+                (repo / ".git" / "config").write_text(f'[remote "origin"]\n\turl = git@github.com:me/{name}.git\n', encoding="utf-8")
+                if licensed:
+                    (repo / "LICENSE").write_text(MIT_TEXT, encoding="utf-8")
+                return str(repo)
+            folders = {"p1": checkout("lib"), "p2": checkout("private"), "p3": checkout("bare", licensed=False)}
+            asked, budgets = [], []
+            real = R.refresh_open_source
+
+            def refresh(path, slugs, budget=R.CHECK_BUDGET):
+                budgets.append(budget)
+                return real(path, slugs, budget=budget,
+                            check=lambda slug: asked.append(slug) or {"public": slug == "me/lib"})
+            with mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                    mock.patch.object(R, "refresh_open_source", refresh):
+                found = D._replay_public_repos(folders)
+            self.assertEqual(found, {"p1": {"slug": "me/lib", "license": "MIT"}})
+            self.assertEqual(sorted(asked), ["me/lib", "me/private"], "never a project without a license")
+            self.assertEqual(budgets, [D.REPLAY_COPY_CHECK_BUDGET])
+
+    def test_the_peer_export_names_public_repositories_from_kept_answers_only(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            def checkout(name):
+                repo = Path(tmp, name)
+                (repo / ".git").mkdir(parents=True)
+                (repo / ".git" / "config").write_text(f'[remote "origin"]\n\turl = https://github.com/me/{name}\n', encoding="utf-8")
+                (repo / "LICENSE").write_text(MIT_TEXT, encoding="utf-8")
+                return str(repo)
+            lib, private = checkout("lib"), checkout("private")
+            store = os.path.join(tmp, "os.json")
+            R.save_open_source(store, {"version": 3, "repos": {"me/lib": {"public": True}, "me/private": {"public": False}},
+                                       "at": {}})
+            with mock.patch.object(D, "_replay_open_source_path", return_value=store), \
+                    mock.patch.object(R, "check_repository", side_effect=AssertionError("an export never asks GitHub")):
+                lookup = D._peer_repo_lookup()
+                one = agg(project="lib", cwd=lib, records=prompts("2026-05-01", 1))
+                exported = D._export_agg(one, lookup)
+                self.assertEqual(exported["replay_repo"], {"slug": "me/lib", "license": "MIT"})
+                self.assertNotIn("replay_repo", D._export_agg(agg(project="private", cwd=private), lookup))
+                sessions = [{"cwd": lib, "records": {}}, {"cwd": private, "records": {}}]
+                store_agg = agg(source="opencode", project="store", sessions=sessions)
+                out = D._export_agg(store_agg, lookup)
+                self.assertEqual([s.get("replay_repo") for s in out["sessions"]],
+                                 [{"slug": "me/lib", "license": "MIT"}, None])
+                self.assertNotIn("replay_repo", sessions[0], "the ledger's own session is unchanged")
+            os.remove(store)
+            with mock.patch.object(D, "_replay_open_source_path", return_value=store):
+                self.assertIsNone(D._peer_repo_lookup()(lib), "never made a Replay: nothing to name")
 
 
 class Saving(unittest.TestCase):

@@ -879,6 +879,47 @@ function tool(ctx, t, p) {
   strip(ctx, t, p, "all", [], [.6, 1.15]);
 }
 
+/* ---- the favorite model: the one that answered with the most tokens */
+/* Its share of every token a model answered with: never "100%" while another model had
+   some, never "0%" for one that did. */
+function shareText(share) {
+  if (!(share > 0)) return "0%";
+  if (share >= 1) return "100%";
+  if (share < 0.01) return "under 1%";
+  return Math.min(99, Math.round(share * 100)) + "%";
+}
+function buddyNote(m) {
+  const others = (m.others || []).filter(o => o && o.name);
+  if (!others.length) return m.count > 1 ? "" : "The only model you worked with all year.";
+  const named = others.map(o => `${shortName(o.name, 26)} (${shareText(o.share)})`);
+  return "Then " + (named.length > 1 ? named.join(" and ") : named[0]) + ".";
+}
+function buddy(ctx, t, p) {
+  const m = p.model;
+  fadeText(ctx, t, .12, 88, 318, "Your favorite buddy.", 112, WHITE, NIGHT, "black", 905);
+  const q = ease(t, .44, 1.02);
+  if (q) {
+    const y = 738 + 130 * (1 - q), lift = ease(t, .78, 1.34);
+    stationery(ctx, 116, y - 122 * lift, 468, 154, TAPE);
+    if (lift > .74) mono(ctx, 147, y - 83, "MOST USED MODEL", 23, INK);
+    stationery(ctx, 87, y, 906, 428, "#D8CAF2");
+    tape(ctx, 816, y - 14, 122, 59);
+    const r = ease(t, 1.02, 1.52);
+    if (r) {
+      const fitted = fitLines(ctx, m.name, 126, "big", 827, 64);
+      drawLines(ctx, 122, (fitted.lines.length > 1 ? 880 : 920) + 26 * (1 - r), fitted, "big", mix("#D8CAF2", INK, r));
+      if (m.maker) txt(ctx, 125, 1102 + 26 * (1 - r), "Made by " + m.maker, 30, mix("#D8CAF2", INK, r), "mono", "lt", 820);
+    }
+  }
+  const whole = m.share >= 1 ? "All of your tokens" : `${shareText(m.share)} of your tokens`;
+  fadeText(ctx, t, 1.48, 94, 1262, whole, 77, MINT, NIGHT, "ink", 890);
+  fadeText(ctx, t, 1.70, 96, 1398, `${compact(m.tokens)} tokens · ${comma(m.days)} active ${m.days === 1 ? "day" : "days"}`,
+           31, MUTED, NIGHT, "mono", 888);
+  strip(ctx, t, p, "highlight", m.dates || [], [.61, 2.15]);
+  const text = buddyNote(m);
+  if (text) inkReveal(ctx, text, 93, 1756, 40, ORANGE, progress(t, 2.4, 3.2));
+}
+
 const SCENES = {
   welcome:     {draw: intro,      title: "Roll the tape",          slug: "roll-the-tape",        seconds: 5},
   days:        {draw: days,       title: "A rhythm took shape",    slug: "active-days",          seconds: 6},
@@ -887,6 +928,7 @@ const SCENES = {
   open_source: {draw: openSource, title: "You built in the open",  slug: "open-source",          seconds: 6},
   streak:      {draw: streak,     title: "You kept going",         slug: "longest-streak",       seconds: 6},
   tokens:      {draw: tokens,     title: "It all adds up",         slug: "tokens",               seconds: 6},
+  model:       {draw: buddy,      title: "Your favorite buddy",    slug: "favorite-model",       seconds: 5},
   active_time: {draw: activeTime, title: "Time with your agents",  slug: "active-time",          seconds: 6},
   courtesy:    {draw: courtesy,   title: "Please and thank you",   slug: "please-and-thank-you", seconds: 4},
   tool:        {draw: tool,       title: "Your go-to tool",        slug: "go-to-tool",           seconds: 4},
@@ -961,6 +1003,13 @@ function narration(key, p, o = {}) {
     return `${hours(p.active_seconds)} of estimated active time, equivalent to ${span}.`;
   }
   if (key === "tool") return `${p.tools[0].label} appeared on ${comma(p.tools[0].days)} active days.`;
+  if (key === "model") {
+    const m = p.model, by = m.maker ? ` by ${m.maker}` : "";
+    const share = m.share >= 1 ? "all of your tokens" : `${shareText(m.share)} of your tokens`;
+    const rest = (m.others || []).filter(o => o && o.name).map(o => `${o.name} (${shareText(o.share)})`);
+    const then = rest.length ? ` Then ${rest.join(" and ")}.` : m.count > 1 ? "" : " It was the only model you worked with.";
+    return `Your most used model was ${m.name}${by}, with ${share}: ${comma(m.tokens)} tokens on ${comma(m.days)} active ${m.days === 1 ? "day" : "days"}.${then}`;
+  }
   const stats = [`${comma(p.dates.length)} active days`];
   if (p.prompts) stats.push(`${comma(p.prompts)} prompts`);
   if (p.tokens) stats.push(`${floor ? "at least " : ""}${compact(p.tokens)} tokens${p.cache_reads ? ", including cache reads" : ""}`);
@@ -1080,7 +1129,7 @@ function drawCard(ctx, p, layoutName) {
 }
 
 const api = {W, H, SCENES, LAYOUTS, draw, drawSlide, drawCard, timeline, narration, countBeats, tokenComparison,
-             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, devicesNote, openSourceNote, tokenDetail, tokenLabel, tokenBasis, postcardStats,
+             compact, hours, coverage, coverDate, fitLines, wrap, coverageNote, shareText, buddyNote, devicesNote, openSourceNote, tokenDetail, tokenLabel, tokenBasis, postcardStats,
              TOKEN_CUES, TIMING_FPS, fontOf, shortName, graphScale,
              setCanvasFactory: f => { canvasFactory = f; }};
 root.ReplayScenes = api;

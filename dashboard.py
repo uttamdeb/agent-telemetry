@@ -900,7 +900,8 @@ def replay_portable():
         local = _local_id()
         preferences, _ = _project_preferences()
         files = _one_per_conversation(N.project_items(items, local, preferences))
-        return RP.portable(files, local, home=os.path.expanduser("~"), through=_dt.date.today())
+        return RP.portable(files, local, home=os.path.expanduser("~"), through=_dt.date.today(),
+                           repos=_replay_public_repos)
 
 
 def _replay_source_refresh(source, budget):
@@ -966,6 +967,72 @@ def _replay_slugs(folders):
     return {pid: slug for pid, folder in folders.items() if (slug := RP.git_origin(folder))}
 
 
+def _replay_licenses(folders, slugs, pids):
+    """The license each repository's checkout carries, for the projects `pids`; GitHub names
+    are case-insensitive, so two checkouts spelling one repository differently are one
+    repository, under the first spelling (which `spelling` maps back to)."""
+    licenses, spelling = {}, {}
+    for pid in sorted(p for p in pids if p in slugs):
+        slug = spelling.setdefault(slugs[pid].casefold(), slugs[pid])
+        if not licenses.get(slug):
+            licenses[slug] = RP.checkout_license(folders[pid])
+    return licenses, spelling
+
+
+# How long this device's copy for another device's Replay waits for GitHub. The answers
+# are kept (and asked again after a day), so a slow one is in that device's next Replay.
+REPLAY_COPY_CHECK_BUDGET = 2.0
+
+
+def _replay_public_repos(folders, budget=REPLAY_COPY_CHECK_BUDGET):
+    """This device's projects whose checkout is a public GitHub repository with a recognised
+    license, as RP.portable shares them: {project id: {"slug", "license"}}. Asked of GitHub
+    as build_replay asks (another device is making its Replay), never a project without a
+    license; only public ones are named in the copy."""
+    slugs = _replay_slugs(folders)
+    licenses, spelling = _replay_licenses(folders, slugs, slugs)
+    candidates = sorted(slug for slug, spdx in licenses.items() if spdx)
+    if not candidates:
+        return {}
+    try:
+        stored = RP.refresh_open_source(_replay_open_source_path(), candidates, budget=budget)
+    except OSError as e:        # the copy still goes, without repositories
+        sys.stderr.write(f"[replay] open-source answers for another device: {e}\n")
+        return {}
+    public = {k.casefold() for k, v in (stored.get("repos") or {}).items() if isinstance(v, dict) and v.get("public")}
+    out = {}
+    for pid, slug in slugs.items():
+        first = spelling.get(slug.casefold())
+        if first and licenses.get(first) and slug.casefold() in public:
+            out[pid] = {"slug": first, "license": licenses[first]}
+    return out
+
+
+def _peer_repo_lookup():
+    """For the peer export: a folder's public, licensed GitHub repository, from the answers
+    this device kept when it last made a Replay (an export never asks GitHub). Each folder
+    is read once per export."""
+    try:
+        stored = RP.load_open_source(_replay_open_source_path()) or {}
+    except OSError as e:
+        sys.stderr.write(f"[devices] open-source answers: {e}\n")
+        stored = {}
+    public = {k.casefold() for k, v in (stored.get("repos") or {}).items() if isinstance(v, dict) and v.get("public")}
+    seen = {}
+
+    def lookup(folder):
+        if not public or not isinstance(folder, str) or not folder:
+            return None
+        if folder not in seen:
+            slug, repo = RP.git_origin(folder), None
+            if slug and slug.casefold() in public:
+                spdx = RP.checkout_license(folder)
+                repo = {"slug": slug, "license": spdx} if spdx else None
+            seen[folder] = repo
+        return seen[folder]
+    return lookup
+
+
 def build_replay(paired=True):
     """Replay's facts, from the logs as they are now: the background refresh runs every
     --interval seconds, so read once more first and the film includes the last minute too.
@@ -1005,11 +1072,7 @@ def build_replay(paired=True):
     # recognised license file is never asked about: its repository name stays here.
     # GitHub names are case-insensitive: two checkouts spelling one repository differently
     # are one candidate, under the first spelling.
-    licenses, spelling = {}, {}
-    for pid in sorted(p for p in active if p in slugs):
-        slug = spelling.setdefault(slugs[pid].casefold(), slugs[pid])
-        if not licenses.get(slug):
-            licenses[slug] = RP.checkout_license(data["folders"][pid])
+    licenses, _ = _replay_licenses(data["folders"], slugs, active)
     candidates = sorted(slug for slug, spdx in licenses.items() if spdx)
     # Which of them are public: asked of GitHub as the Replay is made (kept for a day), so
     # the open-source chapter is in it whenever there is one. A check that couldn't finish
@@ -1017,11 +1080,27 @@ def build_replay(paired=True):
     path = _replay_open_source_path()
     stored = RP.refresh_open_source(path, candidates) if candidates else {}
     status = RP.open_source_status(path, candidates) if candidates else "ok"
-    open_source = RP.open_source_activity(data["rows"], slugs, stored.get("repos") or {}, licenses)
+    # The other devices' own public repositories, as each found them from its checkouts
+    # for this Replay: a project worked on there has no folder here. Where this device
+    # asked GitHub about the same repository just now, its answer stands; an older answer
+    # kept here gives way to theirs.
+    answers = dict(stored.get("repos") or {})
+    mine = {slug.casefold() for slug in candidates}
+    for pid, repo in (data.get("shared_repos") or {}).items():
+        key = repo["slug"].casefold()
+        slugs.setdefault(pid, repo["slug"])
+        if not any(spdx for slug, spdx in licenses.items() if slug.casefold() == key):
+            licenses[repo["slug"]] = repo["license"]
+        if key not in mine:
+            for old in [k for k in answers if k.casefold() == key]:
+                answers.pop(old)
+            answers[repo["slug"]] = {"public": True}
+    open_source = RP.open_source_activity(data["rows"], slugs, answers, licenses)
     profile = RP.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
                          devices, local, today, open_source=open_source,
                          hourly_devices=data["hourly_devices"],
-                         courtesy_devices=data["courtesy_devices"])
+                         courtesy_devices=data["courtesy_devices"],
+                         models=data["models"], maker_of=P.vendor_of)
     name = re.match(r"\s*([^\W\d_][\w.\-]{0,30})['’]s\b", DEVICE.get("name") or "")
     return {"profile": profile, "generated_at": time.time(),
             "name_hint": name.group(1) if name else "",
@@ -3080,9 +3159,26 @@ def _cursor_store_export_key(path):
     return "cursor:store:" + digest
 
 
-def _export_agg(agg):
+def _export_repos(agg, out, repo_of):
+    """Name the public, licensed repository a log's folder is a checkout of, for Replay's
+    open-source chapter on the receiving device (the folder itself stays here). A file that
+    holds several sessions names it per session; the ledger's own dicts are never changed."""
+    repo = repo_of(agg.get("cwd"))
+    if repo:
+        out["replay_repo"] = repo
+    sessions = out.get("sessions")
+    if (isinstance(sessions, list) and sessions is agg.get("sessions")
+            and all(isinstance(s, dict) and "records" in s for s in sessions)):
+        named = [(s, repo_of(s.get("cwd")) if s.get("cwd") else None) for s in sessions]
+        if any(r for _, r in named):
+            out["sessions"] = [dict(s, replay_repo=r) if r else s for s, r in named]
+
+
+def _export_agg(agg, repo_of=None):
     a = (_cursor_export_agg(agg) if agg.get("source") == "cursor"
          else {k: agg[k] for k in _EXPORT_KEYS if k in agg})
+    if repo_of is not None:
+        _export_repos(agg, a, repo_of)
     if agg.get("source") == "antigravity":
         # Keep only the safe summary contract. In particular, the private
         # workspace cwd used by the local editor projection never leaves here.
@@ -3140,6 +3236,9 @@ def _export_body():
         antigravity_selected = {id(a) for a in antigravity}
         files = {}
         unknown_antigravity = 0
+        # Replay's open-source chapter on the other device: which of these folders are
+        # public, licensed repositories (a folder itself never leaves).
+        repo_of = _peer_repo_lookup()
         for path, aggregate in items:
             source = aggregate.get("source")
             if source == "claude" and id(aggregate) not in claude_selected:
@@ -3162,7 +3261,7 @@ def _export_body():
                     continue
             else:
                 export_key = path
-            files[export_key] = _export_agg(aggregate)
+            files[export_key] = _export_agg(aggregate, repo_of)
     finally:
         _refresh_lock.release()
     doc = {"proto": PEER_PROTO, "cache_version": CACHE_VERSION, "device_id": _local_id(),
