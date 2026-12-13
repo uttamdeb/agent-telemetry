@@ -378,8 +378,9 @@ def main():
             panel.anchor = (1500, 940, 1532, 960)
             panel.update(force=True)
             w.set_focus(panel.controls[7])
-            assert panel.scroll > 0, ("Import focus did not scroll settings into view",
-                                      panel.scroll, panel.expanded, panel.geometry)
+            top = panel.setting_tops(panel.geometry["settings_start"])[7]
+            assert panel.scroll <= top and top + 28 <= panel.scroll + panel.geometry["settings_height"], (
+                "Import focus did not scroll settings into view", panel.scroll, panel.expanded, panel.geometry)
             assert w.is_visible(panel.controls[8])
             pump()
             screenshot(panel.window, options.screenshots / "light-200-small-screen.png", panel.colors["bg"])

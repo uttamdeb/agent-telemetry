@@ -737,7 +737,7 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
   console.log('Actual dashboard load discards superseded results and retains data on HTTP failure.');
   let state={supported:true,installed:true,running:false,requested:false,label:'Menu bar app',error:null};
   const nodes={nativeAppToggle:{dataset:{}},nativeAppMsg:{}};
-  const box={dataset:{},isConnected:true,set innerHTML(value){nodes.nativeAppToggle={dataset:{}};nodes.nativeAppMsg={};}};
+  const box={dataset:{},isConnected:true,set innerHTML(value){this.html=value;nodes.nativeAppToggle={dataset:{}};nodes.nativeAppMsg={};}};
   const fixture=vm.createContext({esc:value=>String(value),
     document:{getElementById:id=>id==='nativeAppBox'?box:nodes[id]},
     fetch:async()=>({ok:true,json:async()=>state})});
@@ -749,7 +749,21 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
   state={...state,running:true,requested:true};
   await vm.runInContext('loadNativeSettings()',fixture);
   assert.notStrictEqual(nodes.nativeAppToggle,toggle,'Changed status was not rendered');
-  console.log('Native Settings retains the toggle across unchanged status polls.');
+  assert.match(box.html,/role="switch"/);
+  assert.match(box.html,/>Running<\/span>/);
+  const check=async(next,expected)=>{
+    state={...state,...next};
+    await vm.runInContext('loadNativeSettings()',fixture);
+    assert.ok(box.html.includes(expected),box.html);
+  };
+  await check({running:false},'Starting…');
+  await check({error:'No response'},'Failed to start');
+  await check({requested:false,running:true,error:null},'Closing…');
+  await check({installed:false,running:false},'Not installed');
+  assert.match(box.html,/disabled/);
+  await check({supported:false},'macOS and Windows');
+  assert.doesNotMatch(box.html,/nativeAppToggle/);
+  console.log('Native Settings preserves idle focus and distinguishes heartbeat and request states.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 
 (async()=>{

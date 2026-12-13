@@ -4,7 +4,7 @@ import struct
 import unittest
 from pathlib import Path
 
-from windows.presentation import figures, layout, local_servers, position, recent_sessions
+from windows.presentation import PANEL_WIDTH, SETTINGS_FORM_HEIGHT, WIDTH, figures, layout, local_servers, position, recent_sessions
 
 
 class TrayPresentationTests(unittest.TestCase):
@@ -13,6 +13,19 @@ class TrayPresentationTests(unittest.TestCase):
         self.assertEqual(figures(snapshot, "2026-10-10"), ("15.1M", "$2.59"))
         self.assertEqual(figures(snapshot, "2026-10-11"), ("—", "—"))
         self.assertEqual(figures(dict(snapshot, tokens=0, spend=0), "2026-10-10"), ("0", "$0.00"))
+
+    def test_open_settings_begin_above_the_session_list(self):
+        for extra in (0, 142):
+            closed = layout(False, form_extra=extra)
+            self.assertEqual(closed["list_start"], 0)
+            opened = layout(True, True, True, 480, list_height=390, form_extra=extra)
+            self.assertEqual(opened["settings_start"], 0)
+            self.assertGreaterEqual(opened["list_start"], SETTINGS_FORM_HEIGHT + extra)
+            self.assertEqual(opened["settings_content_height"], opened["list_start"] + 390)
+            self.assertEqual(opened["card"][2], PANEL_WIDTH)
+            self.assertEqual(PANEL_WIDTH + 2 * opened["card"][0], WIDTH)
+            self.assertGreater(opened["settings_height"], 0)
+            self.assertLessEqual(opened["height"], 480)
 
     def test_bottom_top_and_negative_coordinate_monitors(self):
         self.assertEqual(position((1900, 1040, 1920, 1060), (0, 0, 1920, 1040), (310, 268)), (1610, 764))
