@@ -5,7 +5,7 @@ machine from the ledger. The sidebar's **Replay 2026** button opens a full-scree
 everything can be saved as an MP4 (the whole film or one chapter), a PNG per chapter,
 three summary cards, or a ZIP of all of them. No AI calls and no installs. The only network
 request is the open-source check: making a Replay asks GitHub which of the projects'
-repositories are public (below).
+repositories are public (below), and so does a device answering for another device's Replay.
 
 ## Where the facts come from
 
@@ -39,8 +39,39 @@ repositories are public (below).
 - **Chapters adapt to the data** (`replay.chapters()`, the prototype's rules): the project
   chapter needs 5 active days (otherwise "Your go-to tool"), the week needs 4 complete
   weeks, the streak 3 days, active time a full day, courtesy at least one please or thank
-  you, open source a checked public repository with a license. An empty year shows an
-  empty state, not a film.
+  you, open source a checked public repository with a license, the favorite model a named
+  model that answered. An empty year shows an empty state, not a film.
+
+## Your favorite buddy (the model chapter)
+
+After "It all adds up", the model that answered with the most tokens (input + output +
+cache read + cache write, as recorded), whichever tool ran it: a Claude model run inside
+Copilot counts for that model here, though the rest of the dashboard attributes it to
+Copilot. `collect()` adds up tokens per model and day (`models`); `profile()["model"]`
+(`_favorite_model()`) has its name, maker, tokens, share, active days and dates, how many
+models answered, and the next two.
+
+- **Names** are the dashboard's display names (`replay.model_name()`). Fast-mode and US-only
+  rows (`parser.FAST_SUFFIX`, `US_SUFFIX`, in either order or both) are the same model. A
+  model named by a file path (a local server reporting the file it loaded: absolute, or
+  relative with a weights extension such as `.gguf`, or three or more parts) keeps only the
+  file's name (no URL query or fragment), taken after the request options are set aside
+  and before the name is shortened, so no folder is shown or travels in a copy, and the
+  other device reads the same name again. An `owner/model` id stays whole. Rows with no model that answered
+  (`(user)`, `Unknown`, Cursor's `Auto`, `(synthetic)`, Codex's `codex-auto-review`) are
+  under `""`: never the favorite, but counted in the whole.
+- **The share** is of the year's tokens (`profile()["tokens"]`) where that is more than the
+  models account for: tokens no named model answered, and a device whose copy names no
+  models (an older version) or only its top 200. It is sent unrounded and is 1 only when
+  this model answered every token.
+- **The maker** is `parser.vendor_of()`; "Other" says nothing ("Made by …" is left off).
+- **Every device counts**: a paired device's aggregates carry their models, and a copy
+  (`portable()`) carries `models` (`{name: {date: tokens}}`, the top 200) since 2.3.14. A copy
+  from an older version has none: its tokens count in the whole, its models aren't guessed.
+- The film shows the share (never "100%" while another model, or a device that doesn't name
+  its models, had some; never "0%"; one model for every token says "All of your tokens" and
+  "The only model you worked with all year"), its tokens and active days, its days on the
+  year strip, and the next two in ink. Five seconds, so a full film is about 65 seconds.
 
 ## Project identity
 
@@ -72,7 +103,9 @@ which lists its devices with their status and, when one shared, its year in
   and relocations applied.
 - **What a copy holds** (`portable()`, format 1): rows per day, tool and project (tokens,
   prompts, responses, requests, active time, and the missing/estimated flags), hourly
-  activity, the please/thank-you counts, the last day it covers, the device's pairing id,
+  activity, the please/thank-you counts, tokens per model and day (`models`, since 2.3.14),
+  the projects whose checkout is a public, licensed GitHub repository (`open_source`, since
+  2.3.14, below), the last day it covers, the device's pairing id,
   and a sample of conversation fingerprints. No folders, file names, session titles, branches or prompt
   text: a project is its label, under an id (`p1`, `p2`, …) that means nothing outside the
   copy. `collect(copies=…)` checks every field again, because a copy comes over a network.
@@ -191,8 +224,38 @@ last check), or `checking` (still running past the wait). The info panel
 aren't `ok` (`openSourceNote()` in `replay-scenes.js`), so the chapter
 isn't left out without a word.
 
-Projects seen only on a paired device have no folder here, so their repositories aren't
-looked up from this device.
+**Open source on every device (since 2.3.14).** A project worked on from another device has
+no folder here, so that device names its own public repositories, and the chapter counts a
+repository once however many devices it was worked on from ("across 2 devices"). Only
+repositories GitHub showed as public in the last week (`replay.SHARE_MAX_AGE`,
+`fresh_answers()`), with a recognised license file, are ever named: a private one's name
+never leaves its device, and an older answer (kept through a GitHub pause), or one without
+its own time (a version 1 store), shows in that device's own Replay but isn't vouched for
+to another.
+
+- **A copy** (`portable(repos=…)`; `dashboard.replay_portable()` passes
+  `_replay_public_repos`): the device making it reads its checkouts and asks GitHub as
+  above, waiting at most `REPLAY_COPY_CHECK_BUDGET` (2 s; a later answer is kept for the
+  next Replay), and names each public one as `open_source: {project id: {slug, license}}`.
+- **A paired device** names it per log in its export (`replay_repo`, per session for a file
+  that holds several; `_export_repos()`), from the answers it kept when it last made a
+  Replay or a copy (`_replay_shared_public()`, `_peer_repo_lookup()`). A store (OpenCode,
+  Hermes, OpenClaw, Cursor) records no folder per session, so a session is the folder that
+  device has under its project label when it has exactly one, as its own Replay resolves
+  it; a session without its own `replay_repo` has none. An export never asks
+  GitHub, so a paired device that hasn't made a Replay in the last week names none. The
+  export's ETag includes those answers, so a repository that turns private leaves the next
+  export.
+- **The device making the Replay** (`collect()`'s `shared_repos`, merged in
+  `build_replay()`): GitHub is asked only about its own checkouts. Each of another device's
+  rows names its own repository (`row["repo"]`), since that device's folders travel as
+  labels and two of them can share one. Where this device has its own answer from the last
+  day (`RECHECK_AFTER`), it stands, even without a checkout here now (a "not public"
+  too); an older answer, or a check that didn't finish, gives way to the other device's. `replay.shared_repo()` checks each name and license again,
+  since they came over a network.
+- Pro's copies and its web Replay name no repository, and ask GitHub nothing, when the
+  owner doesn't share project names (`replay_portable(open_source=False)`,
+  `build_replay(open_source=False)`).
 
 ## Drawing, motion and sound
 
@@ -251,7 +314,9 @@ The share viewer and the player keep browser history, so Back goes card → gall
 
 - `python3 -m unittest discover -s tests -p test_replay.py`: identity (including three
   unrelated `api` projects across devices: 3 + 5 + 7 = 15, counted apart), coverage,
-  chapters for rich/sparse/empty years, courtesy parsing and reparse, saving rules.
+  chapters for rich/sparse/empty years, the favorite model (names, speeds, placeholders,
+  every device, older copies), open source named by other devices, courtesy parsing and
+  reparse, saving rules.
 - `node tests/test_replay_frontend.js`: timing and cues, wording, every scene, slide and
   card drawn for rich, sparse and long-name profiles, MP4 box layout (edit lists, roll
   group, chunk offsets), Safari's cookie, ZIP CRCs.

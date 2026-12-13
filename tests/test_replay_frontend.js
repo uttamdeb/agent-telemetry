@@ -80,6 +80,15 @@ function longNames() {
   return p;
 }
 
+/* The favorite model, after the tokens chapter. */
+function withBuddy(name = 'Claude Opus 5.5', maker = 'Anthropic') {
+  const p = rich();
+  p.model = {name, maker, tokens: 14727958984, share: 0.3277, days: 62, dates: p.dates.slice(-62), count: 27,
+             others: [{name: 'Claude Sonnet 5.5', tokens: 7841917423, share: 0.1745}, {name: 'GPT-6 Luna', tokens: 2640132698, share: 0.0587}]};
+  p.chapters = ['welcome', 'days', 'project', 'week', 'open_source', 'streak', 'tokens', 'model', 'active_time', 'courtesy', 'bento'];
+  return p;
+}
+
 /* ------------------------------------------------------------ timing */
 {
   const tl = Sc.timeline(rich());
@@ -90,6 +99,49 @@ function longNames() {
   assert.deepStrictEqual(Sc.timeline(sparse()).chapters.map(c => c.key), ['welcome', 'days', 'tool', 'bento']);
   assert.strictEqual(Sc.timeline(sparse()).cues.length, 0);
   assert.strictEqual(Sc.timeline({chapters: []}).seconds, 0);
+  const buddy = Sc.timeline(withBuddy());
+  assert.strictEqual(buddy.seconds, 65, 'the favorite model adds five seconds');
+  const model = buddy.chapters.find(c => c.key === 'model');
+  assert.deepStrictEqual([model.start, model.title, model.slug], [44, 'Your favorite buddy', 'favorite-model']);
+  assert.deepStrictEqual(buddy.cues, tl.cues, 'it comes after the token counter, whose ticks stay put');
+  // A page from before this chapter skips a key it doesn't know, so an older page still plays.
+  assert(Sc.timeline(Object.assign(rich(), {chapters: ['welcome', 'not-yet', 'bento']})).chapters.every(c => c.key !== 'not-yet'));
+}
+
+/* ------------------------------------------------------------ the favorite model */
+{
+  assert.strictEqual(Sc.shareText(0.3277), '33%');
+  assert.strictEqual(Sc.shareText(0.996), '99%', 'never 100% while another model had some');
+  assert.strictEqual(Sc.shareText(1), '100%');
+  assert.strictEqual(Sc.shareText(0.004), 'under 1%', 'never 0% for a model that answered');
+  assert.strictEqual(Sc.buddyNote(withBuddy().model), 'Then Claude Sonnet 5.5 (17%) and GPT-6 Luna (6%).');
+  const only = Object.assign(withBuddy().model, {share: 1, count: 1, others: []});
+  assert.strictEqual(Sc.buddyNote(only), 'The only model you worked with all year.');
+  // One named model, but a device that names none (an older copy) had tokens too: unsaid.
+  const partly = Object.assign(withBuddy().model, {share: 0.25, count: 1, others: []});
+  assert.strictEqual(Sc.buddyNote(partly), '');
+  assert(/with 25% of your tokens: [^.]*days\.$/.test(Sc.narration('model', Object.assign(withBuddy(), {model: partly}))));
+  assert.strictEqual(Sc.shareText(100000 / 100001), '99%', 'a share arrives unrounded');
+  assert.strictEqual(Sc.shareText(1 / 100001), 'under 1%');
+  const one = Object.assign(withBuddy().model, {others: [withBuddy().model.others[0]], count: 2});
+  assert.strictEqual(Sc.buddyNote(one), 'Then Claude Sonnet 5.5 (17%).');
+  assert.strictEqual(Sc.narration('model', withBuddy()),
+    'Your most used model was Claude Opus 5.5 by Anthropic, with 33% of your tokens: 14,727,958,984 tokens on 62 active days. Then Claude Sonnet 5.5 (17%) and GPT-6 Luna (6%).');
+  const unknownMaker = withBuddy('GLM 5.3', '');
+  assert(/^Your most used model was GLM 5\.3, with/.test(Sc.narration('model', unknownMaker)), 'no maker, none said');
+  const solo = withBuddy(); Object.assign(solo.model, {share: 1, count: 1, others: [], days: 1});
+  assert(/with all of your tokens: .* on 1 active day\. It was the only model you worked with\.$/.test(Sc.narration('model', solo)));
+  for (const p of [withBuddy(), unknownMaker, solo]) {
+    const canvas = fakeCanvas(Sc.W, Sc.H), ctx = canvas.getContext('2d');
+    ctx.__scale = 1;
+    Sc.draw(ctx, 'model', 4.99, p, {});
+    const said = ctx.texts.join(' | ');
+    assert(said.includes('Your favorite buddy.') && said.includes('MOST USED MODEL'), said);
+    assert(said.includes(p.model.name.split(' ')[0]), 'the model is named');
+    assert.strictEqual(said.includes('Made by'), Boolean(p.model.maker), 'its maker only when known');
+    assert(said.includes(p.model.share >= 1 ? 'All of your tokens' : '33% of your tokens'), said);
+    assert(said.includes(p.model.days === 1 ? '1 active day' : '62 active days'), said);
+  }
 }
 
 /* ------------------------------------------------------------ wording */
@@ -213,7 +265,9 @@ function longNames() {
 }
 
 /* ------------------------------------------------------------ every scene, slide and card draws */
-for (const [label, p] of [['rich', rich()], ['sparse', sparse()], ['long', longNames()]]) {
+const LONG_MODEL = 'Claude Opus 5.5 with a very long experimental deployment name for the 1M context window';
+for (const [label, p] of [['rich', rich()], ['sparse', sparse()], ['long', longNames()], ['buddy', withBuddy()],
+                          ['long-buddy', withBuddy(LONG_MODEL, '')]]) {
   const tl = Sc.timeline(p);
   for (const c of tl.chapters) {
     for (const t of [0, 0.4, c.seconds / 2, c.seconds - 0.01]) {

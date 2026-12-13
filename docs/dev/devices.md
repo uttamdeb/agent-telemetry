@@ -16,7 +16,10 @@ local network. Both switches are off until the user turns them on, and each asks
   the copies it pulled. That is what lets two devices connect both ways without counting
   each other twice. Each aggregate passes through `_export_agg`, a whitelist: no parser
   resume state, no `cwd`, no MCP/skill setup. Replay's please/thank-you counts
-  (`courtesy`, per-day numbers only) are in it, so a Replay covers every paired device. `ide` and `activity_of()` are resolved on
+  (`courtesy`, per-day numbers only) are in it, so a Replay covers every paired device. So is
+  `replay_repo` (`{slug, license}`, per log or per session) for a folder that is a public,
+  licensed GitHub repository by the answers this device kept: the folder itself stays here,
+  and the export never asks GitHub (docs/replay.md, "Open source on every device"). `ide` and `activity_of()` are resolved on
   the exporting side, because Codex's editor lookup reads that machine's editor storage.
   The body is gzip'd JSON with an ETag (`_gen`, bumped by any refresh that changed
   something), so an unchanged pull is a 304. **"Changed" is where the parse stopped
