@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.14 (pre-release)
+
+- The bundled AgentTelemetry 2.3.14 backend: Replay 2026 adds "Your favorite buddy", the model you used most, and its open-source chapter counts the public, licensed repositories from every device.
+
 ## 2.3.13 (pre-release)
 
 - The bundled dashboard groups desktop controls and refresh settings, with a labeled switch and live app status.

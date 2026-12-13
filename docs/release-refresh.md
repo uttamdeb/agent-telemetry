@@ -98,3 +98,6 @@ both stores. The stable extension that follows must be 2.3.13 or later.
 
 The 2.3.13 betas (`v2.3.13-beta.<n>`) use extension **2.3.13** as a pre-release.
 The next stable extension must be 2.3.14 or later.
+
+The 2.3.14 betas (`v2.3.14-beta.<n>`) use extension **2.3.14** as a pre-release.
+The next stable extension must be 2.3.15 or later.
