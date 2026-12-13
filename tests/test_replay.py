@@ -1272,6 +1272,11 @@ class FavoriteModel(unittest.TestCase):
                     "file:///Users/me/fine-tune.gguf"):
             self.assertEqual(R.model_name(raw), "fine-tune.gguf", raw)
         self.assertEqual(R.model_name("Qwen/Qwen3-Coder-30B"), "Qwen/Qwen3-Coder-30B", "a hub id is a name")
+        deep = "/Users/example/" + "private-project-long-name/" * 6 + "fine-tune.gguf"
+        self.assertEqual(R.model_name(deep), "fine-tune.gguf", "the file's name, before it is shortened")
+        self.assertEqual(R.model_name("private-team/weights/fine-tune.gguf"), "fine-tune.gguf")
+        self.assertEqual(R.model_name("private-team/fine-tune.gguf"), "fine-tune.gguf", "weights, not an id")
+        self.assertEqual(R.model_name("org/team/fine-tune"), "fine-tune")
         files = [agg(project="x", cwd="/Users/me/x",
                      records={"2026-04-01\t/Users/me/private-team/fine-tune.gguf": {"in": 50, "asst": 1}})]
         copy = R.portable(files, "pc", home="/Users/me", through=TODAY)
@@ -1472,6 +1477,64 @@ class OpenSourceOnEveryDevice(unittest.TestCase):
             with mock.patch.object(D, "_replay_open_source_path", return_value=store):
                 self.assertEqual(D._replay_public_repos({"p1": str(repo)}), {"p1": dict(self.LIB)})
 
+    def test_an_answer_without_its_own_time_is_never_vouched_for(self):
+        now = time.time()
+        # Version 1 kept one time for every answer; it moves whenever any answer is kept.
+        old = {"version": 1, "checked_at": now - 30 * 86400, "repos": {"me/lib": {"public": True}}}
+        self.assertEqual(R.fresh_answers(old, R.SHARE_MAX_AGE, now), {})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "os.json")
+            R.save_open_source(path, old)
+            R._keep_answers(path, {"me/other": {"public": False}}, now=now)
+            stored = R.load_open_source(path)
+            self.assertIn("me/lib", stored["repos"], "kept for this device's own Replay")
+            self.assertEqual(set(R.fresh_answers(stored, R.SHARE_MAX_AGE, now)), {"me/other"})
+
+    def test_a_fresh_answer_here_stands_without_a_checkout(self):
+        """Checked private here a minute ago (its checkout since moved): another device's older
+        "public" doesn't bring it back."""
+        with tempfile.TemporaryDirectory() as tmp:
+            store = os.path.join(tmp, "os.json")
+            R.save_open_source(store, {"version": 3, "repos": {"me/lib": {"public": False}},
+                                       "at": {"me/lib": time.time() - 60}})
+            pc = [agg(project="lib", records=prompts("2026-05-03", 2), path="/p/2.jsonl")]
+            copy = R.portable(pc, "pc-pairing", through=TODAY)
+            copy["open_source"] = {next(iter(copy["projects"])): dict(self.LIB)}
+            here = [agg(project="site", records=prompts("2026-05-01", 1), path="/l/1.jsonl")]
+            profile = self.replay_with(tmp, here, copy, lambda slug: self.fail("nothing to ask"), store)
+            self.assertIsNone(profile["open_source"])
+            os.remove(store)
+            profile = self.replay_with(tmp, here, copy, lambda slug: self.fail("nothing to ask"), store)
+            self.assertEqual([r["slug"] for r in profile["open_source"]["repositories"]], ["me/lib"])
+
+    def test_without_project_names_replay_asks_github_nothing(self):
+        import dashboard as D
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "lib")
+            (repo / ".git").mkdir(parents=True)
+            (repo / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/me/lib\n', encoding="utf-8")
+            (repo / "LICENSE").write_text(MIT_TEXT, encoding="utf-8")
+            here = [agg(project="lib", cwd=str(repo), records=prompts("2026-05-01", 3), path="/l/1.jsonl")]
+            pc = [agg(project="tool", records=prompts("2026-05-03", 2), path="/p/2.jsonl")]
+            copy = R.portable(pc, "pc-pairing", through=TODAY)
+            copy["open_source"] = {next(iter(copy["projects"])): {"slug": "me/tool", "license": "MIT"}}
+            with mock.patch.object(D, "REPLAY_SOURCES", [DashboardDeviceSources.Source(
+                        [{"device": ACCOUNT_PC, "name": "Desk PC", "synced": 1.0, "status": "ok", "data": copy}])]), \
+                    mock.patch.object(D, "_refresh_locked"), mock.patch.object(D, "sync_peers_now"), \
+                    mock.patch.object(D, "_replay_files", return_value=(here, HERE)), \
+                    mock.patch.dict(D._state, {"files": {}}), \
+                    mock.patch.object(D, "_local_id", return_value=HERE), \
+                    mock.patch.object(D, "_devices_meta", return_value=[dict(DEVICES[0])]), \
+                    mock.patch.object(D, "_replay_open_source_path", return_value=os.path.join(tmp, "os.json")), \
+                    mock.patch.object(R, "check_repository", side_effect=AssertionError("names are off")), \
+                    mock.patch.object(D._dt, "date", wraps=D._dt.date) as day:
+                day.today.return_value = TODAY
+                body = D.build_replay(open_source=False)
+            self.assertIsNone(body["profile"]["open_source"])
+            self.assertNotIn("open_source", body["profile"]["chapters"])
+            self.assertEqual(body["open_source"]["candidates"], 0)
+            self.assertEqual(body["profile"]["prompts"], 5, "the rest of the Replay is unchanged")
+
     def test_the_peer_export_is_made_again_when_an_answer_changes(self):
         import dashboard as D
         with tempfile.TemporaryDirectory() as tmp:
@@ -1521,6 +1584,7 @@ class OpenSourceOnEveryDevice(unittest.TestCase):
             self.assertEqual(asked, ["me/lib"], "GitHub is asked only about this device's own checkouts")
             found = {r["slug"].casefold(): r for r in profile["open_source"]["repositories"]}
             self.assertEqual(set(found), {"me/lib", "me/tool"})
+            self.assertEqual(found["me/lib"]["slug"], "me/lib", "this device's own spelling, not the copy's")
             self.assertEqual(found["me/lib"]["active_days"], 2, "one repository, worked on from both devices")
             self.assertEqual(found["me/tool"]["license"], "Apache-2.0")
             self.assertEqual(profile["open_source"]["devices"], 2)

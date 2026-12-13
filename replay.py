@@ -67,17 +67,27 @@ def _leaf(path):
 
 
 _PATHLIKE = re.compile(r"[/~.]|[A-Za-z]:[\\/]|[A-Za-z][A-Za-z0-9+.-]*://")
+# What a model's weights are saved as: "team/weights/llama.gguf" is a file, "Qwen/Qwen3-Coder" an id.
+_WEIGHTS = re.compile(r"\.(gguf|ggml|bin|safetensors|pt|pth|onnx|ckpt|h5|keras|npz|tflite|mlmodel|"
+                      r"mlpackage|llamafile|model)$", re.IGNORECASE)
 
 
 def model_name(raw):
     """The model a row's tokens went to, as the dashboard names it, or "" when no
     model answered (prompt rows, placeholders). Fast and US-only rows are the model,
     in either order ("Claude Opus 5 (fast) (US)"). A local server can name its model
-    by the file it loaded ("/Users/me/models/x.gguf"): only the file's own name is
-    kept, so no folder is shown or travels in a copy."""
+    by the file it loaded ("/Users/me/models/x.gguf", "team/weights/x.gguf"): only the
+    file's own name is kept, taken before the name is shortened, so no folder is shown
+    or travels in a copy. A name with three or more parts keeps its last ("org/team/x");
+    an "owner/model" id stays whole."""
+    if not isinstance(raw, str):
+        return ""
+    raw = raw.strip()
+    parts = [p for p in re.split(r"[/\\]", raw) if p]
+    if (_PATHLIKE.match(raw) or "\\" in raw or len(parts) > 2
+            or (len(parts) > 1 and _WEIGHTS.search(raw.split("?")[0]))):
+        raw = parts[-1] if parts else ""
     name = display_text(raw)
-    if _PATHLIKE.match(name) or "\\" in name:
-        name = display_text(_leaf(name))
     stripped = True
     while stripped:
         stripped = False
@@ -1088,17 +1098,18 @@ SHARE_MAX_AGE = 7 * 86400      # an answer older than this is never shared with 
 def fresh_answers(stored, max_age, now=None):
     """The stored answers asked within `max_age` seconds, by lowercased owner/repo. A pause
     (rate limit, offline) keeps older answers in the store: they still show in this
-    device's own Replay, which asks again, but aren't vouched for to another device."""
+    device's own Replay, which asks again, but aren't vouched for to another device. An
+    answer without its own time (a version 1 store kept one time for all, and it moves
+    whenever any answer is kept) is never fresh: it is asked again first."""
     now = time.time() if now is None else now
     stored = stored if isinstance(stored, dict) else {}
     repos = stored.get("repos") if isinstance(stored.get("repos"), dict) else {}
     at = stored.get("at") if isinstance(stored.get("at"), dict) else {}
-    legacy = stored.get("checked_at") or 0          # version 1 kept one time for every answer
     out = {}
     for slug, info in repos.items():
         when = at.get(slug)
-        when = when if isinstance(when, (int, float)) and not isinstance(when, bool) else legacy
-        if isinstance(info, dict) and 0 <= now - when <= max_age:
+        if (isinstance(info, dict) and isinstance(when, (int, float)) and not isinstance(when, bool)
+                and 0 <= now - when <= max_age):
             out[slug.casefold()] = info
     return out
 

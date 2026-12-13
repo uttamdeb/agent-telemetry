@@ -1057,11 +1057,13 @@ def _peer_repo_lookup(public, items=()):
     return lookup
 
 
-def build_replay(paired=True):
+def build_replay(paired=True, open_source=True):
     """Replay's facts, from the logs as they are now: the background refresh runs every
     --interval seconds, so read once more first and the film includes the last minute too.
     `paired=False` leaves out the devices paired here (a source's copies still count):
-    Pro's web view uses it when its owner doesn't share other devices' usage."""
+    Pro's web view uses it when its owner doesn't share other devices' usage.
+    `open_source=False` makes it without the open-source chapter and asks GitHub nothing:
+    Pro's web view, when its owner doesn't share project names."""
     # Paired devices are asked again meanwhile, so their latest days are in it too;
     # one that doesn't answer within a few seconds keeps its last copy, and the
     # coverage line says from when.
@@ -1090,7 +1092,7 @@ def build_replay(paired=True):
     devices += [{"id": c["device"], "name": c.get("name") or "Other device", "os": c.get("os") or "",
                  "local": False, "synced": c.get("synced"), "status": c.get("status"),
                  "error": c.get("status") in ("stale", "update", "offline") or None} for c in copies]
-    slugs = _replay_slugs(data["folders"])
+    slugs = _replay_slugs(data["folders"]) if open_source else {}
     active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}
     # The license is read from each project's own checkout, so a project without a
     # recognised license file is never asked about: its repository name stays here.
@@ -1102,16 +1104,24 @@ def build_replay(paired=True):
     # the open-source chapter is in it whenever there is one. A check that couldn't finish
     # says so ("status") rather than leaving the chapter out silently.
     path = _replay_open_source_path()
-    stored = RP.refresh_open_source(path, candidates) if candidates else {}
+    if candidates:
+        stored = RP.refresh_open_source(path, candidates)
+    else:       # nothing to ask, but what this device found lately still counts (below)
+        try:
+            stored = (RP.load_open_source(path) or {}) if open_source else {}
+        except OSError as e:
+            sys.stderr.write(f"[replay] open-source answers: {e}\n")
+            stored = {}
     status = RP.open_source_status(path, candidates) if candidates else "ok"
     # The other devices' own public repositories, as each found them from its checkouts
     # (each of their rows names its own): a project worked on there has no folder here.
     # Where this device has its own answer from the last day (RP.RECHECK_AFTER) about
-    # the same repository, that stands; an older answer kept here, or a check that
-    # didn't finish, gives way to theirs.
+    # the same repository, that stands, even without a checkout here now (a "not
+    # public" too); an older answer kept here, or a check that didn't finish, gives way
+    # to theirs.
     answers = dict(stored.get("repos") or {})
-    mine = set(RP.fresh_answers(stored, RP.RECHECK_AFTER)) & {slug.casefold() for slug in candidates}
-    for repo in (data.get("shared_repos") or {}).values():
+    mine = set(RP.fresh_answers(stored, RP.RECHECK_AFTER))
+    for repo in (data.get("shared_repos") or {}).values() if open_source else ():
         key = repo["slug"].casefold()
         if not any(spdx for slug, spdx in licenses.items() if slug.casefold() == key):
             licenses[repo["slug"]] = repo["license"]
@@ -1119,9 +1129,9 @@ def build_replay(paired=True):
             for old in [k for k in answers if k.casefold() == key]:
                 answers.pop(old)
             answers[repo["slug"]] = {"public": True}
-    open_source = RP.open_source_activity(data["rows"], slugs, answers, licenses)
+    found = RP.open_source_activity(data["rows"], slugs, answers, licenses) if open_source else None
     profile = RP.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
-                         devices, local, today, open_source=open_source,
+                         devices, local, today, open_source=found,
                          hourly_devices=data["hourly_devices"],
                          courtesy_devices=data["courtesy_devices"],
                          models=data["models"], maker_of=P.vendor_of)

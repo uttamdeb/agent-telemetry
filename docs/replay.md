@@ -53,8 +53,10 @@ models answered, and the next two.
 
 - **Names** are the dashboard's display names (`replay.model_name()`). Fast-mode and US-only
   rows (`parser.FAST_SUFFIX`, `US_SUFFIX`, in either order or both) are the same model. A
-  model named by a file path (a local server reporting the file it loaded) keeps only the
-  file's name, so no folder is shown or travels in a copy. Rows with no model that answered
+  model named by a file path (a local server reporting the file it loaded: absolute, or
+  relative with a weights extension such as `.gguf`, or three or more parts) keeps only the
+  file's name, taken before the name is shortened, so no folder is shown or travels in a
+  copy. An `owner/model` id stays whole. Rows with no model that answered
   (`(user)`, `Unknown`, Cursor's `Auto`, `(synthetic)`, Codex's `codex-auto-review`) are
   under `""`: never the favorite, but counted in the whole.
 - **The share** is of the year's tokens (`profile()["tokens"]`) where that is more than the
@@ -226,8 +228,9 @@ no folder here, so that device names its own public repositories, and the chapte
 repository once however many devices it was worked on from ("across 2 devices"). Only
 repositories GitHub showed as public in the last week (`replay.SHARE_MAX_AGE`,
 `fresh_answers()`), with a recognised license file, are ever named: a private one's name
-never leaves its device, and an older answer (kept through a GitHub pause) shows in that
-device's own Replay but isn't vouched for to another.
+never leaves its device, and an older answer (kept through a GitHub pause), or one without
+its own time (a version 1 store), shows in that device's own Replay but isn't vouched for
+to another.
 
 - **A copy** (`portable(repos=…)`; `dashboard.replay_portable()` passes
   `_replay_public_repos`): the device making it reads its checkouts and asks GitHub as
@@ -246,11 +249,12 @@ device's own Replay but isn't vouched for to another.
   `build_replay()`): GitHub is asked only about its own checkouts. Each of another device's
   rows names its own repository (`row["repo"]`), since that device's folders travel as
   labels and two of them can share one. Where this device has its own answer from the last
-  day (`RECHECK_AFTER`), it stands; an older answer, or a check that didn't finish, gives
-  way to the other device's. `replay.shared_repo()` checks each name and license again,
+  day (`RECHECK_AFTER`), it stands, even without a checkout here now (a "not public"
+  too); an older answer, or a check that didn't finish, gives way to the other device's. `replay.shared_repo()` checks each name and license again,
   since they came over a network.
-- Pro's copies name no repository, and ask GitHub nothing, when the owner doesn't share
-  project names (`replay_portable(open_source=False)`).
+- Pro's copies and its web Replay name no repository, and ask GitHub nothing, when the
+  owner doesn't share project names (`replay_portable(open_source=False)`,
+  `build_replay(open_source=False)`).
 
 ## Drawing, motion and sound
 
