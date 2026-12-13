@@ -886,10 +886,11 @@ def _replay_files(skip_peers=()):
     return _one_per_conversation(items), local
 
 
-def replay_portable():
+def replay_portable(open_source=True):
     """This device's own year for another of the owner's devices (RP.portable): its
     own logs only, never a paired device's copy, read once more first as
-    build_replay does."""
+    build_replay does. `open_source=False` names no repository and asks GitHub
+    nothing: a downstream build passes it when the owner doesn't share project names."""
     with _refresh_lock:
         try:
             _refresh_locked(verbose=False)
@@ -901,7 +902,7 @@ def replay_portable():
         preferences, _ = _project_preferences()
         files = _one_per_conversation(N.project_items(items, local, preferences))
         return RP.portable(files, local, home=os.path.expanduser("~"), through=_dt.date.today(),
-                           repos=_replay_public_repos)
+                           repos=_replay_public_repos if open_source else None)
 
 
 def _replay_source_refresh(source, budget):
@@ -999,7 +1000,7 @@ def _replay_public_repos(folders, budget=REPLAY_COPY_CHECK_BUDGET):
     except OSError as e:        # the copy still goes, without repositories
         sys.stderr.write(f"[replay] open-source answers for another device: {e}\n")
         return {}
-    public = {k.casefold() for k, v in (stored.get("repos") or {}).items() if isinstance(v, dict) and v.get("public")}
+    public = {k for k, v in RP.fresh_answers(stored, RP.SHARE_MAX_AGE).items() if v.get("public")}
     out = {}
     for pid, slug in slugs.items():
         first = spelling.get(slug.casefold())
@@ -1008,20 +1009,43 @@ def _replay_public_repos(folders, budget=REPLAY_COPY_CHECK_BUDGET):
     return out
 
 
-def _peer_repo_lookup():
-    """For the peer export: a folder's public, licensed GitHub repository, from the answers
-    this device kept when it last made a Replay (an export never asks GitHub). Each folder
-    is read once per export."""
+def _replay_shared_public():
+    """The repositories this device found public lately (RP.SHARE_MAX_AGE), lowercased:
+    the ones its peer export may name. An export never asks GitHub."""
     try:
         stored = RP.load_open_source(_replay_open_source_path()) or {}
     except OSError as e:
         sys.stderr.write(f"[devices] open-source answers: {e}\n")
         stored = {}
-    public = {k.casefold() for k, v in (stored.get("repos") or {}).items() if isinstance(v, dict) and v.get("public")}
+    return frozenset(k for k, v in RP.fresh_answers(stored, RP.SHARE_MAX_AGE).items() if v.get("public"))
+
+
+def _peer_repo_lookup(public, items=()):
+    """For the peer export: a folder's public, licensed GitHub repository, if it is among
+    `public` (_replay_shared_public: the answers this device kept when it last made a
+    Replay, or a copy). Each folder is read once per export.
+
+    `lookup(folder, label)`: a log or session with no folder of its own (OpenCode's,
+    Hermes', OpenClaw's and Cursor's stores record none per session) is the folder with
+    its project label when this device has exactly one, as RP.collect() resolves it
+    for this device's own Replay; `items` are this device's (path, aggregate) pairs."""
+    folders = {}
+    for _, agg in items:
+        if isinstance(agg, dict) and isinstance(agg.get("cwd"), str) and agg["cwd"]:
+            label = RP.display_text(agg.get("project") or "").casefold()
+            if label:
+                folders.setdefault(label, {})[RP._norm_path(agg["cwd"])] = agg["cwd"]
     seen = {}
 
-    def lookup(folder):
-        if not public or not isinstance(folder, str) or not folder:
+    def folder_of(folder, label):
+        if isinstance(folder, str) and folder:
+            return folder
+        found = folders.get(RP.display_text(label or "").casefold()) if public else None
+        return next(iter(found.values())) if found and len(found) == 1 else None
+
+    def lookup(folder, label=None):
+        folder = folder_of(folder, label)
+        if not public or not folder:
             return None
         if folder not in seen:
             slug, repo = RP.git_origin(folder), None
@@ -1081,14 +1105,14 @@ def build_replay(paired=True):
     stored = RP.refresh_open_source(path, candidates) if candidates else {}
     status = RP.open_source_status(path, candidates) if candidates else "ok"
     # The other devices' own public repositories, as each found them from its checkouts
-    # for this Replay: a project worked on there has no folder here. Where this device
-    # asked GitHub about the same repository just now, its answer stands; an older answer
-    # kept here gives way to theirs.
+    # (each of their rows names its own): a project worked on there has no folder here.
+    # Where this device has its own answer from the last day (RP.RECHECK_AFTER) about
+    # the same repository, that stands; an older answer kept here, or a check that
+    # didn't finish, gives way to theirs.
     answers = dict(stored.get("repos") or {})
-    mine = {slug.casefold() for slug in candidates}
-    for pid, repo in (data.get("shared_repos") or {}).items():
+    mine = set(RP.fresh_answers(stored, RP.RECHECK_AFTER)) & {slug.casefold() for slug in candidates}
+    for repo in (data.get("shared_repos") or {}).values():
         key = repo["slug"].casefold()
-        slugs.setdefault(pid, repo["slug"])
         if not any(spdx for slug, spdx in licenses.items() if slug.casefold() == key):
             licenses[repo["slug"]] = repo["license"]
         if key not in mine:
@@ -3161,17 +3185,21 @@ def _cursor_store_export_key(path):
 
 def _export_repos(agg, out, repo_of):
     """Name the public, licensed repository a log's folder is a checkout of, for Replay's
-    open-source chapter on the receiving device (the folder itself stays here). A file that
-    holds several sessions names it per session; the ledger's own dicts are never changed."""
-    repo = repo_of(agg.get("cwd"))
-    if repo:
-        out["replay_repo"] = repo
+    open-source chapter on the receiving device (the log's folder is not exported for it).
+    A file that holds several sessions (a store: OpenCode, Hermes, OpenClaw, Cursor) names
+    it per session, as the receiver reads it (RP._buckets); the ledger's own dicts are
+    never changed."""
     sessions = out.get("sessions")
-    if (isinstance(sessions, list) and sessions is agg.get("sessions")
+    if (isinstance(sessions, list) and sessions
             and all(isinstance(s, dict) and "records" in s for s in sessions)):
-        named = [(s, repo_of(s.get("cwd")) if s.get("cwd") else None) for s in sessions]
+        named = [(s, repo_of(s.get("cwd") or agg.get("cwd"), s.get("project") or agg.get("project")))
+                 for s in sessions]
         if any(r for _, r in named):
             out["sessions"] = [dict(s, replay_repo=r) if r else s for s, r in named]
+        return
+    repo = repo_of(agg.get("cwd"), agg.get("project"))
+    if repo:
+        out["replay_repo"] = repo
 
 
 def _export_agg(agg, repo_of=None):
@@ -3217,8 +3245,11 @@ def _export_agg(agg, repo_of=None):
 
 
 def _export_body():
-    """gzip'd JSON of this machine's own aggregates, rebuilt only when they changed."""
-    etag = f'"{_local_id()[:12]}-{_START}-{_gen["v"]}-{CACHE_VERSION}"'
+    """gzip'd JSON of this machine's own aggregates, rebuilt only when they changed (or
+    the repositories it may name for Replay did: GitHub's answers are kept apart)."""
+    public = _replay_shared_public()
+    named = hashlib.sha256("\n".join(sorted(public)).encode("utf-8")).hexdigest()[:8]
+    etag = f'"{_local_id()[:12]}-{_START}-{_gen["v"]}-{CACHE_VERSION}-{named}"'
     cached = _peer["export"]
     if cached and cached[0] == etag:
         return cached
@@ -3237,8 +3268,8 @@ def _export_body():
         files = {}
         unknown_antigravity = 0
         # Replay's open-source chapter on the other device: which of these folders are
-        # public, licensed repositories (a folder itself never leaves).
-        repo_of = _peer_repo_lookup()
+        # public, licensed repositories (only the repository is added, never a folder).
+        repo_of = _peer_repo_lookup(public, items)
         for path, aggregate in items:
             source = aggregate.get("source")
             if source == "claude" and id(aggregate) not in claude_selected:

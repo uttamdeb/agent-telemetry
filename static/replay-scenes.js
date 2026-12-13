@@ -880,8 +880,8 @@ function tool(ctx, t, p) {
 }
 
 /* ---- the favorite model: the one that answered with the most tokens */
-/* Its share of every token a model answered with: never "100%" while another model had
-   some, never "0%" for one that did. */
+/* Its share of every token: never "100%" while another model (or a device that doesn't
+   name its models) had some, never "0%" for one that did. */
 function shareText(share) {
   if (!(share > 0)) return "0%";
   if (share >= 1) return "100%";
@@ -890,7 +890,7 @@ function shareText(share) {
 }
 function buddyNote(m) {
   const others = (m.others || []).filter(o => o && o.name);
-  if (!others.length) return m.count > 1 ? "" : "The only model you worked with all year.";
+  if (!others.length) return m.count > 1 || !(m.share >= 1) ? "" : "The only model you worked with all year.";
   const named = others.map(o => `${shortName(o.name, 26)} (${shareText(o.share)})`);
   return "Then " + (named.length > 1 ? named.join(" and ") : named[0]) + ".";
 }
@@ -1007,7 +1007,7 @@ function narration(key, p, o = {}) {
     const m = p.model, by = m.maker ? ` by ${m.maker}` : "";
     const share = m.share >= 1 ? "all of your tokens" : `${shareText(m.share)} of your tokens`;
     const rest = (m.others || []).filter(o => o && o.name).map(o => `${o.name} (${shareText(o.share)})`);
-    const then = rest.length ? ` Then ${rest.join(" and ")}.` : m.count > 1 ? "" : " It was the only model you worked with.";
+    const then = rest.length ? ` Then ${rest.join(" and ")}.` : m.count > 1 || !(m.share >= 1) ? "" : " It was the only model you worked with.";
     return `Your most used model was ${m.name}${by}, with ${share}: ${comma(m.tokens)} tokens on ${comma(m.days)} active ${m.days === 1 ? "day" : "days"}.${then}`;
   }
   const stats = [`${comma(p.dates.length)} active days`];

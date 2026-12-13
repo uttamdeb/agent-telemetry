@@ -66,13 +66,24 @@ def _leaf(path):
     return parts[-1] if parts else ""
 
 
+_PATHLIKE = re.compile(r"[/~.]|[A-Za-z]:[\\/]|[A-Za-z][A-Za-z0-9+.-]*://")
+
+
 def model_name(raw):
     """The model a row's tokens went to, as the dashboard names it, or "" when no
-    model answered (prompt rows, placeholders). Fast and US-only rows are the model."""
+    model answered (prompt rows, placeholders). Fast and US-only rows are the model,
+    in either order ("Claude Opus 5 (fast) (US)"). A local server can name its model
+    by the file it loaded ("/Users/me/models/x.gguf"): only the file's own name is
+    kept, so no folder is shown or travels in a copy."""
     name = display_text(raw)
-    for suffix in MODEL_SUFFIXES:
-        if name.endswith(suffix):
-            name = name[:-len(suffix)].strip()
+    if _PATHLIKE.match(name) or "\\" in name:
+        name = display_text(_leaf(name))
+    stripped = True
+    while stripped:
+        stripped = False
+        for suffix in MODEL_SUFFIXES:
+            if name.endswith(suffix):
+                name, stripped = name[:-len(suffix)].strip(), True
     return "" if name.casefold() in NOT_MODELS else name
 
 
@@ -150,13 +161,13 @@ def _combine(states):
 
 def _buckets(agg):
     """(project label, working directory, records, shared repository) per session where a
-    file holds several. A paired device's copy names a public repository per session
-    (`replay_repo`, see dashboard._export_agg), since its sessions' folders don't travel."""
+    file holds several. A paired device's export names a public repository per log, or
+    per session for a file that holds several (`replay_repo`, see dashboard._export_repos):
+    a session without its own has none, whatever another session's is."""
     sessions = agg.get("sessions", [])
     if sessions and all(isinstance(s, dict) and "records" in s for s in sessions):
         return [(s.get("project") or agg.get("project") or "", s.get("cwd") or agg.get("cwd"),
-                 s["records"], s.get("replay_repo") or (None if s.get("cwd") else agg.get("replay_repo")))
-                for s in sessions]
+                 s["records"], s.get("replay_repo")) for s in sessions]
     return [(agg.get("project") or "", agg.get("cwd"), agg.get("records", {}), agg.get("replay_repo"))]
 
 
@@ -177,7 +188,8 @@ def collect(files, local_device, home=None, through=None, copies=()):
     devices those came from, the resolved project labels, this device's project
     folders (for the open-source lookup), the tokens per model and day ("" for tokens
     no named model answered), and the public repositories other devices found for
-    their own projects (`shared_repos`, by project id)."""
+    their own projects (`shared_repos`, by lowercased owner/repo; each of their rows
+    names its own as "repo")."""
     through = through or END
     first, last = START.isoformat(), min(END, through).isoformat()
     home_key = _norm_path(home) if home else ""
@@ -209,6 +221,7 @@ def collect(files, local_device, home=None, through=None, copies=()):
             if not isinstance(bucket, dict):
                 continue
             # Only another device names repositories: this device reads its own checkouts.
+            # Each row keeps its own, since two of that device's folders can share a label.
             repo = shared_repo(repo) if remote and ident else None
             for key, r in bucket.items():
                 if not isinstance(key, str) or not isinstance(r, dict):
@@ -235,9 +248,10 @@ def collect(files, local_device, home=None, through=None, copies=()):
                     models[model_name(model)][day] += tokens
                     model_devices.add(device)
                 if repo and row["user"]:
-                    shared.setdefault(_project_id(ident), repo)
+                    shared.setdefault(repo["slug"].casefold(), repo)
                 raw_rows.append({"date": day, "source": source, "device": device, "ident": ident,
                                  "label": label, "cwd": _norm_path(cwd) if isinstance(cwd, str) else "",
+                                 "repo": repo["slug"] if repo else None,
                                  "missing": bool(missing), "estimated": bool(estimated), **row})
         # A paired device's copy carries these too (courtesy since this release).
         raw_hourly = agg.get("hourly")
@@ -386,6 +400,14 @@ def _add_copy(copy, first, last, sinks):
             or not isinstance(device, str) or not device):
         return
     projects = data.get("projects") if isinstance(data.get("projects"), dict) else {}
+    # Since 2.3.14: the projects whose checkout that device found public and licensed.
+    public = {}
+    raw_public = data.get("open_source") if isinstance(data.get("open_source"), dict) else {}
+    for project, repo in list(raw_public.items())[:PORTABLE_MAX_PROJECTS]:
+        repo = shared_repo(repo)
+        if (repo and isinstance(project, str) and len(project) <= 16
+                and _is_project(display_text(projects.get(project)))):
+            public[project] = repo
     rows = data.get("rows") if isinstance(data.get("rows"), list) else []
     for r in rows[:PORTABLE_MAX_ROWS]:
         if not isinstance(r, dict):
@@ -400,9 +422,13 @@ def _add_copy(copy, first, last, sinks):
         if not any(counts.values()):
             continue
         label = display_text(projects.get(project)) if project else ""
+        repo = public.get(project) if project else None
+        if repo and counts["user"]:
+            sinks["shared"].setdefault(repo["slug"].casefold(), repo)
         sinks["rows"].append({"date": day, "source": source, "device": device,
                               "ident": ("copy", device, project) if project and _is_project(label) else None,
-                              "label": label, "cwd": "", "missing": r.get("missing") is True,
+                              "label": label, "cwd": "", "repo": repo["slug"] if repo else None,
+                              "missing": r.get("missing") is True,
                               "estimated": r.get("estimated") is True, **counts})
     raw_hourly = data.get("hourly") if isinstance(data.get("hourly"), dict) else {}
     for key, v in list(raw_hourly.items())[:20_000]:
@@ -432,13 +458,6 @@ def _add_copy(copy, first, last, sinks):
             if isinstance(day, str) and _DAY_RE.fullmatch(day) and first <= day <= last and _count(tokens):
                 sinks["models"][model][day] += _count(tokens)
                 sinks["model_devices"].add(device)
-    # Since 2.3.14: the projects whose checkout that device found public and licensed.
-    raw_public = data.get("open_source") if isinstance(data.get("open_source"), dict) else {}
-    for project, repo in list(raw_public.items())[:PORTABLE_MAX_PROJECTS]:
-        repo = shared_repo(repo)
-        if (repo and isinstance(project, str) and len(project) <= 16
-                and _is_project(display_text(projects.get(project)))):
-            sinks["shared"].setdefault(_project_id(("copy", device, project)), repo)
 
 
 def _resolve(raw_rows, local_device):
@@ -609,13 +628,16 @@ def _devices_shown(devices, local_device, last_days):
     return out
 
 
-def _favorite_model(models, maker_of=None):
-    """The model that answered with the most tokens, its share of every token a model
-    answered with (tokens no named model answered count in the whole, under ""), the days
-    it worked and the next two. `maker_of(name)` names its maker ("" or "Other": none)."""
+def _favorite_model(models, maker_of=None, total=0):
+    """The model that answered with the most tokens, its share of every token, the days
+    it worked and the next two. `maker_of(name)` names its maker ("" or "Other": none).
+    The whole is the year's `total` tokens where that is more than the models account
+    for: tokens no named model answered (under ""), and a device whose copy names no
+    models (made by a version before 2.3.14) or only its 200 largest. So a share is
+    never overstated, and 1 only when this model answered every token."""
     totals = {name: sum(_count(v) for v in days.values()) for name, days in (models or {}).items()
               if isinstance(days, dict)}
-    whole = sum(totals.values())
+    whole = max(sum(totals.values()), _count(total))
     named = sorted(((n, t) for n, t in totals.items() if n and t > 0), key=lambda x: (-x[1], x[0].casefold(), x[0]))
     if not whole or not named:
         return None
@@ -629,8 +651,8 @@ def _favorite_model(models, maker_of=None):
             sys.stderr.write(f"[replay] naming {name}'s maker: {type(error).__name__}: {error}\n")
     dates = sorted(d for d, v in models[name].items() if _count(v))
     return {"name": name, "maker": "" if maker.casefold() == "other" else maker, "tokens": tokens,
-            "share": round(tokens / whole, 4), "days": len(dates), "dates": dates, "count": len(named),
-            "others": [{"name": n, "tokens": t, "share": round(t / whole, 4)} for n, t in named[1:3]]}
+            "share": tokens / whole, "days": len(dates), "dates": dates, "count": len(named),
+            "others": [{"name": n, "tokens": t, "share": t / whole} for n, t in named[1:3]]}
 
 
 def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_source=None,
@@ -688,7 +710,7 @@ def profile(rows, hourly, courtesy, labels, devices, local_device, today, open_s
         "device_list": _devices_shown(devices, local_device, last_days),
         "courtesy": None,
         "open_source": None,
-        "model": _favorite_model(models, maker_of),
+        "model": _favorite_model(models, maker_of, tokens),
     }
     if project:
         p["project"] = {"id": project, "days": len(by_project[project]), "dates": sorted(by_project[project])}
@@ -1060,6 +1082,25 @@ def open_source_due(stored, slugs, now):
 
 
 STORE_VERSION = 3              # 2 also kept GitHub's license and name; only "public" is read now
+SHARE_MAX_AGE = 7 * 86400      # an answer older than this is never shared with another device
+
+
+def fresh_answers(stored, max_age, now=None):
+    """The stored answers asked within `max_age` seconds, by lowercased owner/repo. A pause
+    (rate limit, offline) keeps older answers in the store: they still show in this
+    device's own Replay, which asks again, but aren't vouched for to another device."""
+    now = time.time() if now is None else now
+    stored = stored if isinstance(stored, dict) else {}
+    repos = stored.get("repos") if isinstance(stored.get("repos"), dict) else {}
+    at = stored.get("at") if isinstance(stored.get("at"), dict) else {}
+    legacy = stored.get("checked_at") or 0          # version 1 kept one time for every answer
+    out = {}
+    for slug, info in repos.items():
+        when = at.get(slug)
+        when = when if isinstance(when, (int, float)) and not isinstance(when, bool) else legacy
+        if isinstance(info, dict) and 0 <= now - when <= max_age:
+            out[slug.casefold()] = info
+    return out
 
 
 def _keep_answers(path, answers, pause=0.0, now=None, reason=""):
@@ -1155,7 +1196,10 @@ def open_source_activity(rows, slug_of, results, licenses):
 
     `slug_of` maps project id -> owner/repo as written in that folder's git config;
     `results` maps owner/repo -> what GitHub said (only "public" is read);
-    `licenses` maps owner/repo -> the SPDX id found in the checkout's license file."""
+    `licenses` maps owner/repo -> the SPDX id found in the checkout's license file.
+    A row from another device names its own repository ("repo"; its projects have no
+    folder here, so none in `slug_of`): that device's folders travel as labels, and two
+    of them can share one label."""
     public = {slug.casefold() for slug, info in results.items() if isinstance(info, dict) and info.get("public")}
     licensed = {}
     for slug, spdx in licenses.items():
@@ -1166,7 +1210,10 @@ def open_source_activity(rows, slug_of, results, licenses):
         names.setdefault((slug_of[pid] or "").casefold(), slug_of[pid])
     dates, devices, projects = defaultdict(set), defaultdict(set), defaultdict(set)
     for row in rows:
-        key = (slug_of.get(row["project"]) or "").casefold()
+        slug = row.get("repo") or slug_of.get(row["project"])
+        key = (slug or "").casefold()
+        if slug:
+            names.setdefault(key, slug)
         if key in licensed and row["user"]:
             dates[key].add(row["date"])
             devices[key].add(row["device"])

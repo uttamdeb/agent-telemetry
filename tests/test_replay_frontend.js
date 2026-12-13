@@ -117,6 +117,12 @@ function withBuddy(name = 'Claude Opus 5.5', maker = 'Anthropic') {
   assert.strictEqual(Sc.buddyNote(withBuddy().model), 'Then Claude Sonnet 5.5 (17%) and GPT-6 Luna (6%).');
   const only = Object.assign(withBuddy().model, {share: 1, count: 1, others: []});
   assert.strictEqual(Sc.buddyNote(only), 'The only model you worked with all year.');
+  // One named model, but a device that names none (an older copy) had tokens too: unsaid.
+  const partly = Object.assign(withBuddy().model, {share: 0.25, count: 1, others: []});
+  assert.strictEqual(Sc.buddyNote(partly), '');
+  assert(/with 25% of your tokens: [^.]*days\.$/.test(Sc.narration('model', Object.assign(withBuddy(), {model: partly}))));
+  assert.strictEqual(Sc.shareText(100000 / 100001), '99%', 'a share arrives unrounded');
+  assert.strictEqual(Sc.shareText(1 / 100001), 'under 1%');
   const one = Object.assign(withBuddy().model, {others: [withBuddy().model.others[0]], count: 2});
   assert.strictEqual(Sc.buddyNote(one), 'Then Claude Sonnet 5.5 (17%).');
   assert.strictEqual(Sc.narration('model', withBuddy()),
