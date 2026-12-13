@@ -37,7 +37,7 @@ private final class StatusMenuState: ObservableObject {
 
 @MainActor
 final class MenuBarPopoverLayout: ObservableObject {
-    static let width: CGFloat = 356
+    static let width: CGFloat = 310
     @Published var maximumScrollHeight: CGFloat = 400
     @Published var detailsExpanded = false
     var contentHeight: CGFloat = 400
@@ -106,8 +106,8 @@ struct StatusMenu: View {
                     Image(systemName: detailsExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .font(.system(size: 12, weight: .medium))
-                .frame(height: 36)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(height: 32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -127,10 +127,8 @@ struct StatusMenu: View {
                     }
                     if detailsExpanded {
                         settingsContent
-                        Divider()
                     }
                     recentActivitySection
-                    Divider()
                     localServersSection
                 }
                 .padding(.vertical, 4)
@@ -144,38 +142,37 @@ struct StatusMenu: View {
             .frame(height: layout.maximumScrollHeight, alignment: .top)
             .scrollIndicators(.automatic)
 
-            Divider().padding(.vertical, 10)
             Button(action: openDashboard) {
                 HStack(spacing: 7) {
+                    Spacer()
                     Text("Open dashboard")
                     Image(systemName: "arrow.up.right")
+                    Spacer()
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color(nsColor: .windowBackgroundColor))
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .background(Color.primary, in: RoundedRectangle(cornerRadius: 9))
-                .contentShape(Rectangle())
+                .padding(.vertical, 2)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.regular)
+            .padding(.top, 8)
 
             HStack {
                 Button(action: { backend.refreshNow() }) {
                     Label("Refresh now", systemImage: "arrow.clockwise")
                 }
+                .buttonStyle(.plain)
                 .disabled(!backend.isReady)
                 Spacer()
                 Button(role: .destructive, action: quit) {
                     Label("Quit AgentTelemetry", systemImage: "power")
                 }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .medium))
+            .font(.caption)
             .foregroundStyle(.secondary)
-            .padding(.top, 12)
+            .padding(.top, 8)
         }
         .padding(14)
         .frame(width: MenuBarPopoverLayout.width)
-        .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: settings.refreshIntervalSeconds) { _ in
             backend.refreshIntervalDidChange()
         }
@@ -210,19 +207,19 @@ struct StatusMenu: View {
     private var localServersSection: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                Label("Local servers", systemImage: "server.rack")
-                    .font(.system(size: 13, weight: .semibold))
+                Text("Local servers")
+                    .font(.system(size: 10, weight: .semibold))
                 Spacer(minLength: 4)
                 Text(localServers.isAvailable
                      ? "\(localServers.runningServers.count) running"
                      : (localServers.servers.isEmpty ? "Unavailable" : "Last known state"))
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(.system(size: 9, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                 Button {
                     Task { await localServers.refresh() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 9, weight: .medium))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -233,7 +230,7 @@ struct StatusMenu: View {
 
             if let message = localServers.errorMessage {
                 Text(message)
-                    .font(.system(size: 11))
+                    .font(.system(size: 9))
                     .foregroundStyle(localServers.isStale ? Color.orange : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -241,12 +238,12 @@ struct StatusMenu: View {
             if localServers.runningServers.isEmpty && featuredServers.isEmpty {
                 if localServers.isRefreshing {
                     Text("Loading local servers…")
-                        .font(.system(size: 11))
+                        .font(.system(size: 9))
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 3)
                 } else if localServers.errorMessage == nil {
                     Text("No local servers are running.")
-                        .font(.system(size: 11))
+                        .font(.system(size: 9))
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 3)
                 }
@@ -265,7 +262,7 @@ struct StatusMenu: View {
                         Spacer()
                         Image(systemName: disclosure.recentServersExpanded ? "chevron.down" : "chevron.right")
                     }
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.secondary)
                     .contentShape(Rectangle())
                 }
@@ -300,7 +297,7 @@ struct StatusMenu: View {
                             .accessibilityLabel("Pin \(server.location) to menu bar popover")
                             .disabled(disclosure.busyServerID != nil || !localServers.isAvailable)
                         }
-                        .font(.system(size: 11))
+                        .font(.system(size: 9))
                         .foregroundStyle(.secondary)
                     }
                 }
@@ -311,14 +308,17 @@ struct StatusMenu: View {
                     Text("Manage all servers")
                     Image(systemName: "arrow.up.right")
                 }
-                .font(.system(size: 11, weight: .semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .font(.system(size: 9, weight: .semibold))
+                .frame(maxWidth: .infinity, alignment: .center)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .padding(.vertical, 3)
+            .foregroundStyle(Color.accentColor)
+            .padding(.top, 1)
         }
+        .padding(10)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
     }
 
     private var recentActivitySection: some View {
@@ -327,20 +327,23 @@ struct StatusMenu: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label("Recently active", systemImage: "clock")
-                            .font(.system(size: 13, weight: .semibold))
+                        Text("Recently active")
+                            .font(.system(size: 10, weight: .semibold))
                             .help("Shows sessions with recent log activity; this does not confirm that a tool is still running.")
                             .accessibilityHint("Sessions are included when their logs record recent activity. This does not confirm a tool is still running.")
+                        Text("Last 15 min")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
-                    Text(activityCountLabel(visible: visible) + " · 15 min")
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    Text(activityCountLabel(visible: visible))
+                        .font(.system(size: 9, weight: .medium).monospacedDigit())
                         .foregroundStyle(.secondary)
                     Button {
                         recentActivity.refresh()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 9, weight: .medium))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
@@ -351,7 +354,7 @@ struct StatusMenu: View {
 
                 if recentActivity.isStale, let message = recentActivity.errorMessage {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 9))
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -361,19 +364,19 @@ struct StatusMenu: View {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
                             Text("Checking local activity…")
-                                .font(.system(size: 11))
+                                .font(.system(size: 9))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 3)
                     } else if let message = recentActivity.errorMessage, !recentActivity.isAvailable {
                         Text(message)
-                            .font(.system(size: 11))
+                            .font(.system(size: 9))
                             .foregroundStyle(recentActivity.isSupported == false ? .orange : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 2)
                     } else {
                         Text("No sessions have logged activity in the last 15 minutes.")
-                            .font(.system(size: 11))
+                            .font(.system(size: 9))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 2)
@@ -388,55 +391,81 @@ struct StatusMenu: View {
                     HStack(spacing: 5) {
                         Text("View sessions")
                         Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 8, weight: .semibold))
                     }
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.primary)
-                .padding(.vertical, 3)
+                .foregroundStyle(Color.accentColor)
+                .padding(.top, 1)
                 .help("Open the Sessions view for the last 7 days")
             }
+            .padding(10)
+            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
         }
     }
 
     private func recentActivityRow(_ session: NativeActivitySession, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: session.subagent ? "person.2.wave.2.fill" : "terminal.fill")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(session.subagent ? Color.accentColor : Color.secondary)
+                .frame(width: 15, alignment: .center)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(session.displayTool)
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                    if let provider = session.displayProvider {
+                        Text(provider)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .help("Tool vendor; not the provider that billed a particular request.")
+                    }
+                    if session.subagent {
+                        Text("Subagent")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.1), in: Capsule())
+                    }
+                }
                 Text(session.safeTitle)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-                    .help(session.safeTitle)
-                Spacer(minLength: 0)
-                Text(session.ageLabel(at: now))
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
-            HStack(spacing: 4) {
-                Text(session.displayTool)
-                    .fontWeight(.semibold)
-                if session.subagent {
-                    Text("· Subagent")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityLabel(session.safeTitle)
+                    .help(session.safeTitle)
+                HStack(spacing: 4) {
+                    Text(session.ageLabel(at: now))
+                    Text("·")
+                    if let tokens = session.safeTokens {
+                        Text("\(compactTokens(tokens)) session tokens")
+                            .help("Lifetime recorded session tokens, including input, output, cache reads and writes. This is not current context or recent-window usage.")
+                    } else {
+                        Text("Session tokens unavailable")
+                            .help("Lifetime session token totals were unavailable in the source logs.")
+                    }
                 }
-                if let tokens = session.safeTokens {
-                    Text("· \(compactTokens(tokens)) session tokens")
-                        .help("Lifetime recorded session tokens, including input, output, cache reads and writes.")
-                } else {
-                    Text("· Session tokens unavailable")
-                }
+                .font(.system(size: 9, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
-            .lineLimit(1)
-            .font(.system(size: 11).monospacedDigit())
-            .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(activityAccessibilityLabel(session, now: now))
         .accessibilityHint("Session token values are lifetime recorded totals, not current context usage.")
-        .help(activityAccessibilityLabel(session, now: now))
-        .padding(.vertical, 3)
+        .help(session.safeTitle)
+        .padding(.vertical, 2)
     }
 
     private func activityAccessibilityLabel(_ session: NativeActivitySession, now: Date) -> String {
@@ -473,14 +502,13 @@ struct StatusMenu: View {
         HStack(spacing: 7) {
             Circle()
                 .fill(server.isRunning ? Color.green : Color.secondary.opacity(0.65))
-                .frame(width: 7, height: 7)
+                .frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(server.location)
-                    .foregroundStyle(.primary)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .lineLimit(1)
-                Text((server.isRunning ? "Running · " : "Stopped · ") + server.displayDetails)
-                    .font(.system(size: 11))
+                Text(server.displayDetails)
+                    .font(.system(size: 9))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -499,7 +527,7 @@ struct StatusMenu: View {
                     .accessibilityLabel("Restart \(server.location)")
                 } else {
                     Button("Configure") { openLocalServers() }
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 9, weight: .medium))
                         .help("Save a launch command in Local servers")
                 }
                 Button {
@@ -519,7 +547,7 @@ struct StatusMenu: View {
                 .accessibilityLabel("Start \(server.location)")
             } else {
                 Button("Configure") { openLocalServers() }
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 9, weight: .medium))
                     .help("Save a launch command in Local servers")
             }
 
@@ -535,7 +563,7 @@ struct StatusMenu: View {
             .disabled(disclosure.busyServerID != nil)
         }
         .buttonStyle(.plain)
-        .font(.system(size: 11, weight: .medium))
+        .font(.system(size: 9, weight: .medium))
         .foregroundStyle(.secondary)
         .padding(.vertical, 3)
         .disabled(disclosure.busyServerID != nil || !localServers.isAvailable)
@@ -597,14 +625,14 @@ struct StatusMenu: View {
             Image(nsImage: AgentTelemetryAppIcon.image)
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 32, height: 32)
+                .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("AgentTelemetry")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                 Label(backend.status.title, systemImage: backend.status.symbol)
-                    .font(.system(size: 11))
+                    .font(.system(size: 9))
                     .foregroundStyle(statusColor)
             }
             Spacer(minLength: 8)
@@ -614,45 +642,43 @@ struct StatusMenu: View {
                 .disabled(backend.status == .starting || backend.status == .stopping)
                 .accessibilityLabel(backend.isMonitoring ? "Stop monitoring" : "Start monitoring")
         }
-        .tint(.green)
+        .padding(.bottom, 2)
     }
 
     private var todaySummary: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("TODAY").tracking(1)
-                Spacer()
-                if backend.summaryStale {
-                    Label("Last refresh · may be out of date", systemImage: "clock.badge.exclamationmark")
-                        .foregroundStyle(.orange)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("TODAY")
+                .font(.system(size: 8, weight: .bold))
+                .tracking(1)
+                .foregroundStyle(.secondary)
+            if backend.summaryStale {
+                Text("Last successful refresh; figures may be out of date")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
-            HStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 0) {
                 metric(title: "Tokens used", value: summaryValue(tokens: true))
-                Divider().frame(height: 38).padding(.horizontal, 14)
+                Divider().frame(height: 34).padding(.horizontal, 12)
                 metric(title: "Estimated spend", value: summaryValue(tokens: false))
             }
         }
         .padding(12)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.09)))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
         .help("Today across all tools and connected devices. Dashboard filters do not apply.")
     }
 
     private func metric(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(size: 23, weight: .semibold).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 12))
+                .font(.system(size: 9))
                 .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     private var settingsContent: some View {
@@ -667,13 +693,13 @@ struct StatusMenu: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 154)
+                .frame(width: 138)
             }
 
             HStack {
-                Text("Shared refresh")
+                Text("Refresh interval")
                 Spacer()
-                Picker("Shared refresh", selection: $settings.refreshIntervalSeconds) {
+                Picker("Refresh interval", selection: $settings.refreshIntervalSeconds) {
                     Text("15 sec").tag(15)
                     Text("1 min").tag(60)
                     Text("5 min").tag(300)
@@ -681,7 +707,7 @@ struct StatusMenu: View {
                     Text("Manual").tag(0)
                 }
                 .labelsHidden()
-                .frame(width: 154, alignment: .trailing)
+                .frame(width: 138, alignment: .trailing)
                 .disabled(!backend.isMonitoring || backend.changingInterval)
             }
 
@@ -705,7 +731,9 @@ struct StatusMenu: View {
         .font(.system(size: 12))
         .toggleStyle(PreferenceSwitch())
         .controlSize(.small)
-        .tint(.green)
+        .padding(10)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
     }
 
     private func chooseImportFolder() {

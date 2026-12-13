@@ -147,9 +147,11 @@ and wording in step. When the builds are signed and notarized, remove the sectio
 
 ## Menu layout
 
-Both panels are 356 logical units wide. The SwiftUI host and its fixture use
+Both panels are 310 logical units wide. Keep the native Mac popover material visible.
+Only screenshot fixtures add an opaque backing. The SwiftUI host and its fixture use
 `MenuBarPopoverLayout.width`. Win32 derives the inner width from `PANEL_WIDTH`.
-Settings opens above recent sessions and servers. Windows keeps their positions
+Settings opens above the activity and server cards. Each Windows card owns its
+navigation link and scrolls it into view on keyboard focus. Windows keeps their positions
 relative to `list_start` so an extended form, keyboard focus and the scroll viewport
 agree. Keep the dashboard and quit actions outside that viewport. Downstream clients
 can reserve extra rows with `top_extra` and `form_extra`.

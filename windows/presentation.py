@@ -2,7 +2,7 @@
 import datetime
 import math
 
-WIDTH = 356  # Same logical width and content order as macOS StatusMenu.
+WIDTH = 310  # Same logical width and content order as macOS StatusMenu.
 PANEL_WIDTH = WIDTH - 28
 INTERVALS = ((15, "15 sec"), (60, "1 min"), (300, "5 min"), (900, "15 min"), (0, "Manual"))
 DEFAULT_LIST_HEIGHT = 138

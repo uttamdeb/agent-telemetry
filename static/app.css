@@ -889,3 +889,5 @@ code.cmd{display:block;background:var(--surface-2);border:1px solid var(--border
 :root.native-glass thead th{background:var(--glass-head);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
 :root.native-glass :is(.dd-panel,.dd-pin,.drawer,.modal,#tip){background:var(--glass-pop);
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)}
+/* Keep Settings readable over chart labels even when the embedded view omits backdrop blur. */
+:root.native-glass .drawer:has(.stg-title){--glass-pop:color-mix(in srgb,var(--surface) 97%,transparent)}

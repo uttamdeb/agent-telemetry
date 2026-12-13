@@ -292,6 +292,11 @@ def main():
                         assert panel.error is None, panel.error
                         assert w.is_visible(panel.panel), "Recent-session and server lists must remain visible"
                         assert w.is_visible(panel.detail_controls["session"][0]), "Recent sessions must show by default"
+                        rows = panel.detail_layout
+                        assert rows["sessions"][-1]["top"] + rows["sessions"][-1]["height"] == rows["activity_link_y"]
+                        assert rows["activity_link_y"] + 22 < rows["server_heading_y"]
+                        assert rows["server_link_y"] + 22 <= panel.geometry["settings_content_height"]
+                        assert rows["sessions"][0]["tool"] and "session tokens" in rows["sessions"][0]["subtitle"]
                         print("Capture", dark, scale, expanded, panel.geometry)
                         screenshot(panel.window, options.screenshots / ("%s-%s-%s.png" % (
                             "dark" if dark else "light", int(scale * 100), "expanded" if expanded else "collapsed")), panel.colors["bg"])
@@ -367,6 +372,10 @@ def main():
             assert last_server_row["top"] >= panel.scroll
             assert last_server_row["top"] + last_server_row["height"] <= (
                 panel.scroll + panel.geometry["settings_height"])
+            w.set_focus(panel.controls[13])
+            pump()
+            link = panel.detail_layout["server_link_y"]
+            assert panel.scroll <= link and link + 22 <= panel.scroll + panel.geometry["settings_height"]
             click(panel, 205)
             assert app.calls[-1] == ("open", "local-servers")
             assert not w.is_visible(panel.window)
