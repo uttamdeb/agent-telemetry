@@ -2107,7 +2107,11 @@ function acceptRefreshSync(state){
   if(changed) syncNeedsLoad=true;
   sharedPollMs=state.seconds*1000; syncRevision=state.revision;
   const seg=document.getElementById("pollSeg");
-  if(seg) [...seg.children].forEach(b=>b.classList.toggle("on",+b.dataset.ms===sharedPollMs));
+  if(seg) [...seg.children].forEach(b=>{
+    const on=+b.dataset.ms===sharedPollMs;
+    b.classList.toggle("on",on);
+    b.setAttribute("aria-pressed",String(on));
+  });
   return changed;
 }
 async function setPollMs(v){
@@ -2148,21 +2152,42 @@ let nativeSettingsTimer;
 async function loadNativeSettings(){
   const box=document.getElementById("nativeAppBox");
   if(!box) return;
+  const request=box.nativeRequest={};
   try{
     const r=await fetch("/api/native");
     if(!r.ok) throw new Error("Could not read native app status.");
     const state=await r.json();
-    if(!box.isConnected) return;
+    if(!box.isConnected || request!==box.nativeRequest) return;
     const signature=JSON.stringify(state);
     if(box.dataset.nativeState===signature) return;
     box.dataset.nativeState=signature;
-    if(!state.supported){ box.innerHTML='<div class="stg-hint">Native menu apps support macOS and Windows. Use the browser dashboard on this OS.</div>'; return; }
-    box.innerHTML=`<label class="stg-field"><input type="checkbox" id="nativeAppToggle" ${state.requested?"checked":""} ${state.installed||state.running?"":"disabled"}> ${esc(state.label)}</label>
-      <div class="stg-hint">${!state.installed?"Install once with <code>python install.py</code>; it selects the app for your OS.":state.running?(state.requested?"Running":"Closing…"):(state.requested?"Waiting for the app to start…":"Off")}</div>
-      <div class="stg-note">Launch or quit the native menu app. Open at Login is a separate, optional setting inside that app. Quitting stops only a backend started by the native app.</div>
-      <div id="nativeAppMsg" class="stg-msg">${esc(state.error||"")}</div>`;
+    if(!state.supported){
+      box.innerHTML='<p class="stg-copy">The desktop app is available on macOS and Windows. You can use this dashboard in your browser.</p>';
+      return;
+    }
+    const available=state.installed || state.running;
+    const phase=state.error?"Failed to start":!available?"Not installed":
+      state.running?(state.requested?"Running":"Closing…"):(state.requested?"Starting…":"Off");
+    const tone=state.error?"error":!available?"":state.running!==state.requested?"pending":state.running?"live":"";
+    const focused=document.activeElement===document.getElementById("nativeAppToggle");
+    box.innerHTML=`<label class="desktop-row">
+        <img width="36" height="36" src="/static/icon-192.png" alt="">
+        <span class="desktop-info"><strong id="nativeAppName">${esc(state.label)}</strong>
+          <span id="nativeAppStatus" class="desktop-state ${tone}" role="status">${phase}</span>
+        </span>
+        <input type="checkbox" class="stg-switch" role="switch" id="nativeAppToggle"
+          aria-labelledby="nativeAppName" aria-describedby="nativeAppStatus nativeAppHint nativeAppMsg"
+          ${available&&state.requested?"checked":""} ${available?"":"disabled"}>
+      </label>
+      <p class="stg-copy" id="nativeAppHint">${available
+        ?"See today’s usage across all tools and devices, regardless of dashboard filters. Set <b>Open at login</b> in the app. Quitting also stops the local service if the app started it."
+        :"Run <code>python install.py</code> once to install the app for this computer."}</p>
+      <div id="nativeAppMsg" role="alert" class="stg-msg${state.error?" native-error":""}">${esc(state.error||"")}</div>`;
+    if(focused) document.getElementById("nativeAppToggle").focus({preventScroll:true});
     document.getElementById("nativeAppToggle").onchange=async event=>{
       const toggle=event.target, enabled=toggle.checked;
+      box.nativeRequest=null; // Ignore an earlier poll that finishes during the write.
+      const restoreFocus=document.activeElement===toggle;
       toggle.disabled=true;
       toggle.dataset.busy="1";
       const msg=document.getElementById("nativeAppMsg");
@@ -2171,48 +2196,60 @@ async function loadNativeSettings(){
         const response=await fetch("/api/native",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled})});
         const result=await response.json();
         if(!response.ok) throw new Error(result.error||"Could not change the native app.");
-        await loadNativeSettings();
+        if(box.isConnected){
+          delete box.dataset.nativeState;
+          await loadNativeSettings();
+        }
       }catch(e){ toggle.checked=!enabled; toggle.disabled=false; delete toggle.dataset.busy; msg.textContent=e.message; msg.className="stg-msg err"; }
-      finally{ if(toggle.isConnected){ toggle.disabled=false; delete toggle.dataset.busy; } }
+      finally{
+        if(toggle.isConnected){ toggle.disabled=false; delete toggle.dataset.busy; }
+        if(restoreFocus && box.isConnected && document.activeElement===document.body)
+          document.getElementById("nativeAppToggle")?.focus({preventScroll:true});
+      }
     };
-  }catch(e){ if(box.isConnected) box.innerHTML='<div class="stg-msg err">'+esc(e.message)+'</div>'; }
+  }catch(e){
+    if(box.isConnected && request===box.nativeRequest){
+      delete box.dataset.nativeState;
+      box.innerHTML='<div role="alert" class="stg-msg err">'+esc(e.message)+'</div>';
+    }
+  }
 }
 function renderSettings(cfg){
   clearInterval(nativeSettingsTimer);
   const days=cfg.claude_cleanup_days, def=cfg.claude_cleanup_default;
   openDrawer(`
-    <div class="eyebrow">Settings</div>
+    <div class="stg-title"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings</div>
     ${cfg.project_names_error?`<div class="stg-note" role="alert">${esc(cfg.project_names_error)}</div>`:""}
-    <h2 class="stg-h">Menu bar / system tray</h2>
-    <div id="nativeAppBox"><div class="stg-hint">Loading…</div></div>
-    <h2 class="stg-h">Claude Code log retention</h2>
-    <div class="stg-note">Claude Code deletes its own session transcripts after this
-      many days &mdash; the <code>cleanupPeriodDays</code> setting. Codex, by contrast,
-      keeps everything forever. Raise it to keep more history on disk.</div>
-    <div class="stg-note">Shortening it never shrinks your analytics: this dashboard
-      keeps every session it has already parsed, even after the tool deletes the log.</div>
+    <h2 class="stg-h">Desktop app</h2>
+    <div id="nativeAppBox"><div class="stg-hint">Checking app status…</div></div>
+    <div class="stg-refresh">
+      <h3>Refresh interval</h3>
+      <p class="stg-copy">Shared across the desktop app and browser windows. Manual waits for you to refresh in either. Log collection continues.</p>
+      <div class="seg" id="pollSeg" role="group" aria-label="Refresh interval">${
+      POLL_CHOICES.map(([v,l])=>`<button data-ms="${v}" aria-pressed="${String(pollMs())===v}"${
+        String(pollMs())===v?' class="on"':''}>${l}</button>`).join("")}</div>
+      <div class="stg-msg" id="pollMsg"></div>
+    </div>
+
+    <h2 class="stg-h stg-sec">Claude Code log retention</h2>
+    <p class="stg-copy">Claude Code deletes transcripts older than this limit. Sessions already counted stay in your dashboard.</p>
     <div class="stg-field">
       <input class="field" type="number" id="stgDays" min="1" max="36500" step="1"
         placeholder="${def}" value="${days==null?"":days}" aria-label="Retention in days">
-      <span class="stg-hint">days<br>blank = tool default (${def})</span>
+      <span class="stg-hint">days · leave blank for the default (${def})</span>
     </div>
     <div class="stg-actions">
       <button class="btn primary" id="stgSave">Save</button>
       <button class="btn" id="stgReset">Reset to default</button>
     </div>
     <div class="stg-msg" id="stgMsg"></div>
-    <div class="stg-path"><b>Writes to</b><span>${esc(cfg.claude_settings_path)}</span>${
+    <details class="stg-file"><summary>Settings file and backup</summary>Writes <code>cleanupPeriodDays</code> to<br><span>${esc(cfg.claude_settings_path)}</span>${
       cfg.claude_settings_exists?"":"<br>Not created yet &mdash; it will be on first save."}
-      <br>Other settings in the file are preserved, and a <span>.bak</span> is kept.</div>
+      <br>Other settings in the file are preserved, and a <code>.bak</code> is kept.</details>
 
     <h2 class="stg-h stg-sec">Install as an app</h2>
-    <div class="stg-note">Off by default. Turning this on registers a service worker so
-      the dashboard can be installed to your Dock or taskbar and still open its shell when
-      <code>dashboard.py</code> isn't running. Your usage data is never cached &mdash;
-      <code>/api/</code> always goes to the live server.</div>
-    <div class="stg-note">A service worker keeps controlling <code>${esc(location.host)}</code>
-      until you turn it off here, including for any <em>other</em> tool you later run on this
-      port. Turning it off unregisters it and clears its cache.</div>
+    <p class="stg-copy">Add the browser dashboard to your Dock or taskbar. Only the app shell is cached. Usage data still needs the live server.</p>
+    <p class="stg-copy">This registers a service worker for <code>${esc(location.host)}</code>, including other tools that later use this port. Turning it off removes the worker and its cache.</p>
     <div class="stg-actions">
       <button class="btn${pwaWanted()?"":" primary"}" id="pwaBtn"${pwaSupported()?"":" disabled"}>${
         pwaWanted()?"Turn off":"Turn on"}</button>
@@ -2221,17 +2258,6 @@ function renderSettings(cfg){
         : pwaWanted() ? "On \u2014 installable, shell cached" : "Off"}</span>
     </div>
     <div class="stg-msg" id="pwaMsg"></div>
-
-    <h2 class="stg-h stg-sec">Refresh interval</h2>
-    <div class="stg-note">Shared by all browser windows and the menu bar / tray app on this
-      dashboard. Figures update on the same clock; refreshing in either app updates both.
-      <b>Manual</b> waits for a refresh in any app. The server keeps parsing either way.
-      The native figures show today's usage across all tools and connected devices;
-      dashboard date ranges and filters still apply only to that dashboard.</div>
-    <div class="seg" id="pollSeg" style="margin-top:14px">${
-      POLL_CHOICES.map(([v,l])=>`<button data-ms="${v}"${
-        String(pollMs())===v?' class="on"':''}>${l}</button>`).join("")}</div>
-    <div class="stg-msg" id="pollMsg"></div>
 
     <h2 class="stg-h stg-sec">Updates</h2>
     <div id="chanBox"><div class="stg-hint">Loading…</div></div>
@@ -2272,10 +2298,14 @@ function renderSettings(cfg){
     if(toggle?.dataset.busy || document.getElementById("nativeAppMsg")?.classList.contains("err")) return;
     loadNativeSettings();
   },4000);
-  const msgEl=document.getElementById("stgMsg");
-  const msg=(t,cls)=>{ msgEl.textContent=t; msgEl.className="stg-msg"+(cls?" "+cls:""); };
+  const msg=(t,cls)=>{
+    const msgEl=document.getElementById("stgMsg");
+    if(!msgEl) return;
+    msgEl.textContent=t;
+    msgEl.className="stg-msg"+(cls?" "+cls:"");
+  };
   const send=async(value,okText,btn)=>{
-    const btns=[...document.querySelectorAll(".stg-actions .btn")];
+    const btns=["stgSave","stgReset"].map(id=>document.getElementById(id));
     btns.forEach(b=>b.disabled=true); msg("Saving\u2026");
     try{
       const r=await fetch("/api/settings",{method:"POST",
@@ -2302,7 +2332,7 @@ function renderSettings(cfg){
     const b=e.target.closest("button[data-ms]"); if(!b) return;
     const msg=document.getElementById("pollMsg"); msg.textContent="";
     [...seg.children].forEach(x=>x.disabled=true);
-    try{ await setPollMs(+b.dataset.ms); [...seg.children].forEach(x=>x.classList.toggle("on",+x.dataset.ms===pollMs())); }
+    try{ await setPollMs(+b.dataset.ms); [...seg.children].forEach(x=>{ const on=+x.dataset.ms===pollMs(); x.classList.toggle("on",on); x.setAttribute("aria-pressed",String(on)); }); }
     catch(error){ msg.textContent=error.message; msg.className="stg-msg err"; }
     finally{ [...seg.children].forEach(x=>x.disabled=false); }
   });

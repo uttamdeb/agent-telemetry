@@ -246,3 +246,15 @@ render bug from the headless sweep.
   own submit button.
 - Anything shown as a shell command must be built server-side from real discovered paths
   and `os.name` (`_cleanup_plan`) — never a hardcoded `~/Library/...` string.
+
+## Desktop settings
+
+The app switch uses the requested state. Only a matching heartbeat can show Running.
+Keep the platform label and status together in `#nativeAppBox`, the anchor used by
+downstream settings. The number input styles apply only to retention. The shared
+interval belongs next to the desktop controls. Test starting, closing, uninstalled,
+unsupported and failed launches without touching a real installed app.
+
+Both native windows use the same drawer with `nativeApp=1`. Check it in
+`native-glass` mode too. Its frosted background must keep chart labels behind the
+drawer from competing with Settings when a WebView omits backdrop blur.

@@ -74,11 +74,12 @@ struct MacNativeRegression {
             print(message)
             fflush(stdout)
         }
-        func captureRecentActivity(_ name: String, dark: Bool = false) throws {
+        func captureRecentActivity(_ name: String, dark: Bool = false, expanded: Bool = false) throws {
             guard CommandLine.arguments.count > 3 else { return }
             let directory = URL(fileURLWithPath: CommandLine.arguments[3])
             let layout = MenuBarPopoverLayout()
-            layout.maximumScrollHeight = 400
+            layout.detailsExpanded = expanded
+            layout.maximumScrollHeight = layout.desiredHeight
             let background = NSColor(calibratedWhite: dark ? 0.13 : 0.94, alpha: 1)
             let preview = StatusMenu(
                 backend: backend,
@@ -90,12 +91,12 @@ struct MacNativeRegression {
                 openLocalServers: {},
                 openRecentSessions: {},
                 quit: {},
-                onDisclosureChange: { _ in }
+                onDisclosureChange: { _ in layout.maximumScrollHeight = layout.desiredHeight }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(nsColor: background))
             let host = NSHostingView(rootView: preview)
-            host.frame = NSRect(x: 0, y: 0, width: 310, height: 720)
+            host.frame = NSRect(x: 0, y: 0, width: MenuBarPopoverLayout.width, height: ceil(host.fittingSize.height))
             let previewWindow = NSWindow(contentRect: host.frame, styleMask: [.borderless],
                                          backing: .buffered, defer: false)
             previewWindow.isReleasedWhenClosed = false
@@ -105,6 +106,9 @@ struct MacNativeRegression {
             host.appearance = previewWindow.appearance
             previewWindow.contentView = host
             previewWindow.orderFrontRegardless()
+            previewWindow.displayIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            previewWindow.setContentSize(NSSize(width: MenuBarPopoverLayout.width, height: ceil(host.fittingSize.height)))
             previewWindow.displayIfNeeded()
             host.layoutSubtreeIfNeeded()
             let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
@@ -120,6 +124,7 @@ struct MacNativeRegression {
         }
         try captureRecentActivity("mac-recent-activity.png")
         try captureRecentActivity("mac-recent-activity-dark.png", dark: true)
+        try captureRecentActivity("mac-settings.png", expanded: true)
         log("PASS opaque light and dark recent-activity previews")
 
         log("Starting short-screen popover layout check")
@@ -139,10 +144,10 @@ struct MacNativeRegression {
         .background(Color(nsColor: NSColor(calibratedWhite: 0.94, alpha: 1)))
         let compactHost = NSHostingView(rootView: compactPreview)
         compactHost.appearance = NSAppearance(named: .aqua)
-        compactHost.frame = NSRect(x: 0, y: 0, width: 310, height: 900)
-        compactLayout.maximumScrollHeight = 360
+        compactHost.frame = NSRect(x: 0, y: 0, width: MenuBarPopoverLayout.width, height: 900)
+        compactLayout.maximumScrollHeight = compactLayout.desiredHeight
         compactHost.layoutSubtreeIfNeeded()
-        let compactFixedHeight = compactHost.fittingSize.height - 360
+        let compactFixedHeight = compactHost.fittingSize.height - compactLayout.maximumScrollHeight
         compactLayout.constrainScrollHeight(availableHeight: 320, fixedHeight: compactFixedHeight)
         try await Task.sleep(nanoseconds: 100_000_000)
         compactHost.layoutSubtreeIfNeeded()

@@ -135,7 +135,7 @@ final class MenuBarPopoverController: NSObject, ObservableObject, NSPopoverDeleg
         // only the remaining work area. This keeps the footer visible on short
         // displays instead of cropping the complete popover.
         let availableHeight = max(0, screenHeight - 48)
-        let desiredScrollHeight: CGFloat = layout.detailsExpanded ? 400 : 360
+        let desiredScrollHeight = layout.desiredHeight
         layout.maximumScrollHeight = desiredScrollHeight
         host.view.layoutSubtreeIfNeeded()
         let fixedHeight = max(0, host.view.fittingSize.height - desiredScrollHeight)
@@ -143,7 +143,7 @@ final class MenuBarPopoverController: NSObject, ObservableObject, NSPopoverDeleg
         host.view.layoutSubtreeIfNeeded()
         let fitted = host.view.fittingSize
         guard fitted.height.isFinite, fitted.height > 0 else { return }
-        popover.contentSize = NSSize(width: 310, height: fitted.height)
+        popover.contentSize = NSSize(width: MenuBarPopoverLayout.width, height: fitted.height)
     }
 
     private func updateStatusItem(display: AppSettings.MenuBarDisplay? = nil,

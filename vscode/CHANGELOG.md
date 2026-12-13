@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.13 (pre-release)
+
+- The bundled dashboard groups desktop controls and refresh settings, with a labeled switch and live app status.
+
 ## 2.3.12 (pre-release)
 
 - The bundled AgentTelemetry 2.3.12 backend: GPT-6.3 Astra is priced at OpenAI's published rates.
