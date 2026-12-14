@@ -107,6 +107,10 @@ a{color:inherit}
 .quota-forecast .warn-ic{margin-left:0}
 .quota-help{border-top:1px solid var(--border);padding-top:14px}
 .quota-help summary{cursor:pointer;font-weight:600}
+.statusline-connect{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+.statusline-connect .hint{margin:0}
+.statusline-note{margin:12px 0 0}
+.quota-help .btn{margin-bottom:4px}
 .ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .ic.sm{width:14px;height:14px}
 
@@ -771,6 +775,8 @@ code.cmd{display:block;background:var(--surface-2);border:1px solid var(--border
 .modal-body li{margin:2px 0}
 .modal-body code{font-family:var(--mono);font-size:11.5px;background:var(--surface-3);border-radius:4px;padding:1px 5px;color:var(--text)}
 .modal-body code{overflow-wrap:anywhere}
+.modal-body details{margin:0 0 10px}
+.modal-body summary{cursor:pointer;color:var(--text);font-weight:600;margin-bottom:6px}
 .modal-note{background:var(--surface-2);border:1px solid var(--border);border-left:3px solid var(--warn);
   border-radius:8px;padding:8px 11px;margin:0 0 10px}
 .modal-note.bad{border-left-color:var(--bad)}

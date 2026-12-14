@@ -414,7 +414,7 @@ function overviewCacheDetail(t){
   };
 }
 
-let ACCOUNTS=null, accountSequence=0, accountBusy=false, accountFetchError="";
+let ACCOUNTS=null, accountSequence=0, accountBusy=false, accountFetchError="", statusLineNote=null;
 function sessionAccountDetails(s){
   if(s.source!=="codex" && s.source!=="claude") return "";
   const m=s.account_metadata||{};
@@ -463,8 +463,9 @@ function accountEntryHTML(e){
     id.provider&&id.provider!=="firstParty"?id.provider:null,id.organization_id?`Org ${id.organization_id}`:null].filter(Boolean):[];
   const snapshots=(e.snapshots||[]).map(s=>({...s,windows:(s.windows||[]).filter(w=>Number.isFinite(w.remaining_percent))})).filter(s=>s.windows.length);
   const unbound=snapshots.some(s=>s.origin!=="Codex account API");
+  const line=e.source==="claude"?claudeStatusLine():null, connected=line&&(line.state==="connected"||line.state==="broken");
   const empty=e.source==="codex"?(id&&id.auth!=="chatgpt"?"Subscription limits unavailable for this sign-in.":"Refresh to check your remaining limits.")
-    :"Connect Claude's status line to show remaining limits.";
+    :connected?"Status line connected. Limits appear after Claude Code's next reply in a terminal.":"Connect Claude's status line to show remaining limits.";
   return `<section class="quota-account"><div class="quota-line"><h4>${toolLabel(e.source)}${e.profile_label?` · ${esc(e.profile_label)}`:""}</h4>
     ${e.can_refresh===false?'':`<button class="btn" data-account-refresh="${esc(e.source)}" ${accountBusy?'disabled':''}>Refresh account${e.source==="codex"?' & limits':''}</button>`}</div>
     ${details.length?`<p class="hint">${esc(details.join(" · "))}${stale?' · Account details stale':''}</p>`:""}
@@ -474,8 +475,58 @@ function accountEntryHTML(e){
       ${s.windows.map(w=>quotaWindowHTML(w,s)).join("")}</div>`).join("")}
     ${unbound?'<p class="hint">Account unverified · locally recorded limits</p>':""}
     ${!snapshots.length?`<p class="hint">${esc(empty)}</p>`:""}
-    ${e.source==="claude"&&!snapshots.length?'<details class="quota-help"><summary>How to show Claude limits</summary><p class="hint">Set up the optional local status-line capture described in README → Subscription limits and account details. Your existing status line can be preserved.</p></details>':""}
+    ${e.source==="claude"?statusLineHTML(line,snapshots.length>0):""}
     ${e.profile_label?`<details class="quota-help"><summary>Profile</summary><p class="hint quota-profile">${esc(e.profile)}</p></details>`:""}</section>`;
+}
+// Claude's limits come through its status line. The server says whether AgentTelemetry's
+// is connected only to this machine's own dashboard; other viewers get the written steps.
+function claudeStatusLine(){
+  const line=ACCOUNTS&&ACCOUNTS.claude_statusline;
+  return line&&["off","connected","broken","unreadable"].includes(line.state)?line:null;
+}
+function statusLineHTML(line,hasLimits){
+  const note=statusLineNote?`<p class="${statusLineNote.error?"warnbar":"hint"} statusline-note" role="status">${esc(statusLineNote.text)}</p>`:"";
+  const busy=accountBusy?" disabled":"";
+  if(!line) return note+(hasLimits?"":'<details class="quota-help"><summary>How to show Claude limits</summary><p class="hint">Set up the optional local status-line capture described in README → Subscription limits and account details. Your existing status line can be preserved.</p></details>');
+  if(line.state==="unreadable") return note+`<p class="hint">${esc(line.error||"Claude's settings file can't be read.")}</p>`;
+  if(line.state==="off") return note+(hasLimits?"":`<div class="statusline-connect"><button class="btn primary" data-statusline="connect"${busy}>Connect Claude's status line</button>
+    <span class="hint">Claude Code then passes its limits here after each reply in a terminal or JetBrains.</span></div>`);
+  const broken=line.state==="broken";
+  return note+(broken?`<p class="warnbar">${esc(line.error||"Claude's status line no longer runs.")}</p><div class="statusline-connect"><button class="btn primary" data-statusline="connect"${busy}>Reconnect</button></div>`:"")
+    +`<details class="quota-help"><summary>Claude status line</summary><p class="hint">Connected: Claude Code passes its 5-hour and weekly limits to AgentTelemetry after each reply. Only those two readings are saved, on this device. Claude's VS Code chat panel may not run status lines; a terminal or JetBrains does.</p>
+    <button class="btn" data-statusline="disconnect"${busy}>Disconnect</button></details>`;
+}
+async function changeStatusLine(action){
+  if(accountBusy||!["connect","disconnect"].includes(action)) return;
+  let plan;
+  try{
+    const r=await fetch("/api/claude-statusline");plan=await r.json();
+    if(!r.ok) throw new Error(plan&&plan.error||"Claude's status line can't be changed from here.");
+    if(action==="connect"&&(plan.state==="unreadable"||!plan.command)) throw new Error(plan.error||"Claude's status line can't be connected.");
+    if(action==="connect"&&!plan.folder_exists) throw new Error("Claude Code's settings folder wasn't found. Open Claude Code once, then try again.");
+  }catch(e){statusLineNote={text:e.message||"Claude's status line is unavailable.",error:true};renderAccountLimits();return;}
+  const where=`<p><code>${esc(plan.settings_path)}</code></p>`, previous=plan.previous_command;
+  const ok=await askConfirm(action==="connect"?{title:"Connect Claude's status line",ok:"Connect",
+    body:`<p>AgentTelemetry will set the status line in Claude Code's settings:</p>${where}
+      <p>After each reply, Claude Code passes it your 5-hour and weekly limits. AgentTelemetry saves only those two readings, on this device. Nothing else in the file changes.</p>
+      ${previous?`<p>Your current status line keeps showing; it runs right after the readings are saved:</p><p><code>${esc(previous)}</code></p>`:"<p>Claude's status line will show your remaining limits.</p>"}
+      <p>It works where Claude Code runs in a terminal, including JetBrains. Claude's VS Code chat panel may not run status lines. Limits need a Pro, Max or Ultra plan. Disconnect from this card at any time.</p>
+      <details><summary>The exact change</summary><p><code>"statusLine": {"type": "command", "command": ${esc(JSON.stringify(plan.command))}}</code></p></details>`}
+    :{title:"Disconnect Claude's status line",ok:"Disconnect",
+    body:`<p>AgentTelemetry will change Claude Code's settings:</p>${where}
+      ${previous?`<p>Your previous status line comes back:</p><p><code>${esc(previous)}</code></p>`:"<p>Claude Code goes back to having no status line.</p>"}
+      <p>The saved limit readings are deleted, and Claude's limits stop updating here.</p>`});
+  if(!ok||accountBusy) return;
+  accountBusy=true;statusLineNote=null;renderAccountLimits();
+  try{
+    const r=await fetch("/api/claude-statusline",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action,signature:plan.signature,confirmed:true})});
+    const result=await r.json();if(!r.ok) throw new Error(result&&result.error||"Couldn't change Claude's status line.");
+    // The card's own text says what connecting did; disconnecting gets a confirmation.
+    statusLineNote=action==="connect"?null:{text:"Disconnected. Claude's settings are back as they were."};
+  }catch(e){statusLineNote={text:e.message||"Couldn't change Claude's status line.",error:true};}
+  finally{accountBusy=false;}
+  await loadAccounts();
 }
 function activeQuotaSources(now=new Date()){
   if(!RAW||!RAW.device||S.devs.size&&!S.devs.has(RAW.device.id)) return [];
@@ -3023,6 +3074,8 @@ document.getElementById("liveBtn").addEventListener("click",e=>{
 document.addEventListener("click",e=>{
   const accountButton=e.target.closest('[data-account-refresh]');
   if(accountButton){refreshAccount(accountButton.dataset.accountRefresh);return;}
+  const statusLineButton=e.target.closest('[data-statusline]');
+  if(statusLineButton){changeStatusLine(statusLineButton.dataset.statusline);return;}
   const sessionType=e.target.closest("[data-session-type]");
   if(sessionType){
     const type=sessionType.dataset.sessionType;

@@ -3855,7 +3855,13 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/sync":
             self._send(200, json.dumps(refresh_sync()))
         elif route == "/api/accounts":
-            self._send(200, json.dumps(build_account_payload()))
+            self._send(200, json.dumps(self._account_payload()))
+        elif route == "/api/claude-statusline":
+            # The settings path and the commands are this machine's own; nobody else sees them.
+            if not self._loopback_client():
+                self._send(403, json.dumps({"error": "Claude's status line can be changed only on this machine"}))
+                return
+            self._send(200, json.dumps(A.statusline_status(detail=True)))
         elif route == "/api/update":
             # What a one-click update is doing (app_update.py); no network.
             if not self._loopback_client():
@@ -4008,6 +4014,13 @@ class Handler(BaseHTTPRequestHandler):
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         return ctype == "application/json" and self._origin_ok()
 
+    def _account_payload(self):
+        payload = build_account_payload()
+        # Whether "Connect Claude's status line" applies; only this machine can change it.
+        if self._loopback_client():
+            payload["claude_statusline"] = A.statusline_status()
+        return payload
+
     def _loopback_client(self):
         try:
             return ipaddress.ip_address(self.client_address[0]).is_loopback
@@ -4095,7 +4108,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 self._send(500, json.dumps({"error": "Couldn't save the file: " + (e.strerror or type(e).__name__)}))
             return
-        if route in ("/api/settings", "/api/cache", "/api/update", "/api/devices", "/api/refresh", "/api/native", "/api/shutdown", "/api/sync", "/api/session-name", "/api/accounts", "/api/backups", "/api/release-notes", "/api/star-prompt") or route in local_server_routes:
+        if route in ("/api/settings", "/api/cache", "/api/update", "/api/devices", "/api/refresh", "/api/native", "/api/shutdown", "/api/sync", "/api/session-name", "/api/accounts", "/api/backups", "/api/release-notes", "/api/star-prompt", "/api/claude-statusline") or route in local_server_routes:
             if route in local_server_routes and not self._loopback_client():
                 self._discard_small_post_body()
                 self._send(403, json.dumps({"error": "local servers can be managed only on this machine"}))
@@ -4107,6 +4120,11 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/star-prompt" and not self._loopback_client():
                 self._discard_small_post_body()
                 self._send(403, json.dumps({"error": "only this machine's own dashboard asks for a star"}))
+                return
+            # It edits Claude Code's own settings file, so only this machine may ask.
+            if route == "/api/claude-statusline" and not self._loopback_client():
+                self._discard_small_post_body()
+                self._send(403, json.dumps({"error": "Claude's status line can be changed only on this machine"}))
                 return
             # Updating replaces this installation; like GET /api/update, only this machine may ask.
             if route == "/api/update" and not self._loopback_client():
@@ -4131,7 +4149,7 @@ class Handler(BaseHTTPRequestHandler):
                         return
                 else:
                     length = int(raw_length)
-                if length < 0 or ((route in local_server_routes or route == "/api/star-prompt") and length > 16384):
+                if length < 0 or ((route in local_server_routes or route in ("/api/star-prompt", "/api/claude-statusline")) and length > 16384):
                     raise ValueError("invalid body length")
             except ValueError:
                 self._send(400, json.dumps({"error": "invalid request body length"}))
@@ -4183,7 +4201,7 @@ class Handler(BaseHTTPRequestHandler):
                         result = service.check()
                 elif route == "/api/accounts":
                     A.refresh_account(body.get("source"), body.get("confirmed"))
-                    result = build_account_payload()
+                    result = self._account_payload()
                 elif route == "/api/backups":
                     try:
                         result = backup_action(body)
@@ -4224,6 +4242,10 @@ class Handler(BaseHTTPRequestHandler):
                         if result.get("download_only"):
                             _offer_from_check(result["release_notes"])
                             result["install"] = UPDATER.snapshot()
+                elif route == "/api/claude-statusline":
+                    if set(body) != {"action", "signature", "confirmed"}:
+                        raise ValueError("Invalid status-line request.")
+                    result = A.change_statusline(body["action"], body["signature"], body["confirmed"])
                 elif route == "/api/star-prompt":
                     if set(body) != {"action"}:
                         raise ValueError("Invalid star prompt request.")

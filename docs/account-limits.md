@@ -107,16 +107,61 @@ summed, and no forecast is made from tokens or cost.
 ## Optional Claude capture
 
 Claude does not write its documented status-line percentage payload into every
-transcript. `accounts.py --capture-claude` accepts that JSON on stdin, stores only the
-two subscriber windows in `AgentTelemetryNative/claude-quota-snapshot.json`, and emits
-a short quota status line. The file is outside the durable ledger, so it does not
-interfere with native ledger import. Missing windows replace the previous capture.
-It stores no session paths, prompts, identity, credentials or gateway spend data.
+transcript, so its limits reach AgentTelemetry only through its status line. Either
+way below stores only the two subscriber windows in
+`AgentTelemetryNative/claude-quota-snapshot.json`. The file is outside the durable
+ledger, so it does not interfere with native ledger import. Missing windows replace
+the previous capture. It stores no session paths, prompts, identity, credentials or
+gateway spend data.
 
-To use it as your status line, **manually** set the command in your Claude user settings
-to your Python executable followed by the absolute path to `accounts.py` and
-`--capture-claude`. Resolve those paths from your own installation. For example, on
-a checkout where you already invoke Python successfully:
+### Connect Claude's status line (one click)
+
+When Claude Code was used today, the limits card on Cost offers **Connect Claude's
+status line**. Only this machine's own dashboard sees it (`GET /api/claude-statusline`
+and its POST are loopback-only and the POST goes through the CSRF guard). The dialog
+shows the settings file, the status line you already have and the exact
+`statusLine` value before anything changes; nothing changes until you confirm.
+
+- **What it writes.** Only the `statusLine` key of Claude's user settings
+  (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`). Other keys,
+  their order and the file's indentation stay; a symlinked file stays a symlink.
+  The file must be valid JSON (Claude's settings are strict JSON); otherwise the card
+  says so and nothing is written. The POST carries a hash of the file as the dialog
+  saw it, so a change made by Claude Code in between is refused, not overwritten.
+- **What runs.** `claude-statusline.py`, written to the app folder beside the
+  capture, run by the Python that runs the dashboard (the Mac app's own runtime, for
+  example; a Homebrew-style versioned path is swapped for its `python3` name on
+  PATH so upgrades don't break it). App updates rewrite the script, so it never
+  depends on where AgentTelemetry is installed. It saves the two windows, then
+  runs your previous status line with the same input and prints its output and
+  exit code, or prints the remaining limits if you had none.
+- **Your previous status line** keeps its `padding`, `refreshInterval` and other
+  fields and runs through a POSIX shell (`$SHELL` when it is bash/zsh/sh/dash/ksh,
+  else `/bin/sh`), or on Windows through Git Bash when installed and PowerShell
+  otherwise, as Claude Code does.
+- **Windows.** Claude runs status lines through Git Bash or PowerShell, which need
+  one unquoted forward-slash path. A folder name with a space takes its short 8.3
+  name; when the drive has none, the card shows why it can't connect.
+- **Disconnect** (in the card's *Claude status line* details) puts the previous
+  status line back exactly, or removes the key, and deletes the script, its state
+  and the saved readings. If someone else replaced the status line since, it is
+  left alone and the card says so.
+- **States:** connected, not connected, *broken* (the recorded Python is gone;
+  **Reconnect** keeps your previous status line) and unreadable settings.
+
+Claude Code documents status lines for its terminal CLI; JetBrains runs that CLI.
+The VS Code chat panel is not documented to run them, so limits may not update from
+there. Project or managed settings that set their own `statusLine` win over the user
+file. `rate_limits` needs a Pro, Max or Ultra plan and Claude Code 2.1.80 or newer,
+and appears after the session's first reply.
+
+### Manual setup
+
+`accounts.py --capture-claude` accepts the same JSON on stdin and emits a short quota
+status line. To use it, set the command in your Claude user settings to your Python
+executable followed by the absolute path to `accounts.py` and `--capture-claude`.
+Resolve those paths from your own installation. For example, on a checkout where you
+already invoke Python successfully:
 
 ```json
 {
@@ -130,8 +175,8 @@ a checkout where you already invoke Python successfully:
 This example is a replacement status line. If you have an existing status-line script,
 preserve it: pass a copy of its original JSON stdin to the capture command, discard
 the capture command's stdout, and keep your existing display output. AgentTelemetry
-never edits Claude settings or installs a wrapper automatically. Restart/reconfigure
-Claude using its documented workflow and wait for its next status-line update.
+edits Claude's settings only through the confirmed Connect and Disconnect above.
+Claude reloads its settings itself; the next status-line update records a reading.
 
 The capture is shared by local sessions; the latest completed capture wins, including
 a payload with no quota fields. Its observation time is when the capture ran, not a
