@@ -434,7 +434,26 @@ function quotaWindowHTML(w,s,now=Date.now()/1000){
   const label=`${w.label}: ${left} · ${state}`;
   return `<div class="quota-window"><div class="quota-line"><strong>${esc(w.label)}</strong><span>${esc(left)}</span></div>
     ${pct===null?'':`<progress max="100" value="${pct}" aria-label="${esc(label)}"></progress>`}
-    <div class="quota-line hint"><span>${esc(state)}</span><span>${esc(reset)}</span></div></div>`;
+    <div class="quota-line hint"><span>${esc(state)}</span><span>${esc(reset)}</span></div>
+    ${expired||pct===null?'':quotaForecastHTML(w.forecast,now)}</div>`;
+}
+// The server's estimate (accounts.forecast): the share used since the window began, continued at the same
+// rate. Times read as a clock time today, a weekday within the week, or a date further off.
+function quotaWhen(t,now){
+  const d=new Date(t*1000), today=new Date(now*1000).toDateString()===d.toDateString();
+  const time={hour:"numeric",minute:"2-digit"};
+  return d.toLocaleString([],today?time:Math.abs(t-now)<6*86400?{weekday:"short",...time}:{month:"short",day:"numeric",...time});
+}
+function quotaForecastHTML(f,now=Date.now()/1000){
+  const ok=t=>Number.isFinite(t)&&!Number.isNaN(new Date(t*1000).getTime());
+  if(!f||!ok(f.since)) return "";
+  const out=f.runs_out_at;
+  if(out!==null&&!ok(out)) return "";
+  const at=t=>`<time datetime="${new Date(t*1000).toISOString()}">${esc(quotaWhen(t,now))}</time>`;
+  const pace=`At the pace since ${at(f.since)}, it`;
+  const text=out===null?`${pace} lasts until the reset`:out<=now?`${pace} may already have run out`:`${pace} runs out around ${at(out)}`;
+  return `<p class="hint quota-forecast" title="Estimate from the share used so far, not a figure from the provider.">${
+    out===null?"":'<span class="warn-ic" aria-hidden="true">⚠</span> '}${text}</p>`;
 }
 function accountEntryHTML(e){
   const id=e.identity;

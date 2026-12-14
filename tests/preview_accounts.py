@@ -1,5 +1,7 @@
 """Local web visual fixture. Invented accounts/figures; no real logs or network.
 
+The Codex 5-hour window and Claude's week are set to run out before their resets; the others last.
+
 Run: python tests/preview_accounts.py --port 8878
 """
 import argparse
@@ -28,7 +30,7 @@ def main():
         now = time.time(); stamp = datetime.fromtimestamp(now, timezone.utc).isoformat()
         path = root / "fixture-profile" / "sessions" / "rollout-fixture.jsonl"
         path.parent.mkdir(parents=True)
-        quota = {"limit_id": "codex", "plan_type": "plus", "primary": {"used_percent": 11,
+        quota = {"limit_id": "codex", "plan_type": "plus", "primary": {"used_percent": 40,
             "window_minutes": 300, "resets_at": now + 13620}, "secondary": {"used_percent": 11,
             "window_minutes": 10080, "resets_at": now + 471600}}
         lines = [("session_meta", {"id": "fixture-thread", "creator_account_id": "fixture-creator", "cwd": str(root / "demo-project")}),
@@ -48,7 +50,7 @@ def main():
                      patch.object(A, "_profile", side_effect=lambda s: "Fixture " + s + " CLI profile"),
                      patch.object(A, "_auth_signature", return_value=("fixture-signature",)),
                      patch.object(A, "_codex_read", return_value=({"type": "chatgpt", "email": "demo@example.invalid", "planType": "plus"},
-                         {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 11, "windowDurationMins": 300, "resetsAt": now + 13620},
+                         {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 40, "windowDurationMins": 300, "resetsAt": now + 13620},
                              "secondary": {"usedPercent": 11, "windowDurationMins": 10080, "resetsAt": now + 471600}}})),
                      patch.object(A, "_claude_read", return_value={"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max", "email": "claude@example.invalid"})]:
             stack.enter_context(item)
@@ -58,7 +60,7 @@ def main():
         A.refresh_account("codex", True)
         A.refresh_account("claude", True)
         A.capture_claude({"rate_limits": {"five_hour": {"used_percentage": 25, "resets_at": now + 5000},
-                                        "seven_day": {"used_percentage": 70, "resets_at": now + 86400}}})
+                                        "seven_day": {"used_percentage": 90, "resets_at": now + 86400}}})
         server = D.Server(("127.0.0.1", args.port), D.Handler)
         D.BIND.update(host="127.0.0.1", port=server.server_port)
         print(f"Mock preview: http://127.0.0.1:{server.server_port}/?theme=dark", flush=True)

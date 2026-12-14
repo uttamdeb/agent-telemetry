@@ -133,6 +133,54 @@ class AccountTests(unittest.TestCase):
         s["windows"][0]["resets_at"] = None
         self.assertTrue(A._present(s, AT)["windows"][0]["stale"])
 
+    def test_forecast_continues_the_pace_since_the_window_began(self):
+        def five_hour(used, reset):  # a 5-hour window read at AT
+            return {"used_percent": used, "resets_at": reset, "window_minutes": 300}
+        # Began 2 h before AT, 50% used: 25% an hour runs out 4 h in, an hour before the reset.
+        self.assertEqual(A.forecast(five_hour(50, AT + 3 * 3600), AT), {"since": AT - 7200, "runs_out_at": AT + 7200})
+        # 30% in 2 h would need 6 h 40 m: it lasts until the reset. So does a window with nothing used yet.
+        self.assertEqual(A.forecast(five_hour(30, AT + 3 * 3600), AT), {"since": AT - 7200, "runs_out_at": None})
+        self.assertEqual(A.forecast(five_hour(0, AT + 3 * 3600), AT)["runs_out_at"], None)
+        # Too early: 10 minutes in is under a twentieth of 5 hours (15 min); 16 minutes is enough.
+        self.assertIsNone(A.forecast(five_hour(5, AT + 300 * 60 - 600), AT))
+        self.assertIsNotNone(A.forecast(five_hour(5, AT + 300 * 60 - 960), AT))
+        # A week needs about 8.4 h before it forecasts.
+        week = {"used_percent": 40, "resets_at": AT + 7 * 86400 - 8 * 3600, "window_minutes": 10080}
+        self.assertIsNone(A.forecast(week, AT))
+        week["resets_at"] = AT + 4 * 86400  # 3 days in at 40%: runs out 7.5 days in, after the reset
+        self.assertEqual(A.forecast(week, AT)["runs_out_at"], None)
+        week["used_percent"] = 60  # 3 days in at 60%: runs out 5 days in
+        self.assertEqual(A.forecast(week, AT)["runs_out_at"], AT - 3 * 86400 + 5 * 86400)
+        # Used up, past its reset, or missing a field: no forecast, never a guess.
+        for w in (five_hour(100, AT + 3600), five_hour(50, AT), five_hour(None, AT + 3600), five_hour(50, None),
+                  {"used_percent": 50, "resets_at": AT + 3600, "window_minutes": None}):
+            self.assertIsNone(A.forecast(w, AT))
+
+    def test_presented_windows_carry_a_forecast_only_while_their_reading_is_usable(self):
+        s = A.codex_snapshot(limits(90), AT)  # 90% used 4 h into the 5-hour window
+        live = A._present(s, AT + 60)["windows"]
+        self.assertEqual(live[0]["forecast"]["since"], AT + 3600 - 300 * 60)
+        self.assertLess(live[0]["forecast"]["runs_out_at"], AT + 3600)
+        self.assertIsNotNone(A._present(s, AT + 1800)["windows"][0]["forecast"])  # stale, still from its reading
+        self.assertIsNone(A._present(s, AT + 3601)["windows"][0]["forecast"])  # reset passed
+        self.assertIsNone(A._present(s, AT - 1)["windows"][0]["forecast"])  # a reading from the future
+        json.dumps(live, allow_nan=False)  # the payload never carries inf or NaN
+
+    def test_claude_status_line_windows_get_the_same_forecast(self):
+        # Claude's captured 5-hour and weekly windows: 75% used 3 h into the 5 h, 20% 2 days into the week.
+        s = A.claude_snapshot({"five_hour": {"used_percentage": 75, "resets_at": AT + 2 * 3600},
+                               "seven_day": {"used_percentage": 20, "resets_at": AT + 5 * 86400}}, AT)
+        five, week = A._present(s, AT + 30)["windows"]
+        self.assertEqual(five["forecast"], {"since": AT - 3 * 3600, "runs_out_at": AT + 3600})
+        self.assertEqual(week["forecast"], {"since": AT - 2 * 86400, "runs_out_at": None})
+        # Through the account card: the capture file, read back with its forecast.
+        with tempfile.TemporaryDirectory() as root, patch.object(A.N, "support_dir", return_value=Path(root)), \
+                patch.object(A.time, "time", return_value=AT):
+            A.capture_claude({"rate_limits": {"five_hour": {"used_percentage": 75, "resets_at": AT + 2 * 3600}}})
+            claude = next(e for e in A.build_accounts([], "local", now=AT + 30)["entries"] if e["source"] == "claude")
+        self.assertEqual(claude["snapshots"][0]["origin"], "Claude status-line capture")
+        self.assertEqual(claude["snapshots"][0]["windows"][0]["forecast"]["runs_out_at"], AT + 3600)
+
     def test_profiles_buckets_devices_not_summed_or_attributed_to_creator(self):
         a = self.aggregate(); b = copy.deepcopy(a)
         b["path"] = str(self.root / "other" / "sessions" / "b.jsonl")

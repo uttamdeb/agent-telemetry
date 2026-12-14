@@ -24,6 +24,10 @@ else:
     import native as N
 
 STALE_AFTER = 300
+# A forecast waits until a window has run long enough for its pace to mean something:
+# ten minutes, or a twentieth of the window (15 min of a 5-hour one, about 8 h of a week).
+FORECAST_MIN_SECONDS = 600
+FORECAST_MIN_SHARE = 0.05
 METADATA_VERSION = 1
 _lock = threading.Lock()
 _live = {}
@@ -251,13 +255,36 @@ def refresh_account(source, confirmed=False):
             raise
 
 
+def forecast(w, observed_at):
+    """When a window's limit would run out if use kept the pace it has had since the window began.
+
+    A window begins `window_minutes` before its reset. Codex logs show it: a 5-hour window read 0% used at
+    11:49:39 with its reset at 16:49:31, and the reset stayed put while use climbed. The pace is the share
+    used so far over the time since the window began, so one reading is enough and nothing is stored.
+    It is an estimate, never a provider figure; the dashboard labels it so.
+
+    None: no forecast (unknown fields, too early, already used up, or the reading is past its reset).
+    Otherwise {"since": window start, "runs_out_at": time, or None when it lasts until the reset}.
+    """
+    used, reset, minutes = w.get("used_percent"), w.get("resets_at"), w.get("window_minutes")
+    if used is None or reset is None or not minutes or used >= 100 or observed_at >= reset: return None
+    start = reset - minutes * 60
+    elapsed = observed_at - start
+    if elapsed < max(FORECAST_MIN_SECONDS, minutes * 60 * FORECAST_MIN_SHARE): return None
+    runs_out = start + elapsed * 100.0 / used if used > 0 else math.inf
+    return {"since": start, "runs_out_at": runs_out if runs_out < reset else None}
+
+
 def _present(snapshot, now, force_stale=False):
     result = dict(snapshot)
     age = now - snapshot["observed_at"]
     result["stale"] = force_stale or age < 0 or age > STALE_AFTER
-    result["windows"] = [dict(w, stale=result["stale"] or w["resets_at"] is None or now >= w["resets_at"],
-                              expired=w["resets_at"] is not None and now >= w["resets_at"])
-                         for w in snapshot["windows"]]
+    windows = []
+    for w in snapshot["windows"]:
+        expired = w["resets_at"] is not None and now >= w["resets_at"]
+        windows.append(dict(w, stale=result["stale"] or w["resets_at"] is None or expired, expired=expired,
+                            forecast=None if expired or age < 0 else forecast(w, snapshot["observed_at"])))
+    result["windows"] = windows
     return result
 
 

@@ -72,6 +72,38 @@ counts, plan pricing and historical per-request account attribution are not supp
 Subscription percentages do not establish how many requests remain or subscription
 spend. Existing costs remain estimates at API list prices.
 
+## Run-out forecast
+
+Each window with a known percentage, reset time and length also gets one line:
+"At the pace since 10:20 AM, it runs out around 1:22 PM", or "… it lasts until the
+reset". `accounts.forecast()` computes it when the dashboard reads `/api/accounts`;
+nothing is stored and the ledger doesn't change.
+
+- **Window start** = reset time minus the window's length. Codex logs confirm it: a
+  5-hour window read 0% used at 11:49:39 UTC with its reset at 16:49:31, and the
+  reset stayed put while use climbed to 10% four minutes later. The weekly window
+  works the same way. Claude's status-line capture gets the same forecast from its
+  documented `five_hour` and `seven_day` windows; Claude's logs hold no percentages,
+  so this rule is assumed for Claude, not observed in its data.
+- **Pace** = the share used at the reading ÷ the time from the window start to the
+  reading. The forecast continues that pace: run-out = start + elapsed × 100 ÷ used.
+  Later than the reset, or nothing used yet, means it lasts until the reset.
+- **When it stays quiet:** an unknown percentage, reset or length; a window already
+  used up; a reading at or past its reset, or from the future; and the first part of
+  a window (10 minutes, or a twentieth of the window if longer: 15 minutes of a
+  5-hour window, about 8.4 hours of a week), when one percent moves the estimate too far.
+- **A run-out before the reset** gets a warning mark. A projected time that has
+  already passed reads "may already have run out": the reading is older than the
+  pace it implies.
+
+It is an average since the window began: a burst after a quiet start runs out sooner
+than it says, and a reading taken just before a break overstates the pace, since the
+break isn't in it yet. Stale readings keep
+their forecast, computed from the reading's own time; the meter already says
+"Stale snapshot". Claude captures carry the capture time, and an idle session can
+re-emit an older percentage, which slows the apparent pace. Percentages are never
+summed, and no forecast is made from tokens or cost.
+
 ## Optional Claude capture
 
 Claude does not write its documented status-line percentage payload into every
