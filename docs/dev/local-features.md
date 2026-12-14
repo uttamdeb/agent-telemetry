@@ -58,7 +58,12 @@ account results are memory-only. Optional `accounts.py --capture-claude` stores 
 Claude's documented five_hour/seven_day status-line fields in AgentTelemetryNative,
 outside the ledger; missing fields replace older captures. Never edit a user's status
 line automatically. See docs/account-limits.md for verified sources and limitations.
-Use tests/preview_accounts.py for web checks with mock data only.
+Each window carries `forecast` ({since, runs_out_at}, or None) from `accounts.forecast()`,
+computed per request in `_present()` from the reading alone: no history is stored and the
+ledger is unchanged. The dashboard renders it in `quotaForecastHTML()`; see
+docs/account-limits.md → Run-out forecast for the rule and when it stays quiet.
+Use tests/preview_accounts.py for web checks with mock data only (its Codex 5-hour window
+and Claude week run out before their resets; the others last).
 
 `native_activity.py` projects at most three newest local sessions active in the
 last 15 minutes for `GET /api/native-activity`. It reads only retained aggregates

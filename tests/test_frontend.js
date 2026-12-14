@@ -33,6 +33,22 @@ assert.doesNotMatch(run(`quotaWindowHTML({label:'5-hour limit',remaining_percent
 assert.match(run(`quotaWindowHTML({label:'5-hour limit',remaining_percent:89,resets_at:1100},{observed_at:1000},1301)`),/Stale|Reset passed/);
 assert.match(run(`quotaWindowHTML({label:'5-hour limit',remaining_percent:89,resets_at:1100},{observed_at:1000},1301)`),/89% left/);
 assert.doesNotMatch(run(`quotaWindowHTML({label:'<img src=x onerror=alert(1)>',remaining_percent:89,resets_at:2000},{observed_at:1000},1000)`),/<img src=x/);
+// Run-out forecast: the server's estimate, shown with its basis, never for a passed reset or an unknown percentage.
+const T0=1797094171, quota=f=>`quotaWindowHTML({label:'5-hour limit',remaining_percent:40,resets_at:${T0+3600},forecast:${f}},{observed_at:${T0}},${T0})`;
+assert.match(run(quota(`{since:${T0-14400},runs_out_at:${T0+1800}}`)),/At the pace since <time datetime="[^"]+">[^<]+<\/time>, it runs out around <time datetime="[^"]+">[^<]+<\/time><\/p>/);
+assert.match(run(quota(`{since:${T0-14400},runs_out_at:${T0+1800}}`)),/warn-ic" aria-hidden="true">⚠/);
+assert.match(run(quota(`{since:${T0-14400},runs_out_at:null}`)),/it lasts until the reset/);
+assert.doesNotMatch(run(quota(`{since:${T0-14400},runs_out_at:null}`)),/⚠/);
+assert.match(run(`quotaForecastHTML({since:${T0-14400},runs_out_at:${T0-60}},${T0})`),/may already have run out/);
+assert.match(run(`quotaForecastHTML({since:${T0-14400},runs_out_at:null},${T0})`),/title="Estimate from the share used so far, not a figure from the provider\."/);
+for(const bad of ['null','undefined','{}',`{since:'x',runs_out_at:null}`,`{since:${T0},runs_out_at:'soon'}`,`{since:${T0},runs_out_at:NaN}`,'{since:1e20,runs_out_at:null}',`{since:${T0},runs_out_at:1e20}`])
+  assert.equal(run(`quotaForecastHTML(${bad},${T0})`),'',bad);
+assert.doesNotMatch(run(`quotaWindowHTML({label:'5-hour limit',remaining_percent:40,resets_at:${T0},forecast:{since:${T0-18000},runs_out_at:null}},{observed_at:${T0-60}},${T0+1})`),/quota-forecast/);
+assert.doesNotMatch(run(`quotaWindowHTML({label:'5-hour limit',remaining_percent:null,resets_at:${T0+60},forecast:{since:${T0-18000},runs_out_at:null}},{observed_at:${T0}},${T0})`),/quota-forecast/);
+// A time today reads as a clock time; later in the week with its weekday; further off with its date.
+assert.doesNotMatch(run(`quotaWhen(${T0+60},${T0})`),/Mon|Tue|Wed|Thu|Fri|Sat|Sun|Dec/);
+assert.match(run(`quotaWhen(${T0+3*86400},${T0})`),/Mon|Tue|Wed|Thu|Fri|Sat|Sun/);
+assert.match(run(`quotaWhen(${T0+8*86400},${T0})`),/Dec|Jan/);
 assert.match(run(`sessionAccountDetails({source:'codex',account_metadata:{creator_account_id:'creator-A'}})`),/Thread creator account/);
 assert.match(run(`sessionAccountDetails({source:'claude'})`),/Not recorded/);
 assert.doesNotMatch(run(`sessionAccountDetails({source:'claude',account_metadata:{recorded_account_ids:['<img src=x onerror=alert(1)>']}})`),/<img src=x/);

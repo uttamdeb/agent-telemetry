@@ -214,6 +214,10 @@ auth type, plan and current limits once. Claude's **Refresh account** reads its 
 provider and optional plan; percentage meters require the optional local status-line
 capture. Both actions ask before a lookup that may contact the provider.
 
+Each meter also says whether the limit lasts until its reset at the pace you have
+used it since its window began, or roughly when it would run out. That line is an
+estimate from the reported percentage, not a figure from the provider.
+
 Missing data stays unavailable. Older snapshots are stale; percentages are never
 estimated from tokens or combined across devices. Session details show recorded
 creator/account IDs with their attribution limits. Account metadata is private to the
