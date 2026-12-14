@@ -2661,6 +2661,7 @@ function syncSearchBoxes(){ document.querySelectorAll(".search-in").forEach(x=>{
 function setView(v){
   if(!VIEW_TITLES[v]) v = "overview";
   S.view = v;
+  syncStarPrompt();
   if(location.hash.slice(1) !== v) history.replaceState(null, "", "#"+v);
   if(v==="storage" && !STORAGE) loadStorage();
   if(v==="local-servers"&&!LOCAL_SERVERS.unavailable&&LOCAL_SERVERS.supported!==false) loadLocalServers(true);
@@ -2704,6 +2705,7 @@ async function load(){
     document.getElementById("pricingNote").textContent=RAW.pricing_note;
     renderAll();
     if(RAW.meta&&!RAW.meta.building&&typeof checkForReleaseNotes==="function") checkForReleaseNotes();
+    if(typeof checkStarPrompt==="function") checkStarPrompt();
     return true;
   }catch(e){
     console.error(e);
@@ -2715,6 +2717,43 @@ async function load(){
 async function loadStorage(){
   try{ const r=await fetch("/api/storage"); STORAGE=await r.json();
     if(S.view==="storage") renderAll(); }catch(e){ console.error(e); }
+}
+/* The free app's one GitHub star request. This machine's server counts the days its dashboard is opened
+   (dashboard.star_prompt) and says when to ask: on the third, and never again after either button.
+   Asked once a day per page; a failed request simply doesn't ask. */
+const STAR_REPO_URL="https://github.com/uttamdeb/agent-telemetry";
+let starCheckedDay=null;
+function starPromptHTML(){
+  return `<span class="star-mark" aria-hidden="true">★</span>
+    <div class="star-text"><strong>Enjoying AgentTelemetry?</strong>
+      <span class="hint">A star on GitHub helps others find it. It stays free and runs on your machine.</span></div>
+    <div class="star-actions"><button type="button" class="btn sm" data-star="later">Not now</button>
+      <a class="btn sm primary" data-star="open" href="${STAR_REPO_URL}" target="_blank" rel="noopener noreferrer">Star on GitHub <span aria-hidden="true">↗</span></a></div>`;
+}
+let starShow=false;
+// Above Overview only (setView calls this); the markup is written once per answer, so a refresh never moves focus off its buttons.
+function syncStarPrompt(){
+  const el=document.getElementById("starPrompt");
+  if(!el) return;
+  if((el.dataset.on==="1")!==starShow){ el.innerHTML=starShow?starPromptHTML():""; el.dataset.on=starShow?"1":"0"; }
+  el.hidden=!(starShow&&S.view==="overview");
+}
+function renderStarPrompt(show){ starShow=show; syncStarPrompt(); }
+async function starPromptRequest(action){
+  const r=await fetch("/api/star-prompt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})});
+  const out=await r.json().catch(()=>({}));
+  return r.ok&&out.show===true;
+}
+async function checkStarPrompt(now=new Date()){
+  const day=dkey(now);
+  if(starCheckedDay===day) return;
+  starCheckedDay=day;
+  try{ renderStarPrompt(await starPromptRequest("seen")); }
+  catch(e){ console.error(e); }
+}
+async function finishStarPrompt(){
+  renderStarPrompt(false);
+  try{ await starPromptRequest("done"); }catch(e){ console.error(e); }
 }
 let localServerLoadSequence=0;
 async function loadLocalServers(render=true,manual=false){
@@ -3047,6 +3086,10 @@ document.getElementById('sessionNameCancel').addEventListener('click',()=>docume
 document.getElementById('sessionNameDialog').addEventListener('cancel',e=>{if(sessionRenameSaving)e.preventDefault();});
 document.getElementById('sessionNameDialog').addEventListener('close',()=>{if(!sessionRenameSaving&&!document.getElementById('sessionNameDialog').open)sessionRenameTarget=null;});
 document.getElementById("scrim").addEventListener("click",closeSettingsDrawer);
+// Either answer ends the request; the link still opens GitHub (in the browser, from the native apps).
+document.getElementById("starPrompt")?.addEventListener("click",e=>{
+  if(e.target.closest("[data-star]")) finishStarPrompt();
+});
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"&&!document.querySelector("dialog.modal[open]")) for(const p of EXT.panels) if(typeof p.close==="function") p.close();
 });

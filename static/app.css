@@ -85,6 +85,13 @@ a{color:inherit}
 :focus-visible{outline:2px solid var(--text);outline-offset:2px;border-radius:6px}
 .num,td,th,.tnum{font-variant-numeric:tabular-nums}
 .muted{color:var(--text-2)} .dim{color:var(--text-3)}
+.star-card{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px;margin-bottom:16px}
+.star-card[hidden]{display:none}
+.star-mark{font-size:20px;line-height:1;color:var(--text-2)}
+.star-text{display:flex;flex-direction:column;gap:2px;flex:1 1 260px;min-width:0}
+.star-text .hint{margin:0}
+.star-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.star-actions a.btn{text-decoration:none}
 .quota-account{padding:18px 0;border-top:1px solid var(--border)}
 .quota-account h4{margin:0;font-size:14px}
 .quota-line{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
