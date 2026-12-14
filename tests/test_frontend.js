@@ -218,6 +218,23 @@ run(`ACCOUNTS.entries[0].identity=null;ACCOUNTS.entries.push({source:'codex',pro
 assert.equal(run(`quotaEntries('codex').length`),2,'Distinct profiles must remain separate');
 assert.match(run(`accountEntryHTML(quotaEntries('codex')[1])`),/Profile 2/);
 assert.match(run(`accountEntryHTML({source:'claude',snapshots:[]})`),/How to show Claude limits/);
+// Connect Claude's status line: only this machine's own dashboard gets a state, and each state has one control.
+const claudeCard=state=>{run(`ACCOUNTS={entries:[],claude_statusline:${JSON.stringify(state)}}`);return run(`accountEntryHTML({source:'claude',snapshots:[]})`);};
+assert.match(claudeCard({state:'off'}),/data-statusline="connect"[^>]*>Connect Claude's status line</);
+assert.doesNotMatch(claudeCard({state:'off'}),/How to show Claude limits|data-statusline="disconnect"/);
+assert.match(claudeCard({state:'connected'}),/Status line connected\. Limits appear after Claude Code's next reply/);
+assert.match(claudeCard({state:'connected'}),/data-statusline="disconnect"/);
+assert.match(claudeCard({state:'connected',reading:{observed_at:1797234000,limits:0}}),/reported no plan limits: API-key sign-ins have none/);
+assert.doesNotMatch(claudeCard({state:'connected',reading:{observed_at:1797234000,limits:2}}),/no plan limits/);
+assert.doesNotMatch(claudeCard({state:'off',reading:{observed_at:1797234000,limits:0}}),/no plan limits/);
+assert.doesNotMatch(claudeCard({state:'connected'}),/data-statusline="connect"/);
+assert.match(claudeCard({state:'broken',error:'<img src=x> gone'}),/warnbar">&lt;img src=x&gt; gone[\s\S]*data-statusline="connect"[^>]*>Reconnect</);
+assert.match(claudeCard({state:'unreadable',error:"isn't valid <b>JSON</b>"}),/isn't valid &lt;b&gt;JSON/);
+assert.doesNotMatch(claudeCard({state:'unreadable'}),/data-statusline/);
+assert.match(claudeCard({state:'<script>'}),/How to show Claude limits/,'An unknown state must fall back to the written steps');
+run(`ACCOUNTS={entries:[],claude_statusline:{state:'off'}}`);
+assert.doesNotMatch(run(`accountEntryHTML({source:'claude',snapshots:[quotaSnapshot]})`),/data-statusline/,'Limits that already show need no connect button');
+assert.doesNotMatch(run(`accountEntryHTML({source:'codex',snapshots:[]})`),/data-statusline/,'Codex has no status line to connect');
 run(`RAW=previousQuotaRaw;ACCOUNTS=null;`);
 assert.equal(run(`SRC.claude.icon`),run(`SRC['claude-desktop'].icon`));
 for(const source of run(`ORDER`)){
@@ -507,6 +524,49 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
   assert.equal(accountCard.hidden,false);
   assert.match(accountNode.innerHTML,/data-account-refresh="claude"/);
   assert.doesNotMatch(accountNode.innerHTML,/data-account-refresh="codex"/,'Unused tools must not have refresh controls');
+  // Connect: the dialog shows the file and the exact change; declining changes nothing.
+  let dialog=null, posted=[];
+  const plan={state:'off',error:null,settings_path:'/home/<b>me</b>/.claude/settings.json',signature:'abc',folder_exists:true,
+    previous_command:'~/.claude/<i>line</i>.sh',command:"'/py' '/AgentTelemetryNative/claude-statusline.py'"};
+  accountFixture.askConfirm=async options=>{dialog=options;return false};
+  accountFixture.fetch=async(url,options)=>{
+    if(url==='/api/claude-statusline'&&!options) return {ok:true,json:async()=>plan};
+    if(options) posted.push({url,body:JSON.parse(options.body)});
+    return {ok:true,json:async()=>url==='/api/accounts'?{entries:[],claude_statusline:{state:'connected'}}:{state:'connected'}};
+  };
+  await vm.runInContext('changeStatusLine("connect")',accountFixture);
+  assert.equal(posted.length,0,'Declining must not change Claude settings');
+  assert.equal(dialog.title,"Connect Claude's status line");
+  assert.match(dialog.body,/\/home\/&lt;b>me&lt;\/b>\/\.claude\/settings\.json/);
+  assert.match(dialog.body,/keeps showing[\s\S]*~\/\.claude\/&lt;i>line&lt;\/i>\.sh/);
+  assert.match(dialog.body,/VS Code chat panel may not run status lines/);
+  assert.match(dialog.body,/The exact change[\s\S]*claude-statusline\.py/);
+  accountFixture.askConfirm=async options=>{dialog=options;return true};
+  await vm.runInContext('changeStatusLine("connect")',accountFixture);
+  assert.deepEqual(posted,[{url:'/api/claude-statusline',body:{action:'connect',signature:'abc',confirmed:true}}]);
+  assert.match(accountNode.innerHTML,/Status line connected\. Limits appear after/);
+  assert.doesNotMatch(accountNode.innerHTML,/statusline-note/,'Connecting says it once, in the card');
+  assert.equal(vm.runInContext('accountBusy',accountFixture),false);
+  await vm.runInContext('changeStatusLine("disconnect")',accountFixture);
+  assert.equal(dialog.title,"Disconnect Claude's status line");
+  assert.match(dialog.body,/Your previous status line comes back[\s\S]*~\/\.claude\/&lt;i>line/);
+  assert.match(accountNode.innerHTML,/statusline-note[^>]*>Disconnected\. Claude's settings are back as they were/);
+  assert.equal(posted[1].body.action,'disconnect');
+  // A refusal shows inline and leaves the controls usable.
+  accountFixture.fetch=async(url,options)=>options?{ok:false,json:async()=>({error:"Claude's settings changed since you opened this."})}
+    :{ok:true,json:async()=>url==='/api/accounts'?{entries:[],claude_statusline:{state:'off'}}:plan};
+  await vm.runInContext('changeStatusLine("connect")',accountFixture);
+  assert.match(accountNode.innerHTML,/warnbar statusline-note[^>]*>Claude's settings changed since you opened this/);
+  assert.match(accountNode.innerHTML,/data-statusline="connect"(?![^>]*disabled)/);
+  // No plan (another machine, or no Python path): no dialog at all.
+  dialog=null;
+  accountFixture.fetch=async url=>url==='/api/claude-statusline'?{ok:false,json:async()=>({error:"Claude's status line can be changed only on this machine"})}
+    :{ok:true,json:async()=>({entries:[]})};
+  await vm.runInContext('changeStatusLine("connect")',accountFixture);
+  assert.equal(dialog,null);
+  assert.match(accountNode.innerHTML,/only on this machine/);
+  await vm.runInContext('changeStatusLine("install")',accountFixture);
+  vm.runInContext('statusLineNote=null;ACCOUNTS=null',accountFixture);
   console.log('Account quota consent, privacy, stale values and superseded requests passed.');
   // A completed check must leave a way to check again without reloading.
   const versionNode={innerHTML:''}, updateRequests=[];

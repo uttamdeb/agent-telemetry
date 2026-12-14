@@ -211,8 +211,12 @@ The bottom of Cost shows subscription limits for Codex and Claude Code when they
 have a session today on this device. Codex's locally recorded snapshots show reset
 times. Choose **Refresh account & limits** to read the installed Codex CLI's account,
 auth type, plan and current limits once. Claude's **Refresh account** reads its auth,
-provider and optional plan; percentage meters require the optional local status-line
-capture. Both actions ask before a lookup that may contact the provider.
+provider and optional plan. Claude's percentage meters come through its status line:
+**Connect Claude's status line** sets it up after showing you the exact change to
+Claude's settings, keeps any status line you already have, and **Disconnect** puts it
+back. It works where Claude Code runs in a terminal (including JetBrains); Claude's
+VS Code chat panel may not run status lines. Both refresh actions ask before a
+lookup that may contact the provider.
 
 Each meter also says whether the limit lasts until its reset at the pace you have
 used it since its window began, or roughly when it would run out. That line is an

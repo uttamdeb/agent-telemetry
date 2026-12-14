@@ -10,9 +10,11 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import queue
+import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -363,6 +365,321 @@ def capture_claude(data):
         rate[key] = {"used_percentage": w["used_percent"], "resets_at": w["resets_at"]}
     # An API-key / missing-windows payload replaces the old snapshot, not retains it.
     N._write("claude-quota-snapshot.json", {"observed_at": time.time(), "rate_limits": rate})
+
+
+# ---------- Connect Claude's status line ----------
+# Only after the user confirms in the dashboard does AgentTelemetry set `statusLine` in
+# Claude Code's user settings. The command runs a small script kept in this app's own
+# folder (so app updates and moves don't break it) that saves the two documented limit
+# windows, then shows the user's previous status line, or the limits.
+STATUSLINE_SCRIPT = "claude-statusline.py"
+STATUSLINE_STATE = "claude-statusline.json"
+SETTINGS_LIMIT = 4 * 1024 * 1024
+STATUSLINE_SOURCE = r'''# AgentTelemetry's Claude Code status line. It saves the 5-hour and weekly limit
+# readings Claude Code passes to status lines (only those two), so the AgentTelemetry
+# dashboard can show them, then shows your previous status line, or the limits.
+# Disconnect it from the dashboard (Cost, Claude Code limits). AgentTelemetry
+# rewrites this file, so edits here are lost.
+import json, math, os, shutil, subprocess, sys, time, uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def number(value, low, high):
+    if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+        return None
+    return value
+
+
+def save(payload):
+    limits = payload.get("rate_limits")
+    rate = {}
+    for key in ("five_hour", "seven_day"):
+        window = limits.get(key) if isinstance(limits, dict) else None
+        if isinstance(window, dict):
+            rate[key] = {"used_percentage": number(window.get("used_percentage"), 0, 100),
+                         "resets_at": number(window.get("resets_at"), 1, 253402300799)}
+    # Like `accounts.py --capture-claude`: the latest reading wins, even one without limits.
+    target = os.path.join(HERE, "claude-quota-snapshot.json")
+    temporary = target + "." + uuid.uuid4().hex + ".tmp"
+    try:
+        with open(temporary, "x", encoding="utf-8") as file:
+            if os.name != "nt":
+                os.chmod(temporary, 0o600)
+            json.dump({"observed_at": time.time(), "rate_limits": rate}, file)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return rate
+
+
+def previous():
+    try:
+        with open(os.path.join(HERE, "claude-statusline.json"), encoding="utf-8") as file:
+            command = (json.load(file).get("previous") or {}).get("command")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return command if isinstance(command, str) and command.strip() else None
+
+
+def shell(command):
+    # Run it the way Claude Code would have: a POSIX shell, or on Windows Git Bash
+    # when it is installed and PowerShell otherwise.
+    if os.name != "nt":
+        login = os.environ.get("SHELL") or ""
+        usable = os.path.basename(login) in ("bash", "zsh", "sh", "dash", "ksh") and os.access(login, os.X_OK)
+        return [login if usable else "/bin/sh", "-c", command]
+    bash = os.environ.get("CLAUDE_CODE_GIT_BASH_PATH") or ""
+    git = shutil.which("git")
+    if not os.path.isfile(bash) and git:
+        # Git for Windows puts git.exe in bin, cmd or mingw64\bin; bash.exe is in its bin.
+        folder = os.path.dirname(os.path.abspath(git))
+        for root in (folder, os.path.dirname(folder), os.path.dirname(os.path.dirname(folder))):
+            candidate = os.path.join(root, "bash.exe") if root == folder else os.path.join(root, "bin", "bash.exe")
+            if os.path.isfile(candidate):
+                bash = candidate
+                break
+    if os.path.isfile(bash):
+        return [bash, "-c", command]
+    return ["powershell.exe", "-NoProfile", "-Command", command]
+
+
+def main():
+    raw = sys.stdin.buffer.read()
+    rate = None
+    try:
+        payload = json.loads(raw.decode("utf-8")) if len(raw) <= 1 << 20 else None
+        if isinstance(payload, dict):
+            rate = save(payload)
+    except (OSError, ValueError) as error:
+        sys.stderr.write("AgentTelemetry couldn't save Claude's limits: " + type(error).__name__ + "\n")
+    command = previous()
+    if command:
+        try:
+            done = subprocess.run(shell(command), input=raw, stdout=subprocess.PIPE, timeout=60)
+        except (OSError, subprocess.SubprocessError) as error:
+            sys.stderr.write("AgentTelemetry couldn't run your previous status line: " + type(error).__name__ + "\n")
+            return 1
+        sys.stdout.buffer.write(done.stdout)
+        sys.stdout.flush()
+        return done.returncode
+    parts = []
+    for key, label in (("five_hour", "5-hour limit"), ("seven_day", "Weekly limit")):
+        used = ((rate or {}).get(key) or {}).get("used_percentage")
+        if used is not None:
+            parts.append(label + ": " + format(round(100 - used, 1), "g") + "% left")
+    # Nothing to show (before the first reply, or a sign-in without plan limits): stay
+    # blank, as Claude Code was without a status line.
+    if parts:
+        sys.stdout.buffer.write(" · ".join(parts).encode("utf-8") + b"\n")
+        sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+
+def _claude_settings():
+    return Path(_profile("claude")) / "settings.json"
+
+
+def _statusline_python():
+    """The interpreter running this dashboard, with a console, by a path that survives upgrades."""
+    python = Path(sys.executable or "")
+    if not python.is_file():
+        raise ValueError("Couldn't find the Python that runs AgentTelemetry.")
+    if os.name == "nt" and python.name.lower() == "pythonw.exe" and (python.parent / "python.exe").is_file():
+        python = python.parent / "python.exe"   # pythonw has no stdout for Claude to read
+    # Homebrew-style versioned paths vanish on upgrade; prefer the PATH name for the same file.
+    alias = shutil.which("python3") if os.name != "nt" else None
+    if alias and Path(alias).is_absolute() and os.path.realpath(alias) == os.path.realpath(python):
+        python = Path(alias)
+    return python
+
+
+def _windows_arg(path):
+    # Claude Code runs status lines through Git Bash or PowerShell on Windows. One unquoted
+    # forward-slash path runs in both, so a folder name with a space takes its short 8.3
+    # name; every other part stays as it is.
+    parts = list(PureWindowsPath(path).parts)
+    for index in range(1, len(parts)):
+        if " " not in parts[index]: continue
+        import ctypes
+        full = str(PureWindowsPath(*parts[:index + 1]))
+        size = ctypes.windll.kernel32.GetShortPathNameW(full, None, 0)
+        buffer = ctypes.create_unicode_buffer(size or 1)
+        if size and ctypes.windll.kernel32.GetShortPathNameW(full, buffer, size):
+            parts[index] = PureWindowsPath(buffer.value).name
+    value = str(PureWindowsPath(*parts)).replace("\\", "/")
+    if not value or not all(c.isalnum() or c in "_./:~-" for c in value):
+        raise ValueError("Claude can't run a status line from this path on Windows (a space or symbol "
+                         "without a short name): " + str(path))
+    return value
+
+
+def _statusline_command(python, script):
+    if os.name == "nt":
+        return " ".join(_windows_arg(p) for p in (python, script))
+    return " ".join(shlex.quote(str(p)) for p in (python, script))
+
+
+def _settings_read():
+    """(bytes or None, parsed object or None, problem or None) for Claude's user settings."""
+    path = _claude_settings()
+    try:
+        with open(path, "rb") as file:
+            raw = file.read(SETTINGS_LIMIT + 1)
+    except FileNotFoundError:
+        return None, {}, None
+    except OSError as error:
+        return None, None, "Couldn't read Claude's settings file (" + type(error).__name__ + ")."
+    if len(raw) > SETTINGS_LIMIT:
+        return raw, None, "Claude's settings file is too large to edit safely."
+    try:
+        value = json.loads(raw.decode("utf-8-sig"))
+    except ValueError:
+        return raw, None, "Claude's settings file isn't valid JSON. Fix it in Claude Code first."
+    if not isinstance(value, dict):
+        return raw, None, "Claude's settings file isn't a JSON object. Fix it in Claude Code first."
+    return raw, value, None
+
+
+def _signature(raw):
+    return hashlib.sha256(raw).hexdigest() if raw is not None else "absent"
+
+
+def _ours(status_line):
+    # Whichever AgentTelemetry app connected it (free or Pro, any Python), the command
+    # ends with the script in the shared app folder.
+    command = status_line.get("command") if isinstance(status_line, dict) else None
+    return isinstance(command, str) and (N.support_dir().name + "/" + STATUSLINE_SCRIPT) in command.replace("\\", "/")
+
+
+def _write_script():
+    root = N.support_dir()
+    script = root / STATUSLINE_SCRIPT
+    try:
+        if script.read_text(encoding="utf-8") == STATUSLINE_SOURCE: return script
+    except (OSError, ValueError): pass
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = root / (STATUSLINE_SCRIPT + "." + os.urandom(8).hex() + ".tmp")
+    try:
+        with open(temporary, "x", encoding="utf-8", newline="\n") as file:
+            if os.name != "nt": os.chmod(temporary, 0o600)
+            file.write(STATUSLINE_SOURCE)
+        os.replace(str(temporary), str(script))
+    finally:
+        try: temporary.unlink()
+        except FileNotFoundError: pass
+    return script
+
+
+def statusline_status(detail=False):
+    """Whether AgentTelemetry's status line is set in Claude's user settings.
+
+    `detail` adds the settings path, the current and planned commands and a signature
+    the change must match; only this machine's own dashboard asks for it.
+    """
+    raw, settings, problem = _settings_read()
+    current = settings.get("statusLine") if isinstance(settings, dict) else None
+    state = "unreadable" if problem else "connected" if _ours(current) else "off"
+    result = {"state": state, "error": problem}
+    if state == "connected":
+        saved = N._read(STATUSLINE_STATE)
+        python = saved.get("python")
+        if isinstance(python, str) and not Path(python).is_file():
+            result.update(state="broken", error="Claude's status line points to a Python that no longer exists. Reconnect to fix it.")
+        else:
+            try: _write_script()   # keep our own script current after an app update
+            except OSError as error:
+                sys.stderr.write("[accounts] couldn't refresh the Claude status-line script: " + type(error).__name__ + "\n")
+        try:
+            capture = json.loads((N.support_dir() / "claude-quota-snapshot.json").read_text(encoding="utf-8"))
+            reading = claude_snapshot(capture.get("rate_limits"), capture.get("observed_at"))
+            if reading:
+                result["reading"] = {"observed_at": reading["observed_at"],
+                                     "limits": sum(w["used_percent"] is not None for w in reading["windows"])}
+        except FileNotFoundError: pass
+        except (OSError, ValueError, AttributeError, TypeError) as error:
+            sys.stderr.write("[accounts] couldn't read the Claude status-line reading: " + type(error).__name__ + "\n")
+    if detail:
+        result.update(settings_path=str(_claude_settings()), signature=_signature(raw),
+                      folder_exists=_claude_settings().parent.is_dir())
+        previous = N._read(STATUSLINE_STATE).get("previous") if state in ("connected", "broken") else current
+        command = previous.get("command") if isinstance(previous, dict) else None
+        result["previous_command"] = command if isinstance(command, str) and command.strip() else None
+        try:
+            # Windows short names exist only for folders that exist, so make the app's own first.
+            N.support_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+            result["command"] = _statusline_command(_statusline_python(), N.support_dir() / STATUSLINE_SCRIPT)
+        except (OSError, ValueError) as error:
+            result.update(command=None, error=result["error"] or str(error))
+    return result
+
+
+def _settings_write(settings, raw):
+    path = _claude_settings()
+    target = path.resolve() if path.is_symlink() else path   # keep a dotfiles symlink in place
+    text = raw.decode("utf-8-sig") if raw is not None else ""
+    line = next((l for l in text.splitlines()[1:] if l.strip()), "")
+    indent = line[:len(line) - len(line.lstrip())] or "  "
+    body = json.dumps(settings, indent=indent, ensure_ascii=False)
+    if raw is None or text.endswith("\n"): body += "\n"
+    temporary = target.parent / ("." + target.name + "." + os.urandom(8).hex() + ".tmp")
+    try:
+        with open(temporary, "x", encoding="utf-8", newline="") as file:
+            try: os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))
+            except FileNotFoundError:
+                if os.name != "nt": os.chmod(temporary, 0o600)
+            file.write(body)
+        os.replace(str(temporary), str(target))
+    finally:
+        try: temporary.unlink()
+        except FileNotFoundError: pass
+
+
+def change_statusline(action, signature, confirmed):
+    """Connect or disconnect AgentTelemetry's Claude status line; the user confirmed it."""
+    if confirmed is not True:
+        raise ValueError("Changing Claude's status line needs your confirmation.")
+    if action not in ("connect", "disconnect"):
+        raise ValueError("Unknown status-line action.")
+    with _lock:
+        raw, settings, problem = _settings_read()
+        if problem: raise ValueError(problem)
+        if not isinstance(signature, str) or signature != _signature(raw):
+            raise ValueError("Claude's settings changed since you opened this. Nothing was changed; try again.")
+        current = settings.get("statusLine")
+        if action == "connect":
+            if not _claude_settings().parent.is_dir():
+                raise ValueError("Claude Code's settings folder wasn't found. Open Claude Code once, then try again.")
+            saved = N._read(STATUSLINE_STATE)
+            previous = saved.get("previous") if _ours(current) else current
+            python = _statusline_python()
+            script = _write_script()
+            command = _statusline_command(python, script)
+            N._write(STATUSLINE_STATE, {"previous": previous, "python": str(python), "command": command})
+            updated = dict(previous) if isinstance(previous, dict) else {}
+            updated.update(type="command", command=command)
+            settings["statusLine"] = updated
+        else:
+            if not _ours(current):
+                raise ValueError("Claude's status line isn't AgentTelemetry's any more, so it was left as it is.")
+            previous = N._read(STATUSLINE_STATE).get("previous")
+            if previous is None: settings.pop("statusLine", None)
+            else: settings["statusLine"] = previous
+        try:
+            _settings_write(settings, raw)
+        except OSError as error:
+            raise ValueError("Couldn't save Claude's settings (" + (error.strerror or type(error).__name__) + "). Nothing was changed.") from error
+        if action == "disconnect":
+            for name in (STATUSLINE_STATE, STATUSLINE_SCRIPT, "claude-quota-snapshot.json"):
+                try: (N.support_dir() / name).unlink()
+                except FileNotFoundError: pass
+    return statusline_status(detail=True)
 
 
 if __name__ == "__main__":

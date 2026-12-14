@@ -35,6 +35,15 @@ The GitHub star request: free app only, an inline card on the third day of use, 
 - "Star on GitHub" is a plain `target="_blank"` link: the Mac web view opens it in the browser.
   The hosted Pro dashboard's bridge refuses the POST, so it never shows there either.
 
+Connect Claude's status line (Cost → limits card) is the one place AgentTelemetry edits
+another tool's settings. `GET /api/claude-statusline` (loopback only) gives the settings path,
+the current and planned commands and a hash of the file; `POST /api/claude-statusline
+{"action": "connect"|"disconnect", "signature", "confirmed": true}` is loopback, `_csrf_ok()`
+and refuses a file that changed since that GET. `/api/accounts` adds `claude_statusline:
+{state, error}` (no paths or commands) only for this machine. The hosted Pro bridge answers
+`/api/accounts` with no entries, so the card and its button never show there. Details:
+[docs/account-limits.md](../account-limits.md#connect-claudes-status-line-one-click).
+
 ## Tabs, the URL, the controls and extensions
 
 Eight tabs in the sidebar: Overview · Cost · Models · Tools · Projects · Sessions ·

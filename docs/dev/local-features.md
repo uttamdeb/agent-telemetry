@@ -56,14 +56,20 @@ missing the private metadata marker reparse transactionally; archives stay uncha
 and a failed backfill retries. Peers 52–56 remain readable. Do not rebuild. Live
 account results are memory-only. Optional `accounts.py --capture-claude` stores only
 Claude's documented five_hour/seven_day status-line fields in AgentTelemetryNative,
-outside the ledger; missing fields replace older captures. Never edit a user's status
-line automatically. See docs/account-limits.md for verified sources and limitations.
+outside the ledger; missing fields replace older captures. Claude's settings change only
+through the confirmed **Connect Claude's status line** / **Disconnect** (`accounts.change_statusline`,
+loopback-only `/api/claude-statusline`, signature-checked); never edit them any other way.
+The script it installs is `STATUSLINE_SOURCE` in accounts.py, rewritten on app updates;
+tests/test_claude_statusline.py runs it through /bin/sh, and on Windows CI through Git Bash
+and PowerShell. See docs/account-limits.md for verified sources and limitations.
 Each window carries `forecast` ({since, runs_out_at}, or None) from `accounts.forecast()`,
 computed per request in `_present()` from the reading alone: no history is stored and the
 ledger is unchanged. The dashboard renders it in `quotaForecastHTML()`; see
 docs/account-limits.md → Run-out forecast for the rule and when it stays quiet.
 Use tests/preview_accounts.py for web checks with mock data only (its Codex 5-hour window
-and Claude week run out before their resets; the others last).
+and Claude week run out before their resets; the others last). Its Claude settings file is
+in the temporary folder, so Connect/Disconnect can be tried safely; `--no-claude-limits`
+starts before any Claude reading.
 
 `native_activity.py` projects at most three newest local sessions active in the
 last 15 minutes for `GET /api/native-activity`. It reads only retained aggregates
