@@ -111,6 +111,17 @@ class StatusLineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "isn't AgentTelemetry's"): self.change("disconnect")
         self.assertEqual(self.read(), {"statusLine": theirs})
 
+    def test_status_says_whether_the_last_reading_had_limits(self):
+        self.write({})
+        self.change("connect")
+        self.assertNotIn("reading", A.statusline_status())
+        A.capture_claude({"session_id": "api-key session"})
+        self.assertEqual(A.statusline_status()["reading"]["limits"], 0)
+        A.capture_claude(PAYLOAD)
+        self.assertEqual(A.statusline_status()["reading"]["limits"], 2)
+        (self.app / "claude-quota-snapshot.json").write_text("[broken", encoding="utf-8")
+        self.assertNotIn("reading", A.statusline_status())
+
     def test_a_python_that_is_gone_asks_for_a_reconnect(self):
         self.write({})
         self.change("connect")
@@ -158,9 +169,9 @@ class StatusLineTests(unittest.TestCase):
         claude = next(e for e in A.build_accounts([], "local")["entries"] if e["source"] == "claude")
         self.assertEqual(claude["snapshots"][0]["origin"], "Claude status-line capture")
         self.assertEqual([w["remaining_percent"] for w in claude["snapshots"][0]["windows"]], [25, 88.5])
-        # Before Claude's first reply there are no limits: the reading says so.
+        # Before Claude's first reply, or with an API key, there are no limits: a blank line.
         done = self.run_script({"session_id": "x"})
-        self.assertEqual(done.stdout.decode().strip(), "Claude limits: none reported yet")
+        self.assertEqual((done.returncode, done.stdout), (0, b""))
         self.assertEqual(json.loads((self.app / "claude-quota-snapshot.json").read_text())["rate_limits"], {})
         # Bad values are dropped, never stored as numbers.
         self.run_script({"rate_limits": {"five_hour": {"used_percentage": "75", "resets_at": True}}})

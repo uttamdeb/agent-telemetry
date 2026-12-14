@@ -463,8 +463,11 @@ def main():
         used = ((rate or {}).get(key) or {}).get("used_percentage")
         if used is not None:
             parts.append(label + ": " + format(round(100 - used, 1), "g") + "% left")
-    sys.stdout.buffer.write((" · ".join(parts) or "Claude limits: none reported yet").encode("utf-8") + b"\n")
-    sys.stdout.flush()
+    # Nothing to show (before the first reply, or a sign-in without plan limits): stay
+    # blank, as Claude Code was without a status line.
+    if parts:
+        sys.stdout.buffer.write(" · ".join(parts).encode("utf-8") + b"\n")
+        sys.stdout.flush()
     return 0
 
 
@@ -587,6 +590,15 @@ def statusline_status(detail=False):
             try: _write_script()   # keep our own script current after an app update
             except OSError as error:
                 sys.stderr.write("[accounts] couldn't refresh the Claude status-line script: " + type(error).__name__ + "\n")
+        try:
+            capture = json.loads((N.support_dir() / "claude-quota-snapshot.json").read_text(encoding="utf-8"))
+            reading = claude_snapshot(capture.get("rate_limits"), capture.get("observed_at"))
+            if reading:
+                result["reading"] = {"observed_at": reading["observed_at"],
+                                     "limits": sum(w["used_percent"] is not None for w in reading["windows"])}
+        except FileNotFoundError: pass
+        except (OSError, ValueError, AttributeError, TypeError) as error:
+            sys.stderr.write("[accounts] couldn't read the Claude status-line reading: " + type(error).__name__ + "\n")
     if detail:
         result.update(settings_path=str(_claude_settings()), signature=_signature(raw),
                       folder_exists=_claude_settings().parent.is_dir())

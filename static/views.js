@@ -458,13 +458,15 @@ function quotaForecastHTML(f,now=Date.now()/1000){
 function accountEntryHTML(e){
   const id=e.identity;
   const stale=e.identity_stale||accountFetchError||(e.observed_at&&Date.now()/1000-e.observed_at>300);
-  const authNames={chatgpt:"ChatGPT subscription",apiKey:"API key","claude.ai":"Claude subscription"};
+  const authNames={chatgpt:"ChatGPT subscription",apiKey:"API key",api_key:"API key","claude.ai":"Claude subscription"};
   const details=id?[authNames[id.auth]||id.auth,id.plan&&id.plan[0].toUpperCase()+id.plan.slice(1),id.email,
     id.provider&&id.provider!=="firstParty"?id.provider:null,id.organization_id?`Org ${id.organization_id}`:null].filter(Boolean):[];
   const snapshots=(e.snapshots||[]).map(s=>({...s,windows:(s.windows||[]).filter(w=>Number.isFinite(w.remaining_percent))})).filter(s=>s.windows.length);
   const unbound=snapshots.some(s=>s.origin!=="Codex account API");
   const line=e.source==="claude"?claudeStatusLine():null, connected=line&&(line.state==="connected"||line.state==="broken");
+  const reading=connected&&line.reading&&Number.isFinite(line.reading.observed_at)&&line.reading.limits===0?line.reading:null;
   const empty=e.source==="codex"?(id&&id.auth!=="chatgpt"?"Subscription limits unavailable for this sign-in.":"Refresh to check your remaining limits.")
+    :reading?`Status line connected. Claude Code's last update (${new Date(reading.observed_at*1000).toLocaleString()}) reported no plan limits: API-key sign-ins have none, and Pro, Max and Ultra sessions report them after their first reply.`
     :connected?"Status line connected. Limits appear after Claude Code's next reply in a terminal.":"Connect Claude's status line to show remaining limits.";
   return `<section class="quota-account"><div class="quota-line"><h4>${toolLabel(e.source)}${e.profile_label?` · ${esc(e.profile_label)}`:""}</h4>
     ${e.can_refresh===false?'':`<button class="btn" data-account-refresh="${esc(e.source)}" ${accountBusy?'disabled':''}>Refresh account${e.source==="codex"?' & limits':''}</button>`}</div>

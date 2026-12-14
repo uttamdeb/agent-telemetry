@@ -224,6 +224,9 @@ assert.match(claudeCard({state:'off'}),/data-statusline="connect"[^>]*>Connect C
 assert.doesNotMatch(claudeCard({state:'off'}),/How to show Claude limits|data-statusline="disconnect"/);
 assert.match(claudeCard({state:'connected'}),/Status line connected\. Limits appear after Claude Code's next reply/);
 assert.match(claudeCard({state:'connected'}),/data-statusline="disconnect"/);
+assert.match(claudeCard({state:'connected',reading:{observed_at:1797234000,limits:0}}),/reported no plan limits: API-key sign-ins have none/);
+assert.doesNotMatch(claudeCard({state:'connected',reading:{observed_at:1797234000,limits:2}}),/no plan limits/);
+assert.doesNotMatch(claudeCard({state:'off',reading:{observed_at:1797234000,limits:0}}),/no plan limits/);
 assert.doesNotMatch(claudeCard({state:'connected'}),/data-statusline="connect"/);
 assert.match(claudeCard({state:'broken',error:'<img src=x> gone'}),/warnbar">&lt;img src=x&gt; gone[\s\S]*data-statusline="connect"[^>]*>Reconnect</);
 assert.match(claudeCard({state:'unreadable',error:"isn't valid <b>JSON</b>"}),/isn't valid &lt;b&gt;JSON/);

@@ -134,7 +134,8 @@ shows the settings file, the status line you already have and the exact
   PATH so upgrades don't break it). App updates rewrite the script, so it never
   depends on where AgentTelemetry is installed. It saves the two windows, then
   runs your previous status line with the same input and prints its output and
-  exit code, or prints the remaining limits if you had none.
+  exit code, or prints the remaining limits if you had none (nothing at all while
+  there are none, so the status line stays blank as before).
 - **Your previous status line** keeps its `padding`, `refreshInterval` and other
   fields and runs through a POSIX shell (`$SHELL` when it is bash/zsh/sh/dash/ksh,
   else `/bin/sh`), or on Windows through Git Bash when installed and PowerShell
@@ -147,7 +148,10 @@ shows the settings file, the status line you already have and the exact
   and the saved readings. If someone else replaced the status line since, it is
   left alone and the card says so.
 - **States:** connected, not connected, *broken* (the recorded Python is gone;
-  **Reconnect** keeps your previous status line) and unreadable settings.
+  **Reconnect** keeps your previous status line) and unreadable settings. When the
+  last reading held no limits, the card says so with its time: an API-key sign-in
+  never gets them (checked 2026-12-14: Claude Code 2.1.346 with an API key ran the
+  status line after its reply and passed no `rate_limits`).
 
 Claude Code documents status lines for its terminal CLI; JetBrains runs that CLI.
 The VS Code chat panel is not documented to run them, so limits may not update from
