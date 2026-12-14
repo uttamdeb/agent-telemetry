@@ -166,6 +166,21 @@ class AccountTests(unittest.TestCase):
         self.assertIsNone(A._present(s, AT - 1)["windows"][0]["forecast"])  # a reading from the future
         json.dumps(live, allow_nan=False)  # the payload never carries inf or NaN
 
+    def test_claude_status_line_windows_get_the_same_forecast(self):
+        # Claude's captured 5-hour and weekly windows: 75% used 3 h into the 5 h, 20% 2 days into the week.
+        s = A.claude_snapshot({"five_hour": {"used_percentage": 75, "resets_at": AT + 2 * 3600},
+                               "seven_day": {"used_percentage": 20, "resets_at": AT + 5 * 86400}}, AT)
+        five, week = A._present(s, AT + 30)["windows"]
+        self.assertEqual(five["forecast"], {"since": AT - 3 * 3600, "runs_out_at": AT + 3600})
+        self.assertEqual(week["forecast"], {"since": AT - 2 * 86400, "runs_out_at": None})
+        # Through the account card: the capture file, read back with its forecast.
+        with tempfile.TemporaryDirectory() as root, patch.object(A.N, "support_dir", return_value=Path(root)), \
+                patch.object(A.time, "time", return_value=AT):
+            A.capture_claude({"rate_limits": {"five_hour": {"used_percentage": 75, "resets_at": AT + 2 * 3600}}})
+            claude = next(e for e in A.build_accounts([], "local", now=AT + 30)["entries"] if e["source"] == "claude")
+        self.assertEqual(claude["snapshots"][0]["origin"], "Claude status-line capture")
+        self.assertEqual(claude["snapshots"][0]["windows"][0]["forecast"]["runs_out_at"], AT + 3600)
+
     def test_profiles_buckets_devices_not_summed_or_attributed_to_creator(self):
         a = self.aggregate(); b = copy.deepcopy(a)
         b["path"] = str(self.root / "other" / "sessions" / "b.jsonl")

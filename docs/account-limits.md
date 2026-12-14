@@ -82,7 +82,9 @@ nothing is stored and the ledger doesn't change.
 - **Window start** = reset time minus the window's length. Codex logs confirm it: a
   5-hour window read 0% used at 11:49:39 UTC with its reset at 16:49:31, and the
   reset stayed put while use climbed to 10% four minutes later. The weekly window
-  works the same way.
+  works the same way. Claude's status-line capture gets the same forecast from its
+  documented `five_hour` and `seven_day` windows; Claude's logs hold no percentages,
+  so this rule is assumed for Claude, not observed in its data.
 - **Pace** = the share used at the reading ÷ the time from the window start to the
   reading. The forecast continues that pace: run-out = start + elapsed × 100 ÷ used.
   Later than the reset, or nothing used yet, means it lasts until the reset.
