@@ -21,6 +21,20 @@ checkout, and only licensed projects are asked about). Its one write is loopback
 `_csrf_ok()`: `POST /api/replay/save`, which the native apps use because their web views
 can't download a blob. See [docs/replay.md](../replay.md).
 
+The GitHub star request: free app only, an inline card on the third day of use, asked once.
+`dashboard.star_prompt()` sits behind loopback, `_csrf_ok()`
+`POST /api/star-prompt {"action": "seen"|"done"}`; health, data and peer exports never carry it.
+- "seen" adds today's date (at most three) to `star-prompt.json` in the native support folder,
+  and answers `show: true` from the third date until "done". Either button sends "done".
+- `STAR_PROMPT` is False at import and only `main()` sets it, so every free launcher (the
+  script, the pip CLI, the Mac app, the Windows tray, the editor's backend) asks and Pro, which
+  imports the module without `main()`, never does. A state it can't save means not asking.
+- The page asks once a day (`checkStarPrompt` after each successful load). The card is
+  `#starPrompt` at the top of `#views`, outside every view so the empty-period markup swap
+  can't drop it, and shown only on Overview (`syncStarPrompt`, called from `setView`).
+- "Star on GitHub" is a plain `target="_blank"` link: the Mac web view opens it in the browser.
+  The hosted Pro dashboard's bridge refuses the POST, so it never shows there either.
+
 ## Tabs, the URL, the controls and extensions
 
 Eight tabs in the sidebar: Overview · Cost · Models · Tools · Projects · Sessions ·

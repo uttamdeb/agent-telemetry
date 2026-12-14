@@ -3752,6 +3752,42 @@ def _zero():
             "active": 0.0, "ws": 0}
 
 
+# The free app asks for a GitHub star once: on the third day its dashboard is opened
+# on this machine, and never again after either button. Only the free app's own
+# launch (main) turns it on; Pro imports this module, never calls main, and never
+# asks. The few dates it needs sit beside the other private native files, never in
+# the ledger, health, or a peer export.
+STAR_PROMPT = False
+STAR_PROMPT_DAYS = 3
+STAR_PROMPT_FILE = "star-prompt.json"
+
+
+def star_prompt(action, today=None):
+    """POST /api/star-prompt. "seen" counts today and says whether to ask; "done" stops asking for good."""
+    if action not in ("seen", "done"):
+        raise ValueError("Invalid star prompt action.")
+    if not STAR_PROMPT:
+        return {"show": False}
+    state = N._read(STAR_PROMPT_FILE)
+    days = [d for d in state.get("days", []) if isinstance(d, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)]
+    days = sorted(set(days))[:STAR_PROMPT_DAYS]
+    done = state.get("done") is True
+    day = (today or _dt.date.today()).isoformat()
+    try:
+        if action == "done":
+            if not done:
+                N._write(STAR_PROMPT_FILE, {"days": days, "done": True})
+            return {"show": False}
+        if not done and day not in days and len(days) < STAR_PROMPT_DAYS:
+            days.append(day)
+            N._write(STAR_PROMPT_FILE, {"days": days, "done": False})
+    except OSError as error:
+        # A request that couldn't be remembered as answered would come back, so don't ask at all.
+        sys.stderr.write(f"[star prompt] couldn't save its state: {type(error).__name__}\n")
+        return {"show": False}
+    return {"show": not done and len(days) >= STAR_PROMPT_DAYS}
+
+
 # ---------------------------------------------------------------------------
 # HTTP server
 # ---------------------------------------------------------------------------
@@ -4059,7 +4095,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 self._send(500, json.dumps({"error": "Couldn't save the file: " + (e.strerror or type(e).__name__)}))
             return
-        if route in ("/api/settings", "/api/cache", "/api/update", "/api/devices", "/api/refresh", "/api/native", "/api/shutdown", "/api/sync", "/api/session-name", "/api/accounts", "/api/backups", "/api/release-notes") or route in local_server_routes:
+        if route in ("/api/settings", "/api/cache", "/api/update", "/api/devices", "/api/refresh", "/api/native", "/api/shutdown", "/api/sync", "/api/session-name", "/api/accounts", "/api/backups", "/api/release-notes", "/api/star-prompt") or route in local_server_routes:
             if route in local_server_routes and not self._loopback_client():
                 self._discard_small_post_body()
                 self._send(403, json.dumps({"error": "local servers can be managed only on this machine"}))
@@ -4067,6 +4103,10 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/release-notes" and not self._loopback_client():
                 self._discard_small_post_body()
                 self._send(403, json.dumps({"error": "release notes are available only on this machine"}))
+                return
+            if route == "/api/star-prompt" and not self._loopback_client():
+                self._discard_small_post_body()
+                self._send(403, json.dumps({"error": "only this machine's own dashboard asks for a star"}))
                 return
             # Updating replaces this installation; like GET /api/update, only this machine may ask.
             if route == "/api/update" and not self._loopback_client():
@@ -4091,7 +4131,7 @@ class Handler(BaseHTTPRequestHandler):
                         return
                 else:
                     length = int(raw_length)
-                if length < 0 or (route in local_server_routes and length > 16384):
+                if length < 0 or ((route in local_server_routes or route == "/api/star-prompt") and length > 16384):
                     raise ValueError("invalid body length")
             except ValueError:
                 self._send(400, json.dumps({"error": "invalid request body length"}))
@@ -4184,6 +4224,10 @@ class Handler(BaseHTTPRequestHandler):
                         if result.get("download_only"):
                             _offer_from_check(result["release_notes"])
                             result["install"] = UPDATER.snapshot()
+                elif route == "/api/star-prompt":
+                    if set(body) != {"action"}:
+                        raise ValueError("Invalid star prompt request.")
+                    result = star_prompt(body["action"])
                 elif route == "/api/devices":
                     result = devices_action(body)
                     notify_refresh()
@@ -4251,6 +4295,9 @@ def background_refresher(interval, stopping=None):
 
 
 def main():
+    global STAR_PROMPT
+    # The free app's own launch: the dashboard, packages, native apps and the editor all start here.
+    STAR_PROMPT = True
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=7878)
     ap.add_argument("--host", default="127.0.0.1")
