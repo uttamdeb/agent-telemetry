@@ -606,8 +606,10 @@ def statusline_status(detail=False):
         command = previous.get("command") if isinstance(previous, dict) else None
         result["previous_command"] = command if isinstance(command, str) and command.strip() else None
         try:
+            # Windows short names exist only for folders that exist, so make the app's own first.
+            N.support_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
             result["command"] = _statusline_command(_statusline_python(), N.support_dir() / STATUSLINE_SCRIPT)
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             result.update(command=None, error=result["error"] or str(error))
     return result
 

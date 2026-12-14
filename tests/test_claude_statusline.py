@@ -198,6 +198,7 @@ class StatusLineTests(unittest.TestCase):
         try:
             command = A._statusline_command(A._statusline_python(), script)
         except ValueError:
+            if os.environ.get("GITHUB_ACTIONS"): raise   # CI's drives have short names: it must run there
             self.skipTest("this drive has no short names for paths with spaces")
         (self.app / A.STATUSLINE_STATE).write_text("{}", encoding="utf-8")
         shells = [["/bin/sh", "-c"]] if os.name != "nt" else []
@@ -205,7 +206,9 @@ class StatusLineTests(unittest.TestCase):
             git = shutil.which("git")
             bash = Path(git).parents[1] / "bin" / "bash.exe" if git else None
             if bash and bash.is_file(): shells.append([str(bash), "-c"])
+            elif os.environ.get("GITHUB_ACTIONS"): self.fail("Git Bash wasn't found on the Windows runner")
             shells.append(["powershell.exe", "-NoProfile", "-Command"])
+            self.assertNotIn(" ", command)
         for shell in shells:
             with self.subTest(shell=shell[0]):
                 done = subprocess.run(shell + [command], input=json.dumps(PAYLOAD).encode(), stdout=subprocess.PIPE,
