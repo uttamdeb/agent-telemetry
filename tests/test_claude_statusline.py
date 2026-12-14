@@ -2,9 +2,9 @@
 import http.client
 import json
 import os
+import runpy
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -203,10 +203,10 @@ class StatusLineTests(unittest.TestCase):
         (self.app / A.STATUSLINE_STATE).write_text("{}", encoding="utf-8")
         shells = [["/bin/sh", "-c"]] if os.name != "nt" else []
         if os.name == "nt":
-            git = shutil.which("git")
-            bash = Path(git).parents[1] / "bin" / "bash.exe" if git else None
-            if bash and bash.is_file(): shells.append([str(bash), "-c"])
-            elif os.environ.get("GITHUB_ACTIONS"): self.fail("Git Bash wasn't found on the Windows runner")
+            # The script's own lookup, the one it uses for a previous status line.
+            chosen = runpy.run_path(str(script), run_name="statusline_under_test")["shell"]("echo")[0]
+            if chosen.lower().endswith("bash.exe"): shells.append([chosen, "-c"])
+            elif os.environ.get("GITHUB_ACTIONS"): self.fail("Git Bash wasn't found on the Windows runner: " + chosen)
             shells.append(["powershell.exe", "-NoProfile", "-Command"])
             self.assertNotIn(" ", command)
         for shell in shells:

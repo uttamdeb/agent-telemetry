@@ -431,9 +431,15 @@ def shell(command):
         usable = os.path.basename(login) in ("bash", "zsh", "sh", "dash", "ksh") and os.access(login, os.X_OK)
         return [login if usable else "/bin/sh", "-c", command]
     bash = os.environ.get("CLAUDE_CODE_GIT_BASH_PATH") or ""
-    if not os.path.isfile(bash):
-        git = shutil.which("git") or ""
-        bash = os.path.join(os.path.dirname(os.path.dirname(git)), "bin", "bash.exe") if git else ""
+    git = shutil.which("git")
+    if not os.path.isfile(bash) and git:
+        # Git for Windows puts git.exe in bin, cmd or mingw64\bin; bash.exe is in its bin.
+        folder = os.path.dirname(os.path.abspath(git))
+        for root in (folder, os.path.dirname(folder), os.path.dirname(os.path.dirname(folder))):
+            candidate = os.path.join(root, "bash.exe") if root == folder else os.path.join(root, "bin", "bash.exe")
+            if os.path.isfile(candidate):
+                bash = candidate
+                break
     if os.path.isfile(bash):
         return [bash, "-c", command]
     return ["powershell.exe", "-NoProfile", "-Command", command]
