@@ -208,7 +208,7 @@ class StatusLineTests(unittest.TestCase):
             if chosen.lower().endswith("bash.exe"): shells.append([chosen, "-c"])
             elif os.environ.get("GITHUB_ACTIONS"): self.fail("Git Bash wasn't found on the Windows runner: " + chosen)
             shells.append(["powershell.exe", "-NoProfile", "-Command"])
-            self.assertNotIn(" ", command)
+            self.assertEqual(len(command.split(" ")), 2, command)  # two unquoted paths, no spaces inside
         for shell in shells:
             with self.subTest(shell=shell[0]):
                 done = subprocess.run(shell + [command], input=json.dumps(PAYLOAD).encode(), stdout=subprocess.PIPE,
