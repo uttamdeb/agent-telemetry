@@ -165,6 +165,9 @@
     </header>
 
     <main id="views">
+      <!-- The free app's one GitHub star request, shown above Overview only (views.js syncStarPrompt).
+           Outside the view so the empty-period swap of a view's markup can't drop it. -->
+      <div class="card star-card" id="starPrompt" role="region" aria-label="Star AgentTelemetry on GitHub" hidden></div>
 
       <!-- ================= OVERVIEW ================= -->
       <section class="view on" id="v-overview">
