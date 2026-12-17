@@ -15,7 +15,7 @@ struct DashboardWebView: NSViewRepresentable {
         return components.url ?? url
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(origin: url, onNavigate: onNavigate) }
+    func makeCoordinator() -> Coordinator { Coordinator(origin: url, page: pageURL, onNavigate: onNavigate) }
 
     /// The window paints a translucent material (DashboardWindow's GlassBackground); the page lets it show through
     /// unless the person asked macOS to reduce transparency or increase contrast, when it keeps its solid look.
@@ -79,15 +79,19 @@ struct DashboardWebView: NSViewRepresentable {
 
         private let host: String
         private let port: Int
+        private let page: URL
         private let onNavigate: ((URL) -> Void)?
+        /// When the page was last loaded again after WebKit ended its process.
+        private var reloadedAt: Date?
         private var observation: NSKeyValueObservation?
         private weak var window: NSWindow?
         /// The page's last theme mode; kept until the web view is in a window.
         private var mode: String?
 
-        init(origin: URL, onNavigate: ((URL) -> Void)?) {
+        init(origin: URL, page: URL, onNavigate: ((URL) -> Void)?) {
             host = origin.host ?? "127.0.0.1"
             port = origin.port ?? 80
+            self.page = page
             self.onNavigate = onNavigate
         }
 
@@ -139,6 +143,23 @@ struct DashboardWebView: NSViewRepresentable {
             decisionHandler(.cancel)
         }
 
+        /// WebKit ended the page's process: macOS reclaimed its memory, or the page crashed. The window would stay
+        /// blank until the app was reopened, so load the page again where it was, as the Windows app does. A page
+        /// that stops again soon after that reload gets a short note with a Reload link instead of a reload loop.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            var target = page
+            if let current = webView.url, current.scheme == "http", current.host == host, (current.port ?? 80) == port {
+                target = current
+            }
+            let now = Date()
+            guard PageRecovery.shouldReload(lastReload: reloadedAt, now: now) else {
+                webView.loadHTMLString(PageRecovery.stoppedPage(reload: target), baseURL: page)
+                return
+            }
+            reloadedAt = now
+            webView.load(URLRequest(url: target))
+        }
+
         func webView(_ webView: WKWebView,
                      runJavaScriptAlertPanelWithMessage message: String,
                      initiatedByFrame frame: WKFrameInfo,
@@ -157,6 +178,34 @@ struct DashboardWebView: NSViewRepresentable {
                 completion(alert.runModal())
             }
         }
+    }
+}
+
+/// When the dashboard page comes back by itself after WebKit ended its process. Like the Windows app's
+/// `process_failure_action`, a page that stops again within 30 seconds of the last reload is not reloaded again.
+enum PageRecovery {
+    static let window: TimeInterval = 30
+
+    static func shouldReload(lastReload: Date?, now: Date = Date()) -> Bool {
+        guard let lastReload else { return true }
+        return now.timeIntervalSince(lastReload) >= window
+    }
+
+    /// The note shown instead: the page's own address is the only link, so the navigation policy allows it.
+    static func stoppedPage(reload: URL) -> String {
+        let href = reload.absoluteString
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+        return """
+        <!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+        <title>AgentTelemetry</title>
+        <style>body{font:14px -apple-system,system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;
+        text-align:center}main{max-width:26rem;padding:24px}h1{font-size:17px;margin:0 0 8px}p{margin:0 0 16px;opacity:.8}</style>
+        </head><body><main><h1>The dashboard stopped</h1>
+        <p>The page stopped again right after it was reloaded. Your data is safe.</p>
+        <p><a href="\(href)">Reload the dashboard</a></p></main></body></html>
+        """
     }
 }
 

@@ -543,6 +543,33 @@ struct MacNativeRegression {
         precondition(web.url == previousURL, "A shared interval update reloaded the dashboard")
         precondition(latestURL == web.url, "Navigation was not saved for owned restart")
         print("PASS view updates retain the WebView URL, range, model, device and tab; navigation saved")
+
+        let start = Date()
+        precondition(PageRecovery.shouldReload(lastReload: nil, now: start)
+            && !PageRecovery.shouldReload(lastReload: start.addingTimeInterval(-10), now: start)
+            && PageRecovery.shouldReload(lastReload: start.addingTimeInterval(-31), now: start),
+            "Page recovery reloads too often or not at all")
+        precondition(PageRecovery.stoppedPage(reload: URL(string: "http://127.0.0.1:7878/?a=1&b=2")!)
+            .contains("href=\"http://127.0.0.1:7878/?a=1&amp;b=2\""), "The note's Reload link is not escaped")
+        // WebKit ending the page's process: the page comes back where it was, filters and tab included.
+        web.navigationDelegate!.webViewWebContentProcessDidTerminate!(web)
+        let reloadDeadline = Date().addingTimeInterval(5)
+        repeat {
+            precondition(Date() < reloadDeadline, "The page did not come back after its process ended")
+            try await Task.sleep(nanoseconds: 50_000_000)
+        } while web.isLoading || web.url != previousURL
+        // Ending again right after that reload: a note with a Reload link, not a reload loop.
+        web.navigationDelegate!.webViewWebContentProcessDidTerminate!(web)
+        let noteDeadline = Date().addingTimeInterval(5)
+        var note = ""
+        repeat {
+            precondition(Date() < noteDeadline, "No note after the page stopped again")
+            try await Task.sleep(nanoseconds: 50_000_000)
+            if !web.isLoading { note = (try? await web.evaluateJavaScript("document.body.innerText") as? String) ?? "" }
+        } while !note.contains("The dashboard stopped")
+        let link = try await web.evaluateJavaScript("document.querySelector('a').href") as? String
+        precondition(link == previousURL?.absoluteString, "The note's Reload link does not return to the page")
+        print("PASS a page whose process ended comes back where it was; stopping again right after shows a note")
         window.close()
     }
 }
