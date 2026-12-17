@@ -80,6 +80,10 @@ no third-party GUI dependency. Linux stays on the existing browser workflow.
   immediate reread. Check lifecycle/cancellation **after** every readiness await.
 - Keep last successful figures but mark failures stale and retry. Preserve the WebView's
   current query/hash across polling changes and app-owned backend restarts.
+- When the web page's process ends (memory reclaimed, or a crash), both clients load the page
+  again where it was. If it stops again within 30 seconds of that reload, they stop retrying:
+  Windows opens the browser (`process_failure_action`), macOS shows a short note with a
+  Reload link (`PageRecovery`). Never loop reloads.
 - Windows visual changes require `python tests/run_windows_native.py --screenshots
   windows-ui-fixtures` on Windows and inspection of its mock-data render artifacts.
   An accepted Shell notification icon or successful HWND creation does not prove a
