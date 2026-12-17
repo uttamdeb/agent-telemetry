@@ -255,9 +255,9 @@ PRICING = {
     # for GPT-5.6 and GPT-6 only — older rows keep 0, which _cost() bills at the
     # plain input rate). Long-context (>272K input) rates are per request and not
     # modeled; see AGENTS.md "What the logs cannot show".
-    # Sol's $4/$20 is a promo "at least through November 21, 2026" — if it reverts,
-    # move this tuple into PRICE_HISTORY and restore $5/$30 here.
-    "GPT-5.6 Sol": (4, 20, 5.00, 0, 0.40),
+    # Sol's $4/$20 promo ran "until November 30, 2026"; the pricing page lists $5/$30 again
+    # (cached $0.50, 30-minute write $6.25, verified 2026-12-09). The promo is in PRICE_HISTORY.
+    "GPT-5.6 Sol": (5, 30, 6.25, 0, 0.50),
     "GPT-5.6 Terra": (2, 12, 2.50, 0, 0.20),
     "GPT-5.6 Luna": (0.20, 1.20, 0.25, 0, 0.02),
     # GPT-6 — verified directly against developers.openai.com/api/docs/models/
@@ -270,10 +270,24 @@ PRICING = {
     # GPT-6.1 — cached input is 5% of input (GPT-6 is 10%); 30-minute cache write 1.25x
     # input. Sol verified 2026-09-30; Terra (launched 2026-10-26) verified against
     # developers.openai.com/api/docs/pricing on 2026-10-30: $1 / $5, cached $0.05,
-    # write $1.25, short context (<=272K). The page's long-context (>272K) and Fast
-    # rows are per request and still not modeled (AGENTS.md "What the logs cannot show").
+    # write $1.25, short context (<=272K). The page's long-context (>272K) rows are per
+    # request and still not modeled (AGENTS.md "What the logs cannot show"); Fast rows are
+    # in FAST_PRICING.
     "GPT-6.1 Sol": (2, 10, 2.50, 0, 0.10),
     "GPT-6.1 Terra": (1, 5, 1.25, 0, 0.05),
+    # GPT-6.2 launched 2026-11-17; verified against developers.openai.com/api/docs/pricing and
+    # the gpt-6.2-astra / gpt-6.2-sol model pages on 2026-11-18, short context (<=272K), same
+    # shape as 6.1: cached input 5% of input, 30-minute cache write 1.25x input. Astra is a cut
+    # from GPT-6 Astra ($10 / $50, which stays as it was); Sol is unchanged from 6.1 Sol. The
+    # long-context (>272K) and Ultrafast rows are not modeled; Fast is in FAST_PRICING.
+    "GPT-6.2 Astra": (8, 40, 10.00, 0, 0.40),
+    "GPT-6.2 Sol": (2, 10, 2.50, 0, 0.10),
+    # GPT-6.3 Astra: the gpt-6.3-astra model page and developers.openai.com/api/docs/pricing,
+    # verified 2026-12-12 — $8 / $40, cached $0.40, 30-minute cache write $10, short context
+    # (<=272K), the same rates as 6.2 Astra. The >272K rows ($16 / $60) are per request and not
+    # modeled; Fast is in FAST_PRICING (it has no Ultrafast mode). GPT-6.3 Sol is not published
+    # yet (its model page is a 404 and the pricing page has no row), so it stays unpriced.
+    "GPT-6.3 Astra": (8, 40, 10.00, 0, 0.40),
     # OpenAI GPT-5.4 / 5.5 — verified from OpenAI API pricing docs (2026-07).
     # NOTE: GPT-5.5 has a >272K-input surcharge (2x in / 1.5x out for the session)
     # not modeled here, so heavy-context Codex sessions may cost somewhat more.
@@ -296,6 +310,12 @@ PRICING = {
     # models-and-pricing (2026-09-27): the per-token rate Copilot bills past a plan's
     # included allowance. No cache-write column is listed.
     "MAI-Code-1.1-Flash": (0.20, 1.20, 0, 0, 0.02),
+    # MAI Code 2 and 2 Flash (GA, same page, verified 2026-11-18) are at a promotional rate
+    # "until May 17, 2027": from that day Code 2 is $1.00 / $5.00 / $0.05 cached and Code 2
+    # Flash $0.10 / $0.50 / $0.01. On 2027-05-17 move both tuples into PRICE_HISTORY dated
+    # 2027-05-16 and put the new rates here — never before.
+    "MAI Code 2": (0.50, 2.50, 0, 0, 0.025),
+    "MAI Code 2 Flash": (0.05, 0.25, 0, 0, 0.005),
     # OpenAI legacy (estimates)
     "GPT-4.1": (2, 8, 0, 0, 0.5),
     "GPT-4.1 Mini": (0.40, 1.6, 0, 0, 0.10),
@@ -308,22 +328,22 @@ PRICING = {
     # prompts over 200K on Pro (2x input, 1.2-1.5x output), audio input (about 2x), and
     # the Live / TTS / image / embedding / Veo models, which bill audio, image and video
     # tokens at rates one tuple cannot express and no coding agent logs.
-    # Gemini 4 Argon — generally available as gemini-4-argon; verified against
-    # ai.google.dev/gemini-api/docs/pricing (2026-10-30): $2 input / $10 output /
-    # $0.10 cached "through November 30, 2026", then $4 / $20 / $0.20 "starting
-    # December 1, 2026". Never pre-encode a future price: ON OR AFTER 2026-12-01 move
-    # this tuple into PRICE_HISTORY as [("2026-11-30", ...)] and put (4, 20, 0, 0, 0.20)
-    # here. Implicit caching only; cache storage is not modeled.
-    "Gemini 4 Argon": (2.00, 10.00, 0, 0, 0.10),
-    # Gemini 4 Carbon — gemini-4-carbon; verified against aistudio.google.com/docs/pricing
-    # (2026-11-12): the same rate card as Argon, $2 / $10 / $0.10 cached "through November
-    # 30, 2026", then $4 / $20 / $0.20 "starting December 1, 2026". Move it on that date
-    # exactly as Argon above, never before. Implicit caching only.
-    "Gemini 4 Carbon": (2.00, 10.00, 0, 0, 0.10),
+    # Gemini 4 Argon — gemini-4-argon. $2 / $10 / $0.10 cached through 2026-11-30 (now in
+    # PRICE_HISTORY), then $4 / $20 / $0.20, the Standard rate aistudio.google.com/docs/pricing
+    # lists on 2026-12-08. Google deprecates Argon on 2026-12-15 and routes its requests to
+    # Carbon, at the same rate. Implicit caching only; cache storage is not modeled.
+    "Gemini 4 Argon": (4.00, 20.00, 0, 0, 0.20),
+    # Gemini 4 Carbon — gemini-4-carbon; Argon's rate card and the same 2026-12-01 move,
+    # verified against aistudio.google.com/docs/pricing on 2026-12-08. Implicit caching only.
+    "Gemini 4 Carbon": (4.00, 20.00, 0, 0, 0.20),
     # Gemini 4 Hydrogen — gemini-4-hydrogen; verified against aistudio.google.com/docs/pricing
     # (2026-11-13): $1.50 / $7.50 / $0.075 cached, one rate (no prompt-size tier, no dated
     # change). Implicit caching only.
     "Gemini 4 Hydrogen": (1.50, 7.50, 0, 0, 0.075),
+    # Gemini 4 Neon — gemini-4-neon, launched 2026-11-18; verified against
+    # aistudio.google.com/docs/pricing (2026-11-19): $3 / $15 / $0.15 cached, one rate (no
+    # prompt-size tier, no dated change, not on the free tier). Implicit caching only.
+    "Gemini 4 Neon": (3.00, 15.00, 0, 0, 0.15),
     # 3.6 to 3.8 Flash are a promo "through December 31, 2026" and double on 2027-01-01:
     # then move these tuples into PRICE_HISTORY dated 2026-12-31 and put the doubled
     # ones here ($1.50 / $7.50, cache read $0.15).
@@ -343,6 +363,25 @@ PRICING = {
     # developers.cloudflare.com/workers-ai/models/glm-5.3/.
     # API-equivalent estimate; other hosts and subscription billing can differ.
     "GLM 5.3": (1.40, 4.40, 0, 0, 0.26),
+    # Meta Muse — the Meta Model API (api.meta.ai), Standard mode, verified 2026-12-08 against
+    # dev.meta.ai/docs/pricing-rate-limits. Caching is automatic prefix caching with a cheaper
+    # cached-input rate and no write charge, so cw stays 0 (a logged write bills at input).
+    # Muse Ember 1.1 (released 2026-12-08) lists at $0.07 / $0.35 / $0.002 cached. Meta's
+    # launch promotion makes it free on the Model API through 2026-12-15; by the owner's
+    # decision it is priced at the list rate from day one anyway, as API-equivalent value
+    # (the same framing as subscription usage), so no dated move is pending.
+    "Muse Ember 1.1": (0.07, 0.35, 0, 0, 0.002),
+    # Ember 1.0 bills a whole request over 200K input tokens (cached included) at $0.30 /
+    # $1.50 / $0.012; that per-request tier is not modeled, like OpenAI's 272K one.
+    "Muse Ember 1.0": (0.10, 0.50, 0, 0, 0.004),
+    "Muse Wonder 1.0": (4.00, 20.00, 0, 0, 0.20),
+    "Muse Spark 1.3": (1.25, 4.25, 0, 0, 0.15),
+    "Muse Spark 1.2": (1.25, 4.25, 0, 0, 0.15),
+    "Muse Spark 1.1": (1.25, 4.25, 0, 0, 0.15),
+    # Contributor mode is the same model on a separate endpoint whose traffic Meta may use to
+    # improve its products; it has its own, much lower rate.
+    "Muse Spark 1.3 Contributor": (0.10, 0.20, 0, 0, 0.002),
+    "Muse Spark 1.2 Contributor": (0.10, 0.20, 0, 0, 0.002),
 }
 
 
@@ -358,27 +397,61 @@ PRICE_HISTORY = {
     "GPT-5.6 Luna": [("2026-07-29", (1, 6, 0, 0, 0.10))],
     # "Starting today", 2026-08-21: Sol -20% "for the next 3 months"
     # (community.openai.com/t/1391726).
-    "GPT-5.6 Sol": [("2026-08-20", (5, 30, 0, 0, 0.50))],
+    # ... then the promo ended after 2026-11-30 (see PRICING).
+    "GPT-5.6 Sol": [("2026-08-20", (5, 30, 0, 0, 0.50)),
+                    ("2026-11-30", (4, 20, 5.00, 0, 0.40))],
     # 2026-10-07: Sonnet 5.5 cache reads $0.20 -> $0.10; nothing else changed
     # (platform.claude.com release notes).
     "Claude Sonnet 5.5": [("2026-10-06", (2, 10, 2.5, 4, 0.20))],
+    # $2 / $10 / $0.10 cached "through November 30, 2026", then $4 / $20 / $0.20
+    # (ai.google.dev/gemini-api/docs/pricing 2026-10-30, aistudio.google.com 2026-11-12;
+    # the new rate confirmed in effect 2026-12-08).
+    "Gemini 4 Argon": [("2026-11-30", (2.00, 10.00, 0, 0, 0.10))],
+    "Gemini 4 Carbon": [("2026-11-30", (2.00, 10.00, 0, 0, 0.10))],
 }
 
 
-# Claude request options that reprice a whole response, carried as a suffix on the
-# model name so they show as their own row and price without a new record field.
+# Request options that reprice a whole response, carried as a suffix on the model name
+# so they show as their own row and price without a new record field: Claude's fast
+# mode and US-only inference, and Codex's Fast service tier.
 FAST_SUFFIX = " (fast)"
 US_SUFFIX = " (US)"
-# Fast mode's own rate card (platform.claude.com pricing, 2026-09; Fable/Mythos 5.2
-# added 2026-11-10): the cache multipliers apply on top of the fast input rate, same as
-# standard speed.
+# Fast mode's own rate card, today's rates only (not dated like PRICE_HISTORY).
+# Claude: platform.claude.com pricing, 2026-09; Fable/Mythos 5.2 added 2026-11-10. The
+# cache multipliers apply on top of the fast input rate, same as standard speed.
+# OpenAI: the Fast table on developers.openai.com/api/docs/pricing, verified 2026-12-09,
+# short context (<=272K), in the PRICING tuple convention (30-minute write in cw5). Most
+# rows are 2x Standard (GPT-5.5 2.5x, GPT-5 Mini 1.8x). Codex's /fast sends service_tier
+# "priority", which OpenAI renamed Fast mode on 2026-07-30.
 FAST_PRICING = {
     "Claude Fable 5.2": (16, 80, 20, 32, 0.40),
     "Claude Mythos 5.2": (16, 80, 20, 32, 0.40),
     "Claude Opus 5.5": (8, 40, 10, 16, 0.40),
     "Claude Opus 5": (10, 50, 12.5, 20, 1.0),
     "Claude Opus 4.8": (10, 50, 12.5, 20, 1.0),
+    "GPT-6.3 Astra": (16, 80, 20, 0, 0.80),
+    "GPT-6.2 Astra": (16, 80, 20, 0, 0.80),
+    "GPT-6.2 Sol": (4, 20, 5, 0, 0.20),
+    "GPT-6.1 Sol": (4, 20, 5, 0, 0.20),
+    "GPT-6.1 Terra": (2, 10, 2.50, 0, 0.10),
+    "GPT-6 Astra": (20, 100, 25, 0, 2),
+    "GPT-6 Sol": (4, 20, 5, 0, 0.40),
+    "GPT-6 Luna": (0.20, 1, 0.25, 0, 0.02),
+    "GPT-5.6 Sol": (10, 60, 12.50, 0, 1),
+    "GPT-5.6 Terra": (4, 24, 5, 0, 0.40),
+    "GPT-5.6 Luna": (0.40, 2.40, 0.50, 0, 0.04),
+    "GPT-5.5": (12.50, 75, 0, 0, 1.25),
+    "GPT-5.4": (5, 30, 0, 0, 0.50),
+    "GPT-5.4 Mini": (1.50, 9, 0, 0, 0.15),
+    "GPT-5.3 Codex": (3.50, 28, 0, 0, 0.35),
+    "GPT-5.2": (3.50, 28, 0, 0, 0.35),
+    "GPT-5.1": (2.50, 20, 0, 0, 0.25),
+    "GPT-5": (2.50, 20, 0, 0, 0.25),
+    "GPT-5 Mini": (0.45, 3.60, 0, 0, 0.045),
 }
+# Codex service tiers billed at the Fast rate. Ultrafast and Flex are not modeled yet:
+# their turns stay on the model's standard row (docs/dev/pricing.md).
+CODEX_FAST_TIERS = frozenset(("priority", "fast"))
 US_MULTIPLIER = 1.1          # inference_geo "us", every token category
 WEB_SEARCH_USD = 10 / 1000   # Anthropic web search: $10 per 1,000 searches
 LONG_CONTEXT_PRICING = {"Claude Haiku 5.5": (0.50, 2.50, 0.625, 1.0, 0.05)}
@@ -416,6 +489,9 @@ def vendor_of(display):
         return "OpenAI"
     if "gemini" in d or "gemma" in d:
         return "Google"
+    # Muse (the Meta Model API) and Llama, whichever tool or host ran it
+    if d.startswith(("muse ", "muse-", "llama", "meta-llama", "meta ")):
+        return "Meta"
     if display in ("Auto", "(synthetic)", "Unknown"):
         return "Other"
     return "Other"
@@ -498,14 +574,14 @@ def _canonicalize(name):
             ver = nums[0]
         return f"Claude {tier} {ver}".strip()
 
-    # Gemini — "gemini-3.1-pro-preview", "Google: Gemini 4 Argon", "gemini-4-hydrogen"
+    # Gemini — "gemini-3.1-pro-preview", "Google: Gemini 4 Argon", "gemini-4-neon"
     # → one display name. Preview/date/effort suffixes drop; Live, TTS, image, embedding and
     # the like are different products with their own rates, so they keep their own spelling.
-    mgm = re.match(r"(?:models/)?gemini-?\s*(\d+(?:\.\d+)?)-?\s*(argon|carbon|hydrogen|pro|flash[\s\-]*lite|flash|computer-use)\b(.*)$", low)
+    mgm = re.match(r"(?:models/)?gemini-?\s*(\d+(?:\.\d+)?)-?\s*(argon|carbon|hydrogen|neon|pro|flash[\s\-]*lite|flash|computer-use)\b(.*)$", low)
     if mgm and not re.search(r"live|tts|image|audio|embed|transcribe|translate|robot|omni",
                              mgm.group(3)):
-        kind = {"argon": "Argon", "carbon": "Carbon", "hydrogen": "Hydrogen", "pro": "Pro",
-                "flash": "Flash", "computer-use": "Computer Use"}.get(
+        kind = {"argon": "Argon", "carbon": "Carbon", "hydrogen": "Hydrogen", "neon": "Neon",
+                "pro": "Pro", "flash": "Flash", "computer-use": "Computer Use"}.get(
             mgm.group(2), "Flash-Lite")
         return f"Gemini {mgm.group(1)} {kind}"
 
@@ -520,6 +596,26 @@ def _canonicalize(name):
         return f"GPT-{mg.group(1)}{suffix}".strip()
     if low.startswith("gpt-oss"):
         return "GPT-OSS"
+
+    # Microsoft MAI Code — "MAI Code 2 Flash" (GitHub's display name), "mai-code-2-flash",
+    # "microsoft/mai-code-1.1-flash". Only the versions with a price row are mapped, so an
+    # unknown one (or 1.1 without Flash) keeps its own spelling rather than borrowing a rate.
+    mmai = re.match(r"mai[\s\-]code[\s\-](1\.1|2)(?:[\s\-](flash))?$", low)
+    if mmai:
+        ver, flash = mmai.groups()
+        if ver == "1.1" and flash:
+            return "MAI-Code-1.1-Flash"
+        if ver == "2":
+            return "MAI Code 2" + (" Flash" if flash else "")
+
+    # Meta Muse — "muse-ember-1.1" (the Meta Model API id, as OpenCode logs it),
+    # "meta/muse-spark-1.3-contributor", "Meta: Muse Spark 1.3", "Muse Wonder 1.0 (Preview)".
+    # Contributor is its own endpoint with its own rate, so it keeps its suffix.
+    mmuse = re.match(r"(?:meta[\s:/\-]+)?muse[\s\-]+(ember|spark|wonder)[\s\-]+(\d+(?:\.\d+)?)"
+                     r"([\s\-]+contributor)?(?:[\s\-]+preview)?$", low)
+    if mmuse:
+        family, ver, contributor = mmuse.groups()
+        return f"Muse {family.capitalize()} {ver}" + (" Contributor" if contributor else "")
 
     # o-series (o3, o4-mini)
     mo = re.match(r"o\d+(?:-mini)?", low)
@@ -566,6 +662,7 @@ def _blank_agg(source, path):
         "size": 0,
         "mtime": 0.0,
         "offset": 0,           # bytes parsed (jsonl only)
+        "model_names_version": _MODEL_NAMES_VERSION,
         "records": {},          # "date\tmodel" -> token/count dict
         "tools": {},
         # date\tskill -> tokens attributed to a Skill (Claude Code's attributionSkill)
@@ -606,10 +703,12 @@ def _blank_agg(source, path):
         if source in ("claude", "codex"):
             agg["account_metadata_version"] = A.METADATA_VERSION
         agg["compactions"] = {}
+        agg["courtesy_version"] = _COURTESY_VERSION
         _reasoning_effort_init(agg)
     if source == "codex":
         _codex_timing_state(agg)  # empty logs need no repeated timing backfill
         agg["parent_metadata_version"] = 1
+        agg["codex_tier_version"] = _CODEX_TIER_VERSION
     return agg
 
 
@@ -1043,6 +1142,37 @@ def _classify_turn(tr):
     return "plan" if intent == "plan" else "chat"
 
 
+# Replay's "Please and thank you" chapter: per local day, how many typed prompts had
+# readable text, and how many of those said please / thank you. Counts only; the text
+# itself is never stored. Bump the version to re-read available Claude/Codex logs.
+_COURTESY_VERSION = 1
+_PLEASE = re.compile(r"\bplease\b", re.I)
+_THANK_YOU = re.compile(r"\bthank\s+you\b", re.I)
+# Text that reaches a session as a "prompt" but wasn't typed by the person: tool
+# wrappers, slash commands, and messages relayed from other agents and sessions.
+_RELAYED = ("<local-command-caveat>", "<command-name>", "<command-message>", "<local-command-stdout>",
+            "<task-notification>", "[Request interrupted by user", "<ide_", "<system-reminder",
+            "<environment_context>", "<user_instructions>", "<cross-session-message", "[subagent notification",
+            "[Message from the session ", "[reply from agent ", "[message from agent ",
+            "[Your instructions, from AgentTelemetry]", "[AgentTelemetry · ")
+_SLASH_COMMAND = re.compile(r"/[a-z][\w:.-]*(?:\s|$)", re.I)
+_AGENT_REPLY = re.compile(r'^\[\s*"?[^"\n\]]+"?[^\]\n]*(?:answered your message|sent you a message)', re.I)
+
+
+def _courtesy(agg, dt, text):
+    if not isinstance(text, str):
+        return
+    text = text.lstrip()
+    if (not text or text.startswith(_RELAYED) or _SLASH_COMMAND.match(text)
+            or _AGENT_REPLY.match(text)):
+        return
+    day = _buckets(dt)[0]
+    row = agg.setdefault("courtesy", {}).setdefault(day, [0, 0, 0])
+    row[0] += 1
+    row[1] += 1 if _PLEASE.search(text) else 0
+    row[2] += 1 if _THANK_YOU.search(text) else 0
+
+
 def _turn_open(agg, dt, text, implicit=False):
     """A typed prompt: close the running turn and start a new one. `implicit` is the
     work a session does before its first counted prompt (it opened with a slash
@@ -1050,6 +1180,8 @@ def _turn_open(agg, dt, text, implicit=False):
     it isn't a prompt, so it adds nothing to turn, edit or one-shot counts."""
     if agg.get("subagent"):      # a subagent's whole file is one delegated task
         return
+    if not implicit:
+        _courtesy(agg, dt, text)
     _turn_close(agg)
     agg["state"]["turn"] = {"d": _buckets(dt)[0], "iv": _prompt_intents(text), "n": {},
                             "cmd": {}, "fk": {}, "ed": {}, "rw": 0, "tok": {}}
@@ -1633,7 +1765,7 @@ def _codex_effort_context(agg, payload, model, replayed=False):
             del contexts[next(iter(contexts))]
 
 
-def _codex_effort_usage(agg, dt, model, payload):
+def _codex_effort_usage(agg, dt, model, payload, row=None):
     st = agg["state"]
     identity = None
     if payload is None:
@@ -1644,9 +1776,65 @@ def _codex_effort_usage(agg, dt, model, payload):
         candidate = st.get("codex_effort_contexts", {}).get(turn)
         response = payload.get("response_id")
         identity = response if _effort_identity(response) else None
+    # the turn context names the plain model; the observation goes on the priced row
     level = candidate[1] if candidate and candidate[0] == model else None
-    _reasoning_effort_observe(agg, dt, model, level, "codex_effort_responses",
+    _reasoning_effort_observe(agg, dt, row or model, level, "codex_effort_responses",
                              identity, limit=32)
+
+
+# Codex records the service tier only in the thread settings it applies before a turn
+# (event_msg thread_settings_applied, seen from 2026-05). /fast changes it for the NEXT
+# turn: the settings event can land while the old turn is still running, so the tier is
+# bound to each turn at task_started and a usage record looks up its own turn_id. A log
+# with no settings event stays on the standard row: nothing records the tier there.
+_CODEX_TIER_VERSION = 1
+
+# Raw model ids that _canonicalize learned to name later (Meta Muse, 2026-12-08: "muse-ember-1.1"
+# is "Muse Ember 1.1") stay raw in entries parsed before, so one model showed under two names.
+# Entries from these sources without this marker are read once more; bump it when the names change.
+_MODEL_NAMES_VERSION = 1
+_NAMED_SOURCES = ("copilot", "opencode", "cursor", "hermes", "openclaw")
+
+
+def _codex_tier_settings(agg, payload):
+    settings = payload.get("thread_settings")
+    if not isinstance(settings, dict) or "service_tier" not in settings:
+        return
+    thread, own = payload.get("thread_id"), agg.get("_session_id")
+    if isinstance(thread, str) and isinstance(own, str) and thread.lower() != own.lower():
+        return
+    tier = settings.get("service_tier")
+    agg["state"]["codex_tier"] = tier if isinstance(tier, str) else None
+
+
+def _codex_tier_turn(agg, payload):
+    st = agg["state"]
+    fast = st.get("codex_tier") in CODEX_FAST_TIERS
+    st["codex_turn_fast"] = fast
+    turn = _effort_identity(payload.get("turn_id"))
+    if turn:
+        turns = st.setdefault("codex_fast_turns", {})
+        turns.pop(turn, None)
+        turns[turn] = fast
+        while len(turns) > 32:
+            del turns[next(iter(turns))]
+
+
+def _codex_row(agg, model, payload=None):
+    """The record row for a Codex response: the model, plus FAST_SUFFIX in fast mode."""
+    base = model or "Unknown"
+    if base in ("Unknown", "codex-auto-review"):
+        return base
+    st = agg["state"]
+    turn = _effort_identity(payload.get("turn_id")) if isinstance(payload, dict) else None
+    turns = st.get("codex_fast_turns") or {}
+    if turn in turns:
+        fast = turns[turn]
+    elif "codex_turn_fast" in st:
+        fast = st["codex_turn_fast"]
+    else:                         # settings seen, but no turn started since
+        fast = st.get("codex_tier") in CODEX_FAST_TIERS
+    return base + FAST_SUFFIX if fast else base
 
 
 def _codex_usage(agg, dt, u, model, effort_payload=None):
@@ -1666,7 +1854,8 @@ def _codex_usage(agg, dt, u, model, effort_payload=None):
         return
     written = min(written, max(0, inp - cached))
     fresh = max(0, inp - cached - written)
-    r = _rec(agg, _buckets(dt)[0], model or "Unknown")
+    row = _codex_row(agg, model, effort_payload)
+    r = _rec(agg, _buckets(dt)[0], row)
     # store non-cached input in "in", cached in "cr", cache writes in "cc"/"cc5"
     r["in"] += fresh
     r["cr"] += cached
@@ -1688,7 +1877,7 @@ def _codex_usage(agg, dt, u, model, effort_payload=None):
     ce = agg["ctx"].setdefault(f"{date0}\t{b}", {"tok": 0, "n": 0})
     ce["tok"] += inp + out; ce["n"] += 1
     T = agg["totals"]
-    _turn_usage(agg, model, fresh, out, cached, written, 0)
+    _turn_usage(agg, row, fresh, out, cached, written, 0)
     # the first request's full input: the fixed cost of opening a session (not for
     # a fork, whose first request carries its parent's whole history)
     if (agg.get("open_ctx") is None and not agg.get("subagent")
@@ -1697,7 +1886,7 @@ def _codex_usage(agg, dt, u, model, effort_payload=None):
     T["in"] += fresh; T["cr"] += cached
     T["cc"] += written; T["cc5"] += written
     T["out"] += out; T["reason"] += reason; T["req"] += 1
-    _codex_effort_usage(agg, dt, model or "Unknown", effort_payload)
+    _codex_effort_usage(agg, dt, model or "Unknown", effort_payload, row)
 
 
 _EXEC_CMD = re.compile(r"""\bcmd\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`]*)`)""")
@@ -1908,6 +2097,7 @@ def _codex_compaction(agg, payload, dt):
 def parse_codex(agg, lines):
     agg["account_metadata_version"] = A.METADATA_VERSION
     agg["parent_metadata_version"] = 1
+    agg["codex_tier_version"] = _CODEX_TIER_VERSION
     _reasoning_effort_init(agg)
     cur_model = agg["state"].get("cur_model")
     project = agg["project"]
@@ -2028,6 +2218,10 @@ def parse_codex(agg, lines):
             _codex_usage(agg, dt, pl.get("usage") or {}, cur_model, pl)
         elif t == "event_msg":
             _codex_timing_completion(agg, pl)
+            if pt == "thread_settings_applied":
+                _codex_tier_settings(agg, pl)
+            elif pt == "task_started":
+                _codex_tier_turn(agg, pl)
             if pt == "patch_apply_end":
                 _codex_edit_event(agg, pl.get("changes"))
             if pt == "token_count":
@@ -2059,7 +2253,7 @@ def parse_codex(agg, lines):
                 # once per action. Its turns get tokens/cost like any other record
                 # (below), but must not inflate the human-facing prompt/message counts.
                 if dt and model != "codex-auto-review":
-                    _rec(agg, _buckets(dt)[0], model)["asst"] += 1
+                    _rec(agg, _buckets(dt)[0], _codex_row(agg, model))["asst"] += 1
                     agg["totals"]["asst"] += 1
                     _bump_time(agg, dt, 0, 1)   # heatmap msgs — else Codex never shows there
             elif pt == "user_message":
@@ -2089,7 +2283,7 @@ def parse_codex(agg, lines):
                 elif it == "AgentMessage" and dt:
                     model = cur_model or "Unknown"
                     if model != "codex-auto-review":
-                        _rec(agg, _buckets(dt)[0], model)["asst"] += 1
+                        _rec(agg, _buckets(dt)[0], _codex_row(agg, model))["asst"] += 1
                         agg["totals"]["asst"] += 1
                         _bump_time(agg, dt, 0, 1)
                 elif it == "FileChange":
@@ -2107,7 +2301,7 @@ def parse_codex(agg, lines):
                 # this used to look: web search alone was 298 calls never counted.
                 date = _buckets(dt)[0]
                 _tool(agg, date, _CODEX_BUILTIN_TOOLS[pt])
-                _rec(agg, date, cur_model or "Unknown")["tools"] += 1
+                _rec(agg, date, _codex_row(agg, cur_model))["tools"] += 1
                 _turn_tool(agg, _CODEX_BUILTIN_TOOLS[pt])
             elif pt in ("function_call", "custom_tool_call"):
                 date = _buckets(dt)[0]
@@ -2121,7 +2315,7 @@ def parse_codex(agg, lines):
                 if ns.startswith("mcp__"):
                     nm = f"{ns}__{nm}"
                 _tool(agg, date, nm)
-                _rec(agg, date, cur_model or "Unknown")["tools"] += 1
+                _rec(agg, date, _codex_row(agg, cur_model))["tools"] += 1
                 _codex_turn_tool(agg, nm, pl)
 
     _codex_timing_state(agg)
@@ -2330,6 +2524,47 @@ def _sdk_stat(path):
         return None
 
 
+def _copilot_workspace(path):
+    """The top-level `key: value` lines of the workspace.yaml beside a Copilot session's
+    events.jsonl, as unparsed text. {} when there is none."""
+    try:
+        with open(os.path.join(os.path.dirname(path), "workspace.yaml"), encoding="utf-8") as f:
+            text = f.read(65536)
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError) as e:
+        sys.stderr.write(f"[parse:copilot] {path}: workspace.yaml unreadable: {e}\n")
+        return {}
+    fields = {}
+    for line in text.splitlines():
+        m = re.match(r"([a-z_]+):[ \t]*(.*)$", line)
+        if m and m.group(1) not in fields:
+            fields[m.group(1)] = m.group(2).strip()
+    return fields
+
+
+def _copilot_cli_name(path, fields=None):
+    """The name a Copilot CLI session was given (`--name` or `/rename`), from the workspace.yaml
+    beside its events.jsonl. For an unnamed session Copilot keeps the first prompt there
+    (`user_named: false`); the events already give that, so only a chosen name is taken. Only
+    the top-level `name:` line is read, as a plain or quoted scalar."""
+    fields = _copilot_workspace(path) if fields is None else fields
+    if fields.get("user_named") != "true":
+        return None
+    raw = fields.get("name", "")
+    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
+        raw = raw[1:-1].replace("''", "'")
+    elif len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    elif raw[:1] in ("|", ">", "&", "*", "!", "'", '"'):
+        return None                      # block scalars, anchors and tags are not names
+    name = " ".join(str(raw).split())
+    return name if name and name.isprintable() else None
+
+
 def _copilot_sdk_hosts():
     """Index only canonical host databases, never tool-output/peer-chat copies."""
     roots = tuple(COPILOT_ROOTS)
@@ -2365,6 +2600,19 @@ def _copilot_sdk_hosts():
     return found
 
 
+# Bumped whenever a Copilot SDK aggregate must be read again: 5 names VS Code's scratch chats.
+SDK_AGG_VERSION = 5
+
+
+def _sdk_project(cwd):
+    """VS Code's agent host runs a chat with no folder open in ~/.copilot/chats/<chat id>,
+    a scratch folder of its own; that names no project, so it reads as one with no folder."""
+    parts = [p for p in re.split(r"[/\\]", cwd) if p] if isinstance(cwd, str) else []
+    if len(parts) >= 3 and parts[-3] == ".copilot" and parts[-2] == "chats":
+        return "(no folder)"
+    return _leaf(cwd)
+
+
 def _sdk_model(raw):
     # Cloudflare/custom endpoint namespaces are not a model's display identity.
     return _normalize_opencode(raw.split("/")[-1], "") if isinstance(raw, str) else "Unknown"
@@ -2389,8 +2637,12 @@ def _sdk_tokens(data):
 def _update_copilot_sdk(previous, path):
     sid = _leaf(os.path.dirname(path))
     hosts = _copilot_sdk_hosts().get(sid, [])
-    sig = [_sdk_stat(path)] + [[db, _sdk_stat(db), _sdk_stat(db + "-wal")] for db, _ in hosts]
-    if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == 3:
+    # workspace.yaml carries the session's name: a rename re-reads the session, and an entry
+    # read before the name was taken has a shorter signature, so it is read once more.
+    workspace = os.path.join(os.path.dirname(path), "workspace.yaml")
+    sig = [_sdk_stat(path)] + [[db, _sdk_stat(db), _sdk_stat(db + "-wal")] for db, _ in hosts] \
+        + [["workspace.yaml", _sdk_stat(workspace)]]
+    if previous and previous.get("_sig") == sig and previous.get("copilot_sdk", {}).get("version") == SDK_AGG_VERSION:
         return previous
     lines, offset = _read_new_bytes(path, 0)
     fresh = _blank_agg("copilot", path)
@@ -2401,6 +2653,16 @@ def _update_copilot_sdk(previous, path):
     if previous and previous.get("title"):
         _set_title(fresh, previous["title"], "ai")
     parse_copilot_sdk(fresh, lines, hosts, previous)
+    workspace_fields = _copilot_workspace(path)
+    # The session's current name outranks a first prompt and an older title event.
+    _set_title(fresh, _copilot_cli_name(path, workspace_fields), "custom")
+    # The terminal CLI and apps built on the SDK share one runtime and one log folder. The
+    # CLI says so in workspace.yaml; a session an editor hosts keeps that editor's name, and
+    # one that several editors claim stays unattributed.
+    client = workspace_fields.get("client_name") or workspace_fields.get("last_client_name") or ""
+    if (fresh.get("editor") == "Copilot SDK" and client.strip("'\"") == "github/cli"
+            and "ambiguous_editor" not in fresh["copilot_sdk"]["limitations"]):
+        fresh["editor"] = "Copilot CLI"
     fresh["_sig"] = sig
     _finalize_session(fresh, "copilot", path)
     fresh["sessions"][0]["id"] = sid[:8]
@@ -2496,7 +2758,7 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             continue
         seen.add(eid)
         events.append(e)
-    info = {"version": 3, "usage_status": "unavailable", "usage_sources": [],
+    info = {"version": SDK_AGG_VERSION, "usage_status": "unavailable", "usage_sources": [],
             "errors": 0, "aborts": 0, "missing_turns": 0, "limitations": [], "recorded_fields": []}
     agg["copilot_sdk"] = info
     agg["compactions"] = {}
@@ -2519,7 +2781,7 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
                 raise ValueError("SDK session identity does not match its directory")
             context = d.get("context") or {}
             agg["cwd"] = context.get("cwd") if isinstance(context.get("cwd"), str) else None
-            agg["project"] = _leaf(context.get("cwd")) or "(no folder)"
+            agg["project"] = _sdk_project(context.get("cwd")) or "(no folder)"
             agg["cliver"] = d.get("copilotVersion")
             current_model = _sdk_model(d.get("selectedModel"))
             started = dt
@@ -2530,7 +2792,7 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             _set_title(agg, d.get("title"), "custom")
         elif t == "session.context_changed" and not child:
             if isinstance(d.get("cwd"), str): agg["cwd"] = d["cwd"]
-            agg["project"] = _leaf(d.get("cwd")) or agg["project"]
+            agg["project"] = _sdk_project(d.get("cwd")) or agg["project"]
             agg["branch"] = d.get("branch") or agg.get("branch")
         elif t == "user.message" and not child:
             content = d.get("content")
@@ -2877,7 +3139,8 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
             if len(dates) == 1 and terminal:
                 r = _rec(agg, next(iter(dates)), mdl)
                 # A smaller stale shutdown cannot retract later recorded turns.
-                if sum(tokens[k] for k in ("in", "out", "cr", "cc")) >= sum(r[k] for k in ("in", "out", "cr", "cc")):
+                timed = sum(r[k] for k in ("in", "out", "cr", "cc"))
+                if sum(tokens[k] for k in ("in", "out", "cr", "cc")) >= timed:
                     r.update(tokens)
                     r.setdefault("exact", {}).update(tokens)
                     fields = {"in", "out"}
@@ -2894,7 +3157,10 @@ def parse_copilot_sdk(agg, lines, hosts=(), previous=None):
                     premium = _sdk_number(req.get("cost"))
                     if premium is not None: r["prem"] = premium
                     info["usage_sources"].append("shutdown")
-                    info["limitations"].append("hourly_usage")
+                    # Only tokens the summary adds beyond the timed calls lack an hour. A finished
+                    # CLI run's summary usually equals its calls, and then nothing is missing.
+                    if sum(tokens[k] for k in ("in", "out", "cr", "cc")) > timed:
+                        info["limitations"].append("hourly_usage")
         if shutdown_fields:
             fields = set.intersection(*shutdown_fields)
             models = {key.split("\t", 1)[1] for key in agg["records"]}
@@ -3827,6 +4093,36 @@ def parse_opencode(agg, session_dir, msg_files):
 # ===========================================================================
 # OPENCODE SQLite database (current opencode stores messages in opencode.db)
 # ===========================================================================
+# OpenCode 1.3.16 (2026-04, anomalyco/opencode#21047) stopped logging reasoning inside
+# `tokens.output`: output became the visible reply only, `tokens.reasoning` sits beside it and
+# OpenCode bills the two together at the output rate. Earlier versions, and the JSON message
+# store they used, logged output with reasoning inside. Here `reason` is always part of `out`,
+# so a message from a newer session adds the two. The version is the one the session was
+# created under; a migrated V2 session keeps it.
+_OPENCODE_REASONING_APART = (1, 3, 16)
+# Bumped when the DB parser counts the same messages differently, so an unchanged
+# opencode.db is read once more. Revision 2 folds reasoning into output; 3 gives each
+# session its reasoning total.
+_OPENCODE_DB_REVISION = 3
+_OPENCODE_FOLDED_REVISION = 2
+
+
+def _opencode_reasoning_apart(version, v2=False):
+    m = re.match(r"v?(\d+)\.(\d+)(?:\.(\d+))?", version) if isinstance(version, str) else None
+    if not m:
+        return v2
+    return tuple(int(x or 0) for x in m.groups()) >= _OPENCODE_REASONING_APART
+
+
+def _opencode_fold(output, reasoning, version, v2=False):
+    """Output with reasoning inside, as every other source counts it. Reasoning above the
+    logged output proves a message logged them apart, whatever its session's version says
+    (a session created before 1.3.16 and resumed under a later OpenCode)."""
+    if reasoning > 0 and (reasoning > output or _opencode_reasoning_apart(version, v2)):
+        return output + reasoning
+    return output
+
+
 def parse_opencode_db(agg, db_path):
     """Parse the current opencode SQLite database. One DB holds many sessions,
     messages and parts; we aggregate tokens per day/model and return a session
@@ -3977,6 +4273,7 @@ def parse_opencode_db(agg, db_path):
             inp = int(t.get("input", 0) or 0)
             out = int(t.get("output", 0) or 0)
             reason = int(t.get("reasoning", 0) or 0)
+            out = _opencode_fold(out, reason, (meta or {}).get("version"), bool(is_v2))
             cr = int(cache.get("read", 0) or 0)
             cw = int(cache.get("write", 0) or 0)
             cost = float(o.get("cost") or 0.0)
@@ -4058,6 +4355,7 @@ def parse_opencode_db(agg, db_path):
                 "asst": s["asst"], "user": s["user"], "req": 0,
                 "prem": 0.0, "tools": s["tools"], "side": 0,
                 "cost": s["cost"], "active": round(s.get("active", 0), 1),
+                "reason": s["reason"],
                 "cliver": meta.get("version"),
                 "mode": agent,
             })
@@ -5160,6 +5458,38 @@ def _message_usage(sid, mid, m):
             "session": dict(usage, active=gap), "totals": usage, "ids": [[sid, mid]]}
 
 
+def _refold_message(m, version, v2=False):
+    """A retained OpenCode summary counted before reasoning was folded into output."""
+    if not (isinstance(m, list) and len(m) == 12 and m[0] == "a" and _is_count(m[5]) and _is_count(m[6])):
+        return m
+    out = _opencode_fold(m[5], m[6], version, v2)
+    return m if out == m[5] else m[:5] + [out] + m[6:]
+
+
+def _refold_session(entry, v2=False):
+    """Fold a retained whole session's messages, and the session's rows, counts and hours
+    that already hold them. A session kept before sessions carried `reason` gets it back."""
+    msgs, session = entry.get("msgs"), entry.get("session") or {}
+    if not isinstance(msgs, dict):
+        return                     # counted before messages were kept: nothing to fold by
+    if not _is_count(session.get("reason")):
+        session["reason"] = sum(m[6] for m in msgs.values() if isinstance(m, list) and len(m) == 12
+                                and m[0] == "a" and _is_count(m[6]))
+    for mid, m in list(msgs.items()):
+        folded = _refold_message(m, session.get("cliver"), v2)
+        if folded is m:
+            continue
+        msgs[mid], extra = folded, folded[5] - m[5]
+        row = (session.get("records") or {}).get(m[1] + "\t" + m[3])
+        hour = (entry.get("hourly") or {}).get(f"{m[1]}\t{m[2]}")
+        for target, field in ((row, "out"), (session, "out"), (hour, "tokens")):
+            if isinstance(target, dict) and _is_count(target.get(field)):
+                target[field] += extra
+            else:
+                sys.stderr.write(f"[retain:opencode] {session.get('_sid')}: kept message {mid} "
+                                 f"has no {field} to fold its reasoning into\n")
+
+
 def _reconcile_store(prev, fresh, measure):
     """Many sessions in one database: keep a deleted session whole, and (OpenCode)
     each message deleted from a session that is still there."""
@@ -5216,6 +5546,15 @@ def _reconcile_store(prev, fresh, measure):
                 new_deleted.setdefault(sid, {}).update(back)
         elif entry.get("keys") and not set(entry["keys"]) & set(now.get("keys") or []):
             whole[identity] = entry    # new work under a reused id; the old stays kept
+    # OpenCode usage retained before reasoning was folded into output is folded once, the
+    # way the fresh parse now counts the messages still there.
+    if (fresh.get("opencode_revision") or 0) >= _OPENCODE_FOLDED_REVISION > (prev.get("opencode_revision") or 1):
+        v2 = fresh.get("opencode_schema") == 2     # as the parse treats a V2 row without a version
+        for entry in whole.values():
+            _refold_session(entry, v2)
+        for sid, messages in new_deleted.items():
+            version = fresh_by[sid].get("cliver")
+            new_deleted[sid] = {mid: _refold_message(m, version, v2) for mid, m in messages.items()}
     if not (whole or new_deleted):
         return
     fresh["_retained"] = {k: v for k, v in (("sessions", whole), ("messages", new_deleted)) if v}
@@ -5273,10 +5612,12 @@ def _codex_stale(agg):
     records, so it must be read again in full. The plain-log branch of update_file
     holds the same conditions inline (alongside Claude's); keep the two in step."""
     return (agg.get("parent_metadata_version") != 1
+            or agg.get("codex_tier_version") != _CODEX_TIER_VERSION
             or agg.get("reasoning_effort_version") != _REASONING_EFFORT_VERSION
             or agg.get("state", {}).get("compaction_timing", {}).get("version")
             != _CODEX_COMPACTION_TIMING_VERSION
             or agg.get("account_metadata_version") != A.METADATA_VERSION
+            or agg.get("courtesy_version") != _COURTESY_VERSION
             or "compactions" not in agg)
 
 
@@ -5328,6 +5669,15 @@ def update_file(agg, source, path, editor_hint, proj_map):
         return agg
     size, mtime = st.st_size, st.st_mtime
     kept_seen = (agg.get("_retained") or {}).get("seen") if isinstance(agg, dict) else None
+    if (isinstance(agg, dict) and source in _NAMED_SOURCES
+            and agg.get("model_names_version") != _MODEL_NAMES_VERSION):
+        if source == "copilot" and path.endswith(".jsonl") and _leaf(path) != "events.jsonl":
+            agg = None        # an appended chat log: read it again from the start
+        else:
+            # A copy without its signature is read whole again; what a parser carries over
+            # from the previous entry (Cursor's history, a title) stays. The caller still
+            # holds the original, so a failed read leaves it as it was.
+            agg = {**agg, "_sig": None, "size": -1, "mtime": -1}
 
     if source == "codex" and is_zstd_path(path):
         return _update_codex_compressed(agg, path, st)
@@ -5459,11 +5809,13 @@ def update_file(agg, source, path, editor_hint, proj_map):
             wal_size = os.path.getsize(wal) if os.path.exists(wal) else 0
             wal_mtime = os.path.getmtime(wal) if os.path.exists(wal) else 0
             sig = [size, mtime, wal_size, wal_mtime]
-            if agg and agg.get("_sig") == sig and "opencode_schema" in agg and "_store_detail" in agg:
+            if (agg and agg.get("_sig") == sig and "opencode_schema" in agg and "_store_detail" in agg
+                    and agg.get("opencode_revision") == _OPENCODE_DB_REVISION):
                 return agg
             fresh = _blank_agg(source, path)
             fresh["editor"] = editor_hint
             fresh["size"] = size + wal_size
+            fresh["opencode_revision"] = _OPENCODE_DB_REVISION
             parse_opencode_db(fresh, path)
             fresh["_sig"] = sig
             fresh["mtime"] = max(mtime, wal_mtime)
@@ -5494,6 +5846,15 @@ def update_file(agg, source, path, editor_hint, proj_map):
     if source == "codex" and agg and agg.get("parent_metadata_version") != 1:
         # Optional source identity backfill: preserve the old entry if parsing
         # fails, and never rebuild or drop archived conversations.
+        agg = None
+    if source == "codex" and agg and agg.get("codex_tier_version") != _CODEX_TIER_VERSION:
+        # Fast-tier turns move to their own "(fast)" rows: read the log again in full.
+        # The caller keeps the old entry and signature if that fails.
+        agg = None
+    if (source in ("claude", "claude-desktop", "codex") and agg
+            and agg.get("courtesy_version") != _COURTESY_VERSION):
+        # Replay's courtesy counts come from prompt text: read the log again in full.
+        # The caller keeps the old entry and signature if that fails.
         agg = None
     if (source in ("claude", "claude-desktop", "codex") and agg
             and agg.get("reasoning_effort_version") != _REASONING_EFFORT_VERSION):

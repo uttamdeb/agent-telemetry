@@ -41,8 +41,8 @@ Choose the installer for your platform from the release's **Assets** section.
 
 **Python is bundled — no terminal setup needed.** macOS: open the DMG, drag the app to
 Applications and open it. Windows: run the installer and open AgentTelemetry from Start.
-Open at Login is optional. Quit the app and wait for saving before installing an update;
-upgrades and uninstall preserve telemetry history.
+Open at Login is optional. Later updates install from the dashboard's **Update to vX** button;
+a manually downloaded installer works too. Upgrades and uninstall preserve telemetry history.
 
 If you have archived history in a source checkout, leave **Open AgentTelemetry**
 unchecked in Windows setup, open the app manually and **Import existing data** before
@@ -50,11 +50,74 @@ starting monitoring. On macOS, opening the app manually also lets you import fir
 
 These builds are unsigned/unnotarized. macOS may require **System Settings → Privacy &
 Security → Open Anyway**; Windows SmartScreen may require **More info → Run anyway**.
+[Step-by-step pictures for both](#first-launch-on-macos-and-windows).
 [Product and install page](https://agenttelemetry-app.vercel.app/) ·
 [All releases](https://github.com/uttamdeb/agent-telemetry/releases) ·
-[What's new in 2.3.0](docs/releases/v2.3.0.md) ·
+[What's new in 2.4.0](docs/releases/v2.4.0.md) ·
 [SHA-256 checksums in release assets](https://github.com/uttamdeb/agent-telemetry/releases/latest) ·
-[PyPI package 2.3.0](https://pypi.org/project/agenttelemetry-app/2.3.0/)
+[PyPI package 2.4.0](https://pypi.org/project/agenttelemetry-app/2.4.0/)
+
+### First launch on macOS and Windows
+
+The apps are not signed or notarized, so macOS Gatekeeper and Windows SmartScreen stop the first open
+and ask you to confirm once. It takes about a minute.
+
+<details>
+<summary><b>Show the steps with pictures</b></summary>
+
+#### macOS 13 or later
+
+On older macOS the first message may be worded differently; the steps are the same.
+
+1. Open the DMG, drag **AgentTelemetry** to Applications and open it. macOS says
+   “AgentTelemetry” Not Opened. Click **Done**, not Move to Trash.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-not-opened-dark.svg">
+     <img src="docs/assets/first-launch/mac-not-opened-light.svg" width="380" alt="Step 1. A macOS alert reads “AgentTelemetry” Not Opened, with the Done button circled; do not choose Move to Trash.">
+   </picture>
+2. Open **System Settings → Privacy & Security** and scroll down to **Security**. It says
+   “AgentTelemetry” was blocked to protect your Mac. Click **Open Anyway**. The button stays for about
+   an hour after the attempt; if it is gone, open the app again.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-open-anyway-dark.svg">
+     <img src="docs/assets/first-launch/mac-open-anyway-light.svg" width="380" alt="Step 2. System Settings, Privacy and Security. Under Security it says “AgentTelemetry” was blocked to protect your Mac, with the Open Anyway button circled.">
+   </picture>
+3. The prompt reappears. Click **Open Anyway** (some macOS versions label this button **Open**).<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-confirm-dark.svg">
+     <img src="docs/assets/first-launch/mac-confirm-light.svg" width="380" alt="Step 3. The prompt reappears, with the Open Anyway button circled (some macOS versions label it Open).">
+   </picture>
+4. Enter your Mac password and click **OK**, or use Touch ID. The app opens, and from now on it opens
+   with a double-click.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/mac-password-dark.svg">
+     <img src="docs/assets/first-launch/mac-password-light.svg" width="380" alt="Step 4. Enter your Mac password and click OK, or use Touch ID. The OK button is circled.">
+   </picture>
+
+Since macOS 15 Sequoia, Control-click then Open no longer works for apps that are not notarized
+([Apple](https://developer.apple.com/news/?id=saqachfa)), so use Privacy & Security.
+
+#### Windows 10 and 11
+
+1. Run the setup `.exe`. Windows shows **Windows protected your PC**. Click **More info**.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/win-protected-dark.svg">
+     <img src="docs/assets/first-launch/win-protected-light.svg" width="380" alt="Step 1. The Windows protected your PC window says Microsoft Defender SmartScreen prevented an unrecognized app from starting, with the More info link circled.">
+   </picture>
+2. The window now shows **App:** the setup file name and **Publisher: Unknown publisher**. Click
+   **Run anyway**, then follow the installer.<br>
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-launch/win-run-anyway-dark.svg">
+     <img src="docs/assets/first-launch/win-run-anyway-light.svg" width="380" alt="Step 2. After More info the window shows the App name and Publisher: Unknown publisher, with the Run anyway button circled.">
+   </picture>
+
+If **Run anyway** never appears, Windows 11’s Smart App Control or a work or school policy is blocking
+unsigned apps ([Microsoft](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)).
+
+The pictures are simplified mockups, not screenshots. Check the SHA-256 checksums in the release assets
+before you open a download you want to verify.
+
+</details>
 
 ---
 
@@ -370,9 +433,9 @@ Previous title metadata is backed up privately in
 `AgentTelemetryNative/session-title-backups/`, separately from the usage ledger.
 This supports local Claude Code transcripts, Codex through its
 [official name API](https://learn.chatgpt.com/docs/app-server), and OpenCode’s SQLite
-session stores. Codex's program is found wherever its apps install it (the ChatGPT app,
-the Codex editor extension, the Codex desktop app on Windows, or a Codex CLI), with no
-need for it on your PATH. Remote sessions and deleted logs cannot be renamed.
+session stores. Codex's program is found wherever it is installed (the ChatGPT app,
+the Codex editor extension, the Codex desktop app from the Microsoft Store, OpenAI's
+install script, npm, Homebrew, winget or Scoop), with no need for it on your PATH. Remote sessions and deleted logs cannot be renamed.
 Recognized local Claude subagent transcripts, and sessions from tools whose own title
 can't be edited safely (Copilot, Cursor, Claude Desktop, Antigravity, Hermes, OpenClaw),
 instead offer **Name in AgentTelemetry**. This saves a private display name on this
@@ -438,8 +501,10 @@ asks GitHub for the latest stable release and its tagged notes only when you cli
 already cached on this machine can be shown offline. A first open records the current version
 as the baseline. Later upgrades can show their notes once, after which the display is
 acknowledged. *Update* fast-forwards a source checkout and restarts the server; it refuses
-local edits and commits that aren't upstream. Packaged apps link to the official release for
-manual installation. See [release notes behavior](docs/release-notes.md).
+local edits and commits that aren't upstream. In the packaged macOS and Windows apps, *Update to vX*
+downloads the offered release from GitHub, checks its SHA-256, and the app installs it and opens
+again; the official release page stays linked for a manual install. See
+[release notes behavior](docs/release-notes.md).
 
 ---
 
@@ -492,7 +557,7 @@ dollars**, so cost is always derived. Rates live in `parser.py → PRICING` as
   Copilot builds log real per-request tokens. Copilot's honest metric is **request count** and
   its **premium-request** total (both shown); Cursor also exposes **AI lines kept**.
 - **Billing details that change the price are applied**: prompt-cache writes at their own
-  rate (Claude and GPT-5.6/GPT-6), Claude fast mode, US-only inference (1.1x) and web
+  rate (Claude and GPT-5.6/GPT-6), Claude and Codex fast mode, US-only inference (1.1x) and web
   searches ($10/1K). A forked or subagent Codex thread's replay of its parent is skipped,
   so it isn't billed twice.
 - A model with no price row reads as **$0** — add it to `PRICING` (see below).
@@ -509,6 +574,8 @@ dollars**, so cost is always derived. Rates live in `parser.py → PRICING` as
 - **Gemini 4 Hydrogen** (`gemini-4-hydrogen`) uses Google's paid rate: $1.50 input, $7.50 output
   and $0.075 cached input per 1M tokens. Its free tier can't be told apart in logs, so usage
   is shown at the paid rate.
+- **Gemini 4 Neon** (`gemini-4-neon`) uses Google's Standard rate: $3 input, $15 output and
+  $0.15 cached input per 1M tokens. Batch, Flex and Priority tiers are not modeled.
 
 ## Note on log retention
 

@@ -3,6 +3,7 @@ import datetime
 import math
 
 WIDTH = 310  # Same logical width and content order as macOS StatusMenu.
+PANEL_WIDTH = WIDTH - 28
 INTERVALS = ((15, "15 sec"), (60, "1 min"), (300, "5 min"), (900, "15 min"), (0, "Manual"))
 DEFAULT_LIST_HEIGHT = 138
 SETTINGS_FORM_HEIGHT = 183
@@ -105,22 +106,25 @@ def local_servers(snapshot):
     return selected[:3]
 
 
-def layout(expanded=False, stale=False, warning=False, max_height=None, list_height=DEFAULT_LIST_HEIGHT):
-    """Logical pixels; footer stays outside the expandable settings region."""
-    card_height = 102 if stale else 82
-    details = 60 + card_height + 8 + (66 if warning else 0)
+def layout(expanded=False, stale=False, warning=False, max_height=None, list_height=DEFAULT_LIST_HEIGHT,
+           top_extra=0, form_extra=0):
+    """Keep the footer fixed. Optional extra header and form rows use the same scroll budget."""
+    top = 60 + top_extra
+    card_height = 82
+    details = top + card_height + 8 + (66 if warning else 0)
     settings = details + 32
     list_height = max(90, min(420, int(list_height)))
-    content_height = list_height + (8 + SETTINGS_FORM_HEIGHT if expanded else 0)
+    list_start = SETTINGS_FORM_HEIGHT + form_extra + 8 if expanded else 0
+    content_height = list_start + list_height
     viewport = content_height
     if max_height is not None:
         viewport = min(content_height, max(0, max_height - settings - 86))
     dashboard = settings + viewport + 8
-    return {"card": (14, 60, 282, card_height), "details": details,
+    return {"card": (14, top, PANEL_WIDTH, card_height), "details": details,
             "settings": settings, "dashboard": dashboard,
             "settings_height": viewport, "settings_content_height": content_height,
             "list_height": list_height,
-            "settings_start": list_height + 8 if expanded else None,
+            "settings_start": 0 if expanded else None, "list_start": list_start,
             "footer": dashboard + 38, "height": dashboard + 78}
 
 

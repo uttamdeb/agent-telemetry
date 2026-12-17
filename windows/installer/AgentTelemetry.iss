@@ -53,18 +53,95 @@ Name: "{userprograms}\AgentTelemetry"; Filename: "{app}\runtime\pythonw.exe"; Pa
 
 [Run]
 Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\windows\register_install.py"" launch"; Description: "Open AgentTelemetry"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+; postinstall runs after the app controls are registered and the tray mutex is released.
+Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\windows\register_install.py"" launch"; WorkingDir: "{app}"; Flags: postinstall nowait runhidden; Check: RelaunchRequested
 
 [Code]
+const InstallBlocked =
+  'Quit AgentTelemetry and wait for its ledger save before installing. No application files have been replaced.';
+var TrayInstallMutex: THandle;
+
+function CreateMutex(lpMutexAttributes: Longint; bInitialOwner: BOOL; lpName: String): THandle;
+  external 'CreateMutexW@kernel32.dll stdcall';
+function GetLastError(): DWORD;
+  external 'GetLastError@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+function GetTickCount64(): Int64;
+  external 'GetTickCount64@kernel32.dll stdcall';
+
+function RelaunchRequested(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
+procedure ReleaseTrayMutex();
+begin
+  if TrayInstallMutex <> 0 then begin
+    CloseHandle(TrayInstallMutex);
+    TrayInstallMutex := 0;
+  end;
+end;
+
+function AcquireTrayMutex(): Boolean;
+begin
+  if TrayInstallMutex = 0 then begin
+    TrayInstallMutex := CreateMutex(0, False, 'Local\AgentTelemetryTray');
+    if (TrayInstallMutex <> 0) and (GetLastError() = 183) then
+      ReleaseTrayMutex();
+  end;
+  Result := TrayInstallMutex <> 0;
+end;
+
+function RunGuard(Operation: String; var ExitCode: Integer): Boolean;
+var Params: String;
+begin
+  Params := '"' + ExpandConstant('{tmp}\Guard\windows\register_install.py') + '" ' + Operation;
+  if Operation = 'close' then
+    Params := Params + ' --app-root "' + ExpandConstant('{app}') + '"';
+  Result := Exec(ExpandConstant('{tmp}\Guard\runtime\python.exe'),
+      Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  if Result then
+    Log('AgentTelemetry installer guard ' + Operation + ' exited with code ' + IntToStr(ExitCode))
+  else
+    Log('AgentTelemetry installer guard ' + Operation + ' could not run');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var ExitCode: Integer;
+    MutexDeadline: Int64;
 begin
+  Result := InstallBlocked;
   ExtractTemporaryFiles('{tmp}\Guard\runtime\*');
   ExtractTemporaryFiles('{tmp}\Guard\native.py');
   ExtractTemporaryFiles('{tmp}\Guard\windows\register_install.py');
-  if not Exec(ExpandConstant('{tmp}\Guard\runtime\python.exe'),
-      '"' + ExpandConstant('{tmp}\Guard\windows\register_install.py') + '" check',
-      '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-    Result := 'Quit AgentTelemetry and wait for its ledger save before installing. No application files have been replaced.';
+  if not RunGuard('check', ExitCode) then
+    exit;
+  if ExitCode = 10 then begin
+    if not WizardSilent() then begin
+      if TaskDialogMsgBox('AgentTelemetry is open.',
+          'Setup will close it (it saves your usage history first) and open it again when it''s done.',
+          mbConfirmation, MB_OKCANCEL, ['Continue', 'Cancel'], 0) <> IDOK then begin
+        Result := 'Installation cancelled. AgentTelemetry is still open.';
+        exit;
+      end;
+    end;
+    if not RunGuard('close', ExitCode) or (ExitCode <> 0) then
+      exit;
+  end else if ExitCode <> 0 then
+    exit;
+  { The tray removes its heartbeat just before it releases its single-instance mutex. }
+  MutexDeadline := GetTickCount64() + 5000;
+  while not AcquireTrayMutex() do begin
+    if GetTickCount64() >= MutexDeadline then
+      exit;
+    Sleep(100);
+  end;
+  if not RunGuard('check', ExitCode) or (ExitCode <> 0) then begin
+    ReleaseTrayMutex();
+    exit;
+  end;
+  Result := '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -75,7 +152,13 @@ begin
         '"' + ExpandConstant('{app}\windows\register_install.py') + '" register',
         '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
       RaiseException('AgentTelemetry could not register its app controls. Run the installer again.');
+    ReleaseTrayMutex();
   end;
+end;
+
+procedure DeinitializeSetup();
+begin
+  ReleaseTrayMutex();
 end;
 
 function InitializeUninstall(): Boolean;

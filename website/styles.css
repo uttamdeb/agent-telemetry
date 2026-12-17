@@ -449,6 +449,14 @@ html.motion-ready .download-options.integration-options > .download-platform { t
 .command-alternative > summary::after { color: var(--mint); content: "+"; font-size: 17px; font-weight: 300; }
 .command-alternative[open] > summary::after { content: "−"; }
 .alternative-install-content { display: grid; gap: 10px; padding-bottom: 12px; }
+.first-launch { margin-top: 14px; }
+.download-options:has(.first-launch[open]) { align-items: start; }
+.first-launch-steps { display: grid; gap: 18px; margin: 0; padding: 0; list-style: none; }
+.first-launch-steps li { display: grid; gap: 9px; margin: 0; }
+.first-launch-steps img { display: block; width: 100%; height: auto; border: 1px solid rgb(227 244 233 / 15%); border-radius: 10px; }
+.first-launch-steps p { display: flex; align-items: flex-start; gap: 10px; margin: 0; color: #c3d0c6; font-size: 13px; line-height: 1.6; }
+.first-launch-steps p b { color: #eaf6ee; font-weight: 600; }
+.first-launch-steps p > b[aria-hidden] { display: grid; flex: 0 0 auto; width: 22px; height: 22px; place-items: center; border-radius: 50%; background: var(--mint); color: #06110c; font-size: 12px; font-weight: 700; line-height: 1; }
 .code-wrap { display: flex; min-width: 0; flex-direction: column; align-items: stretch; gap: 8px; padding: 11px 12px; border: 1px solid rgb(227 244 233 / 9%); border-radius: 9px; background: rgb(2 7 6 / 56%); }
 .code-wrap pre { min-width: 0; margin: 0; color: #c9e5d1; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .code-wrap .package-name { white-space: nowrap; }

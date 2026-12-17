@@ -17,6 +17,8 @@ moment); results are cached, and subsequent refreshes are incremental & instant.
 """
 import os, re, sys, json, time, glob, threading, argparse, shutil, mimetypes, platform, subprocess, copy, hashlib, math
 import gzip, hmac, io, ipaddress, secrets, socket, uuid, signal, urllib.parse, urllib.request, urllib.error, unicodedata
+import datetime as _dt
+import base64, binascii
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if __package__:
@@ -31,6 +33,8 @@ if __package__:
     from . import native_activity as NA
     from . import editor_snapshot as ES
     from . import release_notes as RN
+    from . import app_update as UI
+    from . import replay as RP
     from .local_servers import LocalServerInventory
 else:
     # Source checkouts and native app payloads retain their top-level scripts.
@@ -45,12 +49,14 @@ else:
     import native_activity as NA
     import editor_snapshot as ES
     import release_notes as RN
+    import app_update as UI
+    import replay as RP
     from local_servers import LocalServerInventory
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = HERE
 CACHE_PATH = os.path.join(DATA_DIR, ".usage_cache.json")
-CACHE_VERSION = 64
+CACHE_VERSION = 66
 
 
 def _configure_data_dir(path):
@@ -68,7 +74,7 @@ def _peer_cache_ok(version):
     # Cursor/Antigravity optional metadata does not invalidate retained history.
     # A v63 device simply has not read compressed Codex rollouts yet; its archived
     # plain entries are the same conversations and deduplicate here.
-    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, CACHE_VERSION)
+    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, CACHE_VERSION)
 
 # ---------------------------------------------------------------------------
 # In-memory store of per-file aggregates, refreshed on a background interval.
@@ -196,6 +202,17 @@ VERSION = _version()
 def _release_notes_status():
     """Read locally cached release metadata without contacting GitHub."""
     return RN.ReleaseNotes(APP_DIR, VERSION).status()
+
+
+# One-click updates for a packaged copy (app_update.py): installs only the release the user's check offered.
+UPDATER = UI.UpdateInstaller(packaged=lambda: not VERSION.get("git"))
+
+
+def _offer_from_check(notes):
+    """Remember what a clicked check offered, so Update installs that release and nothing else."""
+    latest = notes.get("latest") if isinstance(notes, dict) else None
+    tag = latest.get("tag") if isinstance(latest, dict) and notes.get("update_available") else None
+    UPDATER.offer(tag if isinstance(tag, str) and tag.startswith("v") else ("v" + tag if isinstance(tag, str) else None))
 
 
 def _release_notes_check():
@@ -331,11 +348,15 @@ def load_cache():
     if data.get("version") == CACHE_VERSION:
         _state["files"] = files
         return
-    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63):
-        # Keep all compatible entries through v64. Cursor backfills available
+    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65):
+        # Keep all compatible entries through v66. Cursor backfills available
         # stores transactionally via its parser marker; archives cannot be re-read.
         # v64 only adds discovery of compressed Codex rollouts: new entries beside the
         # plain ones (now archived), deduplicated per conversation. Nothing is dropped.
+        # v65 moves Codex Fast-tier turns to "(fast)" rows: available Codex logs reparse
+        # through their codex_tier_version marker; archived entries stay as they were.
+        # v66 adds Replay's per-day "please"/"thank you" counts to available Claude and
+        # Codex logs through their courtesy_version marker; archives stay unknown.
         _state["files"] = files
         _dirty["v"] = True
         sys.stderr.write("[cache] retaining compatible entries during migration; existing ledger retained\n")
@@ -836,6 +857,291 @@ def build_payload():
     # as refresh so a response is consistent and iteration cannot race an append.
     with _refresh_lock:
         return _build_payload_locked()
+
+
+# ---------------------------------------------------------------------------
+# Replay 2026 (replay.py builds the facts; static/replay.js draws them)
+# ---------------------------------------------------------------------------
+# How long making a Replay waits for paired devices, in all.
+REPLAY_PEER_BUDGET = 6.0
+# Other ways to reach the owner's devices for Replay, registered by a downstream
+# build (Pro asks the devices on its account). Each source has
+#   refresh(budget)  ask its devices again, returning within `budget` seconds
+#   copies()         [{"device": id, "name": str, "os": str, "synced": time or None,
+#                      "status": "ok" | "stale" | "off" | "update" | "offline",
+#                      "data": RP.portable(...) or None}]
+# Copies of the same logs as this device or a paired one are left out (two apps on
+# one machine), so nothing counts twice. See docs/replay.md.
+REPLAY_SOURCES = []
+
+
+def _replay_files(skip_peers=()):
+    """The same de-duplicated aggregates /api/data reads, this device's and paired ones'."""
+    with _lock:
+        items = list(_state["files"].items())
+    local = _local_id()
+    preferences, _ = _project_preferences()
+    items += [(k, a) for k, a in _peer_items() if k.split(":", 2)[1] not in skip_peers]
+    items = N.project_items(items, local, preferences)
+    return _one_per_conversation(items), local
+
+
+def replay_portable(open_source=True):
+    """This device's own year for another of the owner's devices (RP.portable): its
+    own logs only, never a paired device's copy, read once more first as
+    build_replay does. `open_source=False` names no repository and asks GitHub
+    nothing: a downstream build passes it when the owner doesn't share project names."""
+    with _refresh_lock:
+        try:
+            _refresh_locked(verbose=False)
+        except Exception as e:      # the year as the ledger stands
+            sys.stderr.write(f"[replay] reading the latest logs: {e}\n")
+        with _lock:
+            items = list(_state["files"].items())
+        local = _local_id()
+        preferences, _ = _project_preferences()
+        files = _one_per_conversation(N.project_items(items, local, preferences))
+        return RP.portable(files, local, home=os.path.expanduser("~"), through=_dt.date.today(),
+                           repos=_replay_public_repos if open_source else None)
+
+
+def _replay_source_refresh(source, budget):
+    try:
+        source.refresh(budget)
+    except Exception as e:      # Replay still opens with the copies it has
+        sys.stderr.write(f"[replay] asking other devices: {type(e).__name__}: {e}\n")
+
+
+def _replay_copies(paired=True):
+    """The copies registered sources hold, newest first, without any that repeat
+    this device's logs or another copy's. A paired device's copy gives way to a
+    newer copy of the same logs, or of the same device (the pairing id a copy names);
+    it returns the ids of paired devices left out.
+    `paired=False`: the paired devices are left out anyway, so no copy gives way."""
+    copies = []
+    for source in REPLAY_SOURCES:
+        try:
+            got = source.copies()
+        except Exception as e:
+            sys.stderr.write(f"[replay] other devices' copies: {type(e).__name__}: {e}\n")
+            continue
+        copies += [c for c in got or () if isinstance(c, dict) and isinstance(c.get("device"), str)]
+    if not copies:
+        return [], set()
+    with _lock:
+        local_ids = RP.conversation_ids(a for _, a in _state["files"].items())
+    local = _local_id()
+    paired_aggs = {d["id"]: [] for d in (_devices_meta() if paired else ()) if not d["local"]}
+    for key, agg in (_peer_items() if paired else ()):
+        paired_aggs.setdefault(key.split(":", 2)[1], []).append(agg)
+    paired_ids = {pid: RP.conversation_ids(aggs) for pid, aggs in paired_aggs.items()}
+    paired_last = {pid: max((k.split("\t", 1)[0] for a in aggs for k in (a.get("records") or {})), default="")
+                   for pid, aggs in paired_aggs.items()}
+
+    def through(c):
+        data = c.get("data")
+        return data["through"] if isinstance(data, dict) and isinstance(data.get("through"), str) else ""
+
+    kept, skip = [], set()
+    for c in sorted(copies, key=lambda c: (through(c), c.get("synced") or 0), reverse=True):
+        data = c.get("data")
+        if isinstance(data, dict):
+            seen, rate, origin = data.get("seen"), data.get("seen_rate"), data.get("device")
+            if origin == local or RP.same_logs(seen, rate, local_ids):
+                continue                    # this machine, read by another app
+            if any(RP.same_logs(seen, rate, k["data"].get("seen"), k["data"].get("seen_rate"))
+                   for k in kept if isinstance(k.get("data"), dict)):
+                continue                    # an older copy of logs already in
+            older = [pid for pid, ids in paired_ids.items() if pid == origin or RP.same_logs(seen, rate, ids)]
+            if any(through(c) < paired_last[pid] for pid in older):
+                continue                    # the paired device's own copy is newer
+            skip.update(older)
+        kept.append(c)
+    return kept, skip
+
+
+def _replay_open_source_path():
+    return os.path.join(N.support_dir(), RP.OPEN_SOURCE_FILE)
+
+
+def _replay_slugs(folders):
+    return {pid: slug for pid, folder in folders.items() if (slug := RP.git_origin(folder))}
+
+
+def _replay_licenses(folders, slugs, pids):
+    """The license each repository's checkout carries, for the projects `pids`; GitHub names
+    are case-insensitive, so two checkouts spelling one repository differently are one
+    repository, under the first spelling (which `spelling` maps back to)."""
+    licenses, spelling = {}, {}
+    for pid in sorted(p for p in pids if p in slugs):
+        slug = spelling.setdefault(slugs[pid].casefold(), slugs[pid])
+        if not licenses.get(slug):
+            licenses[slug] = RP.checkout_license(folders[pid])
+    return licenses, spelling
+
+
+# How long this device's copy for another device's Replay waits for GitHub. The answers
+# are kept (and asked again after a day), so a slow one is in that device's next Replay.
+REPLAY_COPY_CHECK_BUDGET = 2.0
+
+
+def _replay_public_repos(folders, budget=REPLAY_COPY_CHECK_BUDGET):
+    """This device's projects whose checkout is a public GitHub repository with a recognised
+    license, as RP.portable shares them: {project id: {"slug", "license"}}. Asked of GitHub
+    as build_replay asks (another device is making its Replay), never a project without a
+    license; only public ones are named in the copy."""
+    slugs = _replay_slugs(folders)
+    licenses, spelling = _replay_licenses(folders, slugs, slugs)
+    candidates = sorted(slug for slug, spdx in licenses.items() if spdx)
+    if not candidates:
+        return {}
+    try:
+        stored = RP.refresh_open_source(_replay_open_source_path(), candidates, budget=budget)
+    except OSError as e:        # the copy still goes, without repositories
+        sys.stderr.write(f"[replay] open-source answers for another device: {e}\n")
+        return {}
+    public = {k for k, v in RP.fresh_answers(stored, RP.SHARE_MAX_AGE).items() if v.get("public")}
+    out = {}
+    for pid, slug in slugs.items():
+        first = spelling.get(slug.casefold())
+        if first and licenses.get(first) and slug.casefold() in public:
+            out[pid] = {"slug": first, "license": licenses[first]}
+    return out
+
+
+def _replay_shared_public():
+    """The repositories this device found public lately (RP.SHARE_MAX_AGE), lowercased:
+    the ones its peer export may name. An export never asks GitHub."""
+    try:
+        stored = RP.load_open_source(_replay_open_source_path()) or {}
+    except OSError as e:
+        sys.stderr.write(f"[devices] open-source answers: {e}\n")
+        stored = {}
+    return frozenset(k for k, v in RP.fresh_answers(stored, RP.SHARE_MAX_AGE).items() if v.get("public"))
+
+
+def _peer_repo_lookup(public, items=()):
+    """For the peer export: a folder's public, licensed GitHub repository, if it is among
+    `public` (_replay_shared_public: the answers this device kept when it last made a
+    Replay, or a copy). Each folder is read once per export.
+
+    `lookup(folder, label)`: a log or session with no folder of its own (OpenCode's,
+    Hermes', OpenClaw's and Cursor's stores record none per session) is the folder with
+    its project label when this device has exactly one, as RP.collect() resolves it
+    for this device's own Replay; `items` are this device's (path, aggregate) pairs."""
+    folders = {}
+    for _, agg in items:
+        if isinstance(agg, dict) and isinstance(agg.get("cwd"), str) and agg["cwd"]:
+            label = RP.display_text(agg.get("project") or "").casefold()
+            if label:
+                folders.setdefault(label, {})[RP._norm_path(agg["cwd"])] = agg["cwd"]
+    seen = {}
+
+    def folder_of(folder, label):
+        if isinstance(folder, str) and folder:
+            return folder
+        found = folders.get(RP.display_text(label or "").casefold()) if public else None
+        return next(iter(found.values())) if found and len(found) == 1 else None
+
+    def lookup(folder, label=None):
+        folder = folder_of(folder, label)
+        if not public or not folder:
+            return None
+        if folder not in seen:
+            slug, repo = RP.git_origin(folder), None
+            if slug and slug.casefold() in public:
+                spdx = RP.checkout_license(folder)
+                repo = {"slug": slug, "license": spdx} if spdx else None
+            seen[folder] = repo
+        return seen[folder]
+    return lookup
+
+
+def build_replay(paired=True, open_source=True):
+    """Replay's facts, from the logs as they are now: the background refresh runs every
+    --interval seconds, so read once more first and the film includes the last minute too.
+    `paired=False` leaves out the devices paired here (a source's copies still count):
+    Pro's web view uses it when its owner doesn't share other devices' usage.
+    `open_source=False` makes it without the open-source chapter and asks GitHub nothing:
+    Pro's web view, when its owner doesn't share project names."""
+    # Paired devices are asked again meanwhile, so their latest days are in it too;
+    # one that doesn't answer within a few seconds keeps its last copy, and the
+    # coverage line says from when.
+    pulling = [threading.Thread(target=sync_peers_now, name="replay-peers", daemon=True)] if paired else []
+    left_out = set() if paired else {d["id"] for d in _devices_meta() if not d["local"]}
+    pulling += [threading.Thread(target=_replay_source_refresh, args=(source, REPLAY_PEER_BUDGET),
+                                 name="replay-devices", daemon=True) for source in REPLAY_SOURCES]
+    for thread in pulling:
+        thread.start()
+    with _refresh_lock:
+        try:
+            _refresh_locked(verbose=False)
+        except Exception as e:      # Replay still opens, with the ledger as it stood
+            sys.stderr.write(f"[replay] reading the latest logs: {e}\n")
+    waited = time.monotonic() + REPLAY_PEER_BUDGET + 1
+    for thread in pulling:
+        thread.join(max(0.0, waited - time.monotonic()))
+    with _refresh_lock:
+        copies, skip = _replay_copies(paired)
+        skip |= left_out
+        files, local = _replay_files(skip)
+        today = _dt.date.today()
+        data = RP.collect(files, local, home=os.path.expanduser("~"), through=RP.window(today),
+                          copies=[c for c in copies if isinstance(c.get("data"), dict)])
+    devices = [d for d in _devices_meta() if d["id"] not in skip]
+    devices += [{"id": c["device"], "name": c.get("name") or "Other device", "os": c.get("os") or "",
+                 "local": False, "synced": c.get("synced"), "status": c.get("status"),
+                 "error": c.get("status") in ("stale", "update", "offline") or None} for c in copies]
+    slugs = _replay_slugs(data["folders"]) if open_source else {}
+    active = {r["project"] for r in data["rows"] if r["user"] and r["project"]}
+    # The license is read from each project's own checkout, so a project without a
+    # recognised license file is never asked about: its repository name stays here.
+    # GitHub names are case-insensitive: two checkouts spelling one repository differently
+    # are one candidate, under the first spelling.
+    licenses, _ = _replay_licenses(data["folders"], slugs, active)
+    candidates = sorted(slug for slug, spdx in licenses.items() if spdx)
+    # Which of them are public: asked of GitHub as the Replay is made (kept for a day), so
+    # the open-source chapter is in it whenever there is one. A check that couldn't finish
+    # says so ("status") rather than leaving the chapter out silently.
+    path = _replay_open_source_path()
+    if candidates:
+        stored = RP.refresh_open_source(path, candidates)
+    else:       # nothing to ask, but what this device found lately still counts (below)
+        try:
+            stored = (RP.load_open_source(path) or {}) if open_source else {}
+        except OSError as e:
+            sys.stderr.write(f"[replay] open-source answers: {e}\n")
+            stored = {}
+    status = RP.open_source_status(path, candidates) if candidates else "ok"
+    # The other devices' own public repositories, as each found them from its checkouts
+    # (each of their rows names its own): a project worked on there has no folder here.
+    # Where this device has its own answer from the last day (RP.RECHECK_AFTER) about
+    # the same repository, that stands, even without a checkout here now (a "not
+    # public" too); an older answer kept here, or a check that didn't finish, gives way
+    # to theirs.
+    answers = dict(stored.get("repos") or {})
+    mine = set(RP.fresh_answers(stored, RP.RECHECK_AFTER))
+    for repo in (data.get("shared_repos") or {}).values() if open_source else ():
+        key = repo["slug"].casefold()
+        if not any(spdx for slug, spdx in licenses.items() if slug.casefold() == key):
+            licenses[repo["slug"]] = repo["license"]
+        if key not in mine:
+            for old in [k for k in answers if k.casefold() == key]:
+                answers.pop(old)
+            answers[repo["slug"]] = {"public": True}
+    found = RP.open_source_activity(data["rows"], slugs, answers, licenses) if open_source else None
+    profile = RP.profile(data["rows"], data["hourly"], data["courtesy"], data["labels"],
+                         devices, local, today, open_source=found,
+                         hourly_devices=data["hourly_devices"],
+                         courtesy_devices=data["courtesy_devices"],
+                         models=data["models"], maker_of=P.vendor_of)
+    name = re.match(r"\s*([^\W\d_][\w.\-]{0,30})['’]s\b", DEVICE.get("name") or "")
+    return {"profile": profile, "generated_at": time.time(),
+            "name_hint": name.group(1) if name else "",
+            "open_source": {"candidates": len(candidates), "checked_at": stored.get("checked_at"),
+                            "status": status,
+                            "checked": len([s for s in candidates if s.casefold() in
+                                            {k.casefold() for k in (stored.get("repos") or {})}])}}
 
 
 def set_session_name(body):
@@ -1829,9 +2135,10 @@ def _build_payload_locked():
                          "verified OpenAI list rates (e.g. GPT-6 Sol $2/$10, cached $0.20; GPT-6.1 Sol cached $0.10), each "
                          "day priced at the rate in force then — OpenAI cut GPT-5.6 prices on "
                          "2026-07-30 and 2026-08-21; a >272K-input surcharge is not modeled, so "
-                         "heavy-context sessions may be higher. Gemini 4 Argon and Carbon use "
-                         "Google's rates through 2026-11-30 ($2 input/$10 output, cached input "
-                         "$0.10 per Mtok); Gemini 4 Hydrogen is $1.50/$7.50, cached $0.075. "
+                         "heavy-context sessions may be higher. Gemini 4 Argon and Carbon are "
+                         "$4 input/$20 output, cached input $0.20 per Mtok, from 2026-12-01 "
+                         "($2/$10/$0.10 before); Gemini 4 Hydrogen is $1.50/$7.50, cached $0.075; "
+                         "Gemini 4 Neon is $3/$15, cached $0.15. "
                          "Other Gemini text models use Standard rates for prompts "
                          "up to 200K tokens. "
                          "Actual "
@@ -1843,6 +2150,11 @@ def _build_payload_locked():
                          "SDK shutdown summaries; missing usage is shown as unavailable or partial, "
                          "never estimated from chat length. GLM 5.3 uses Cloudflare Workers AI "
                          "list rates ($1.40 input/$4.40 output/$0.26 cached input per Mtok). "
+                         "Meta Muse models use Meta Model API Standard rates (Spark $1.25/$4.25, "
+                         "Wonder $4/$20, Ember 1.0 $0.10/$0.50, Spark Contributor $0.10/$0.20); "
+                         "Muse Ember 1.1 $0.07/$0.35, shown at that list rate although Meta makes it "
+                         "free through 2026-12-15; Ember 1.0 requests over "
+                         "200K input tokens may cost more. "
                          "Older chats and requests still in progress are estimated from visible "
                          "message text, excluding hidden context (files, system prompts and tool "
                          "outputs), so those estimates can undercount. Request count and the "
@@ -2564,7 +2876,9 @@ def _devices_meta():
 _EXPORT_KEYS = ("source", "path", "mtime", "archived", "project", "title", "branch", "editor",
                 "entry", "cliver", "subagent", "first_ts", "last_ts", "records", "tools",
                 "skills", "ctx", "hourly", "reads", "totals", "sessions", "open_ctx",
-                "opencode_ids", "opencode_messages", "compactions", "copilot_sdk", "antigravity", "cursor")
+                "opencode_ids", "opencode_messages", "compactions", "copilot_sdk", "antigravity", "cursor",
+                # per-day counts only ({date: [readable, please, thanks]}), never prompt text
+                "courtesy")
 _ANTIGRAVITY_SESSION_EXPORT_KEYS = frozenset((
     "_sid", "id", "conversation_id", "title", "project", "branch", "model", "start", "end",
     "subagent", "subagent_type", "subagent_role", "parent_id", "root_id", "nesting_depth",
@@ -2879,9 +3193,30 @@ def _cursor_store_export_key(path):
     return "cursor:store:" + digest
 
 
-def _export_agg(agg):
+def _export_repos(agg, out, repo_of):
+    """Name the public, licensed repository a log's folder is a checkout of, for Replay's
+    open-source chapter on the receiving device (the log's folder is not exported for it).
+    A file that holds several sessions (a store: OpenCode, Hermes, OpenClaw, Cursor) names
+    it per session, as the receiver reads it (RP._buckets); the ledger's own dicts are
+    never changed."""
+    sessions = out.get("sessions")
+    if (isinstance(sessions, list) and sessions
+            and all(isinstance(s, dict) and "records" in s for s in sessions)):
+        named = [(s, repo_of(s.get("cwd") or agg.get("cwd"), s.get("project") or agg.get("project")))
+                 for s in sessions]
+        if any(r for _, r in named):
+            out["sessions"] = [dict(s, replay_repo=r) if r else s for s, r in named]
+        return
+    repo = repo_of(agg.get("cwd"), agg.get("project"))
+    if repo:
+        out["replay_repo"] = repo
+
+
+def _export_agg(agg, repo_of=None):
     a = (_cursor_export_agg(agg) if agg.get("source") == "cursor"
          else {k: agg[k] for k in _EXPORT_KEYS if k in agg})
+    if repo_of is not None:
+        _export_repos(agg, a, repo_of)
     if agg.get("source") == "antigravity":
         # Keep only the safe summary contract. In particular, the private
         # workspace cwd used by the local editor projection never leaves here.
@@ -2920,8 +3255,11 @@ def _export_agg(agg):
 
 
 def _export_body():
-    """gzip'd JSON of this machine's own aggregates, rebuilt only when they changed."""
-    etag = f'"{_local_id()[:12]}-{_START}-{_gen["v"]}-{CACHE_VERSION}"'
+    """gzip'd JSON of this machine's own aggregates, rebuilt only when they changed (or
+    the repositories it may name for Replay did: GitHub's answers are kept apart)."""
+    public = _replay_shared_public()
+    named = hashlib.sha256("\n".join(sorted(public)).encode("utf-8")).hexdigest()[:8]
+    etag = f'"{_local_id()[:12]}-{_START}-{_gen["v"]}-{CACHE_VERSION}-{named}"'
     cached = _peer["export"]
     if cached and cached[0] == etag:
         return cached
@@ -2939,6 +3277,9 @@ def _export_body():
         antigravity_selected = {id(a) for a in antigravity}
         files = {}
         unknown_antigravity = 0
+        # Replay's open-source chapter on the other device: which of these folders are
+        # public, licensed repositories (only the repository is added, never a folder).
+        repo_of = _peer_repo_lookup(public, items)
         for path, aggregate in items:
             source = aggregate.get("source")
             if source == "claude" and id(aggregate) not in claude_selected:
@@ -2961,7 +3302,7 @@ def _export_body():
                     continue
             else:
                 export_key = path
-            files[export_key] = _export_agg(aggregate)
+            files[export_key] = _export_agg(aggregate, repo_of)
     finally:
         _refresh_lock.release()
     doc = {"proto": PEER_PROTO, "cache_version": CACHE_VERSION, "device_id": _local_id(),
@@ -3170,7 +3511,7 @@ def _alt_addrs(headers):
     return out[:4]
 
 
-def _pull(addr, code, etag=None):
+def _pull(addr, code, etag=None, timeout=30):
     """(export, etag, other addresses) from another device. export is None when
     it hasn't changed."""
     host, port = _reach(addr)
@@ -3181,7 +3522,7 @@ def _pull(addr, code, etag=None):
     if etag:
         req.add_header("If-None-Match", etag)
     try:
-        with _NO_PROXY.open(req, timeout=30) as r:
+        with _NO_PROXY.open(req, timeout=timeout) as r:
             raw = r.read(PEER_MAX_BYTES + 1)
             new_etag = r.headers.get("ETag")
             alts = _alt_addrs(r.headers)
@@ -3234,19 +3575,23 @@ def _store_mirror(pid, data):
     _set_mirror(pid, m)
 
 
-def _pull_any(p, etag):
+def _pull_any(p, etag, timeout=30, deadline=None):
     """_pull, trying the address that last worked, then the one the user typed,
     then the others the device said it answers on. An IP changes when the router
     hands out a new one, and a .local name sometimes fails to resolve, so one of
-    the others often still works."""
+    the others often still works. Past `deadline` (time.time()) no further address
+    is tried."""
     tried, first = [], None
     for a in [p.get("last_addr"), p.get("addr")] + list(p.get("alts") or []):
         k = _addr_key(a)
         if not k or k in tried:
             continue
+        left = timeout if deadline is None else min(timeout, deadline - time.time())
+        if left <= 0.2:
+            break
         tried.append(k)
         try:
-            data, etag, alts = _pull(a, p.get("code"), etag)
+            data, etag, alts = _pull(a, p.get("code"), etag, timeout=left)
         except _Unreachable as e:
             first = first or e
             continue
@@ -3257,14 +3602,15 @@ def _pull_any(p, etag):
     raise first or ValueError("This device has no address saved. Disconnect and connect again.")
 
 
-def _sync_peer(pid):
+def _sync_peer(pid, timeout=30, deadline=None):
     """Pull one connected device. Call with _sync_lock held."""
     p = _peer_cfg()["peers"].get(pid)
     if p is None:
         return
     p["last_try"] = time.time()
     try:
-        data, etag = _pull_any(p, p.get("etag") if pid in _peer["mirrors"] else None)
+        data, etag = _pull_any(p, p.get("etag") if pid in _peer["mirrors"] else None,
+                               timeout=timeout, deadline=deadline)
         if data is not None:
             if data["device_id"] != pid:
                 raise ValueError("A different device now answers at that address. "
@@ -3278,6 +3624,23 @@ def _sync_peer(pid):
         p["error"] = str(e)
     with _peer_lock:
         _save_peer_cfg()
+
+
+def sync_peers_now(budget=None, per_address=4.0):
+    """Pull every connected device once more, within `budget` seconds in all, so a
+    view made right now (Replay) includes their latest days. A device that doesn't
+    answer in time keeps its last copy and its error says so."""
+    deadline = time.time() + (REPLAY_PEER_BUDGET if budget is None else budget)
+    for pid in list(_peer_cfg()["peers"]):
+        left = deadline - time.time()
+        if left <= 0.2 or not _sync_lock.acquire(timeout=left):
+            break
+        try:
+            _sync_peer(pid, timeout=per_address, deadline=deadline)
+        except Exception as e:                 # one bad pull never stops Replay
+            sys.stderr.write(f"[devices] pulling {pid} for Replay: {e}\n")
+        finally:
+            _sync_lock.release()
 
 
 def peer_puller(stopping=None):
@@ -3457,6 +3820,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(refresh_sync()))
         elif route == "/api/accounts":
             self._send(200, json.dumps(build_account_payload()))
+        elif route == "/api/update":
+            # What a one-click update is doing (app_update.py); no network.
+            if not self._loopback_client():
+                self._send(403, json.dumps({"error": "updates are available only on this machine"}))
+                return
+            self._send(200, json.dumps({"install": UPDATER.snapshot()}))
         elif route == "/api/release-notes":
             if not self._loopback_client():
                 self._send(403, json.dumps({"error": "release notes are available only on this machine"}))
@@ -3530,6 +3899,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 import traceback; traceback.print_exc()
                 self._send(500, json.dumps({"error": str(e)}))
+        elif route == "/api/replay":
+            try:
+                self._send(200, json.dumps(build_replay(), allow_nan=False))
+            except Exception as e:
+                import traceback; traceback.print_exc()
+                self._send(500, json.dumps({"error": "Replay couldn't be prepared: " + type(e).__name__}))
         elif route == "/api/devices":
             try:
                 self._send(200, json.dumps(devices_status()))
@@ -3643,6 +4018,47 @@ class Handler(BaseHTTPRequestHandler):
             "/api/local-servers/start",
             "/api/local-servers/restart",
         }
+        if route == "/api/replay/save":
+            # It writes a file into this machine's Downloads, so only this machine's
+            # own page may ask, through the usual JSON guard.
+            if not self._loopback_client():
+                self._discard_small_post_body()
+                self._send(403, json.dumps({"error": "Replay files are saved only on this machine"}))
+                return
+            if not self._csrf_ok():
+                self._discard_small_post_body()
+                self._send(403, json.dumps({"error": "cross-site request refused"}))
+                return
+            try:
+                raw_length = self.headers.get("Content-Length", "") or ""
+                if self.headers.get("Transfer-Encoding") or not raw_length.isascii() or not raw_length.isdecimal():
+                    raise ValueError("invalid request body length")
+                length = int(raw_length)
+                limit = (RP.SAVE_LIMIT * 4) // 3 + 4096
+                if not 0 < length <= limit:
+                    self._send(413, json.dumps({"error": "That file is too large to save."}))
+                    return
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError("expected a JSON object")
+            except (ValueError, UnicodeDecodeError):
+                self._send(400, json.dumps({"error": "invalid JSON body"}))
+                return
+            try:
+                if set(body) != {"name", "data"} or not isinstance(body.get("data"), str):
+                    raise ValueError("Invalid Replay save request.")
+                try:
+                    data = base64.b64decode(body["data"], validate=True)
+                except (binascii.Error, ValueError):
+                    raise ValueError("That isn't a finished Replay file.") from None
+                saved = RP.save_file(body.get("name"), data)
+                result = {"ok": True, "name": os.path.basename(saved), "folder": os.path.dirname(saved)}
+                self._send(200, json.dumps(result))
+            except ValueError as e:
+                self._send(400, json.dumps({"error": str(e)}))
+            except OSError as e:
+                self._send(500, json.dumps({"error": "Couldn't save the file: " + (e.strerror or type(e).__name__)}))
+            return
         if route in ("/api/settings", "/api/cache", "/api/update", "/api/devices", "/api/refresh", "/api/native", "/api/shutdown", "/api/sync", "/api/session-name", "/api/accounts", "/api/backups", "/api/release-notes") or route in local_server_routes:
             if route in local_server_routes and not self._loopback_client():
                 self._discard_small_post_body()
@@ -3651,6 +4067,11 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/release-notes" and not self._loopback_client():
                 self._discard_small_post_body()
                 self._send(403, json.dumps({"error": "release notes are available only on this machine"}))
+                return
+            # Updating replaces this installation; like GET /api/update, only this machine may ask.
+            if route == "/api/update" and not self._loopback_client():
+                self._discard_small_post_body()
+                self._send(403, json.dumps({"error": "updates can be managed only on this machine"}))
                 return
             if not self._csrf_ok():
                 self._discard_small_post_body()
@@ -3701,15 +4122,20 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if route == "/api/release-notes":
                     action = body.get("action")
-                    expected = {"action", "claim"} if action == "shown" else {"action"}
-                    if action not in ("claim", "shown", "check") or set(body) != expected:
+                    expected = ({"action", "claim"} if action == "shown"
+                                else {"action", "channel"} if action == "channel" else {"action"})
+                    if action not in ("claim", "shown", "check", "channel") or set(body) != expected:
                         raise ValueError("Invalid release notes action or request fields.")
                     if action == "shown":
                         claim = body.get("claim")
                         if not isinstance(claim, str) or not re.fullmatch(r"[0-9a-f]{64}", claim):
                             raise ValueError("The release notes display claim is invalid or expired.")
                     service = RN.ReleaseNotes(APP_DIR, VERSION)
-                    if action == "claim":
+                    if action == "channel":
+                        # Saves the pick only; what it offers shows at the next clicked check.
+                        RN.set_channel(body.get("channel"))
+                        result = service.status()
+                    elif action == "claim":
                         result = service.claim()
                     elif action == "shown":
                         result = service.shown(body["claim"])
@@ -3747,11 +4173,17 @@ class Handler(BaseHTTPRequestHandler):
                     notify_refresh()
                 elif route == "/api/update":
                     action = body.get("action")
-                    if action not in ("check", "apply"):
+                    if action not in ("check", "apply", "install") or set(body) != {"action"}:
                         raise ValueError("unknown action")
-                    result = update_action(action)
+                    if action == "install":
+                        result = {"install": UPDATER.start()}
+                    else:
+                        result = update_action(action)
                     if action == "check":
                         result["release_notes"] = _release_notes_check()
+                        if result.get("download_only"):
+                            _offer_from_check(result["release_notes"])
+                            result["install"] = UPDATER.snapshot()
                 elif route == "/api/devices":
                     result = devices_action(body)
                     notify_refresh()

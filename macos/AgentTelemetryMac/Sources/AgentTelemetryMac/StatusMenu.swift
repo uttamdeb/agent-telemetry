@@ -26,7 +26,6 @@ private enum LocalServerAction: Equatable {
 
 @MainActor
 private final class StatusMenuState: ObservableObject {
-    @Published var expanded = false
     @Published var recentServersExpanded = false
     @Published var pendingServer: LocalServer?
     @Published var pendingAction: LocalServerAction?
@@ -38,12 +37,51 @@ private final class StatusMenuState: ObservableObject {
 
 @MainActor
 final class MenuBarPopoverLayout: ObservableObject {
+    static let width: CGFloat = 310
     @Published var maximumScrollHeight: CGFloat = 400
     @Published var detailsExpanded = false
+    var contentHeight: CGFloat = 400
+    var desiredHeight: CGFloat { min(contentHeight, detailsExpanded ? 400 : 390) }
 
     func constrainScrollHeight(availableHeight: CGFloat, fixedHeight: CGFloat) {
-        let desiredHeight: CGFloat = detailsExpanded ? 400 : 360
         maximumScrollHeight = max(0, min(desiredHeight, availableHeight - fixedHeight))
+    }
+}
+
+/// Match the tray and dashboard switches, keeping keyboard focus and VoiceOver's toggle semantics.
+private struct DesktopSwitch: ToggleStyle {
+    var iconOnly = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        let width: CGFloat = iconOnly ? 40 : 36
+        let height: CGFloat = width / 2
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack {
+                if !iconOnly {
+                    configuration.label
+                    Spacer()
+                }
+                Capsule()
+                    .fill(on ? Color.primary : Color.secondary.opacity(0.35))
+                    .frame(width: width, height: height)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Circle()
+                            .fill(on ? Color(nsColor: .windowBackgroundColor) : Color.primary)
+                            .frame(width: height - 4, height: height - 4)
+                            .padding(2)
+                    }
+            }
+            .frame(minHeight: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+        }
     }
 }
 
@@ -60,10 +98,7 @@ struct StatusMenu: View {
     let onDisclosureChange: (Bool) -> Void
 
     @StateObject private var disclosure = StatusMenuState()
-    private var detailsExpanded: Bool {
-        get { disclosure.expanded }
-        nonmutating set { disclosure.expanded = newValue }
-    }
+    private var detailsExpanded: Bool { layout.detailsExpanded }
 
     private var monitoringBinding: Binding<Bool> {
         Binding(
@@ -85,48 +120,51 @@ struct StatusMenu: View {
             todaySummary
                 .padding(.top, 12)
 
+            Button {
+                layout.detailsExpanded.toggle()
+                onDisclosureChange(detailsExpanded)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "gearshape")
+                    Text("Settings")
+                    Spacer()
+                    Image(systemName: detailsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .frame(height: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(detailsExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(detailsExpanded ? "Hide settings" : "Show settings")
+
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 12) {
                     if let message = backend.status.message {
-                        Label(message, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Retry") { backend.start() }
-                            .buttonStyle(.bordered)
-                    }
-
-                    recentActivitySection
-                    localServersSection
-
-                    Button {
-                        detailsExpanded.toggle()
-                        onDisclosureChange(detailsExpanded)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: detailsExpanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .frame(width: 14)
-                            Text("Details & settings")
-                                .font(.caption.weight(.semibold))
-                            Spacer(minLength: 0)
+                        HStack {
+                            Label(message, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Retry") { backend.start() }
                         }
-                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(detailsExpanded ? "Expanded" : "Collapsed")
-                    .accessibilityHint(detailsExpanded ? "Hide details and settings" : "Show details and settings")
-
                     if detailsExpanded {
                         settingsContent
-                            .padding(.leading, 21)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
+                    recentActivitySection
+                    localServersSection
                 }
-                .padding(.top, 12)
+                .padding(.vertical, 4)
+                .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }) { height in
+                    guard height > 0, layout.contentHeight != height else { return }
+                    layout.contentHeight = height
+                    onDisclosureChange(detailsExpanded)
+                }
             }
-            .frame(height: min(detailsExpanded ? 400 : 360, layout.maximumScrollHeight), alignment: .top)
+            .id(detailsExpanded) // Reveal the form immediately even after scrolling through servers.
+            .frame(height: layout.maximumScrollHeight, alignment: .top)
             .scrollIndicators(.automatic)
 
             Button(action: openDashboard) {
@@ -136,10 +174,13 @@ struct StatusMenu: View {
                     Image(systemName: "arrow.up.right")
                     Spacer()
                 }
-                .padding(.vertical, 2)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                .frame(minHeight: 32)
+                .background(Color.primary, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
+            .buttonStyle(.plain)
             .padding(.top, 8)
 
             HStack {
@@ -159,7 +200,7 @@ struct StatusMenu: View {
             .padding(.top, 8)
         }
         .padding(14)
-        .frame(width: 310)
+        .frame(width: MenuBarPopoverLayout.width)
         .onChange(of: settings.refreshIntervalSeconds) { _ in
             backend.refreshIntervalDidChange()
         }
@@ -624,8 +665,7 @@ struct StatusMenu: View {
             }
             Spacer(minLength: 8)
             Toggle("Monitoring", isOn: monitoringBinding)
-                .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(DesktopSwitch(iconOnly: true))
                 .disabled(backend.status == .starting || backend.status == .stopping)
                 .accessibilityLabel(backend.isMonitoring ? "Stop monitoring" : "Start monitoring")
         }
@@ -652,6 +692,7 @@ struct StatusMenu: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
+        .help("Today across all tools and connected devices. Dashboard filters do not apply.")
     }
 
     private func metric(title: String, value: String) -> some View {
@@ -669,21 +710,33 @@ struct StatusMenu: View {
 
     private var settingsContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Menu bar display", selection: $settings.menuBarDisplay) {
-                ForEach(AppSettings.MenuBarDisplay.allCases) { mode in
-                    Text(mode.title).tag(mode)
+            HStack {
+                Text("Menu bar display")
+                Spacer()
+                Picker("Menu bar display", selection: $settings.menuBarDisplay) {
+                    ForEach(AppSettings.MenuBarDisplay.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 138)
             }
-            .pickerStyle(.segmented)
 
-            Picker("Shared refresh", selection: $settings.refreshIntervalSeconds) {
-                Text("15 sec").tag(15)
-                Text("1 min").tag(60)
-                Text("5 min").tag(300)
-                Text("15 min").tag(900)
-                Text("Manual").tag(0)
+            HStack {
+                Text("Refresh interval")
+                Spacer()
+                Picker("Refresh interval", selection: $settings.refreshIntervalSeconds) {
+                    Text("15 sec").tag(15)
+                    Text("1 min").tag(60)
+                    Text("5 min").tag(300)
+                    Text("15 min").tag(900)
+                    Text("Manual").tag(0)
+                }
+                .labelsHidden()
+                .frame(width: 138, alignment: .trailing)
+                .disabled(!backend.isMonitoring || backend.changingInterval)
             }
-            .disabled(!backend.isMonitoring || backend.changingInterval)
 
             Toggle("Open at login", isOn: loginBinding)
             Toggle("Start monitoring automatically", isOn: $settings.startMonitoringAutomatically)
@@ -691,7 +744,7 @@ struct StatusMenu: View {
 
             if let message = settings.loginItemMessage {
                 Text(message)
-                    .font(.system(size: 9))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -702,7 +755,12 @@ struct StatusMenu: View {
             .disabled(!backend.canImportExistingData)
             .help("Copy an existing AgentTelemetry cache into this app without changing the original.")
         }
+        .font(.system(size: 12))
+        .toggleStyle(DesktopSwitch())
         .controlSize(.small)
+        .padding(10)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
     }
 
     private func chooseImportFolder() {

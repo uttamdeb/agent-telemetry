@@ -56,3 +56,52 @@ later.
 
 **2.3.0** is the stable release of the 2.2.1–2.2.4 betas: app, extension (a regular release on both stores, packaged
 without `--pre-release`) and PyPI package all 2.3.0. Betas after it start at 2.3.1.
+
+The 2.3.1 betas (`v2.3.1-beta.<n>`) ship the app and the extension as **2.3.1**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.2 or later.
+
+The 2.3.2 betas (`v2.3.2-beta.<n>`) ship the app and the extension as **2.3.2**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.3 or later.
+
+The 2.3.3 betas (`v2.3.3-beta.<n>`) ship the app and the extension as **2.3.3**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.4 or later.
+
+The app moved to **2.3.4** on `beta` with no open-source release (nothing in the free app changed since 2.3.3 beta 1),
+so AgentTelemetry Pro 2.3.4, which must match the open-source version it is built on, can ship. The extension followed
+as a **2.3.4** pre-release on both stores (the same code, its version in step with the app). The stable extension that
+follows, and the next open-source release, must be 2.3.5 or later.
+
+The 2.3.5 betas (`v2.3.5-beta.<n>`) ship the app and the extension as **2.3.5**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.6 or later.
+
+The 2.3.6 betas (`v2.3.6-beta.<n>`) ship the app and the extension as **2.3.6**, the extension as a pre-release on
+both stores. Nothing in the free app changed since 2.3.5 beta 1: the release keeps its version in step with
+AgentTelemetry Pro 2.3.6. The stable extension that follows must be 2.3.7 or later.
+
+The 2.3.7 betas (`v2.3.7-beta.<n>`) ship the app and the extension as **2.3.7**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.8 or later.
+
+The 2.3.8 betas (`v2.3.8-beta.<n>`) ship the app and the extension as **2.3.8**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.9 or later.
+
+The 2.3.9 betas (`v2.3.9-beta.<n>`) ship the app and the extension as **2.3.9**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.10 or later.
+
+The 2.3.10 betas (`v2.3.10-beta.<n>`) ship the app and the extension as **2.3.10**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.11 or later.
+
+The 2.3.11 betas (`v2.3.11-beta.<n>`) ship the app and the extension as **2.3.11**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.12 or later.
+
+The 2.3.12 betas (`v2.3.12-beta.<n>`) ship the app and the extension as **2.3.12**, the extension as a pre-release on
+both stores. The stable extension that follows must be 2.3.13 or later.
+
+The 2.3.13 betas (`v2.3.13-beta.<n>`) use extension **2.3.13** as a pre-release.
+The next stable extension must be 2.3.14 or later.
+
+The 2.3.14 betas (`v2.3.14-beta.<n>`) use extension **2.3.14** as a pre-release.
+The next stable extension must be 2.3.15 or later.
+
+**2.4.0** is the stable release of the 2.3.1–2.3.14 betas, built from the 2.3.14 code: app, extension (a regular release
+on both stores, packaged without `--pre-release`) and PyPI package all 2.4.0. Betas after it start at 2.4.1, so the next
+extension, stable or pre-release, must be 2.4.1 or later.

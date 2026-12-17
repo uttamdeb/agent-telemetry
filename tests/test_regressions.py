@@ -61,6 +61,73 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(P._normalize_opencode("gpt-6.1-terra", "openai"), "GPT-6.1 Terra")
         self.assertEqual(P.price_of("GPT-6.1 Sol", "2026-10-30"), (2, 10, 2.50, 0, 0.10), "Sol unchanged")
 
+    def test_gpt_6_2_astra_and_sol_are_named_and_priced_from_every_source(self):
+        # Verified against developers.openai.com/api/docs/pricing and the model pages (2026-11-18):
+        # launched 2026-11-17. Astra $8 / $40, cached $0.40, 30-minute cache write $10; Sol $2 / $10,
+        # cached $0.10, write $2.50, unchanged from 6.1. Short context. Both priced at $0 before.
+        rates = {"Astra": (8, 40, 10.00, 0, 0.40), "Sol": (2, 10, 2.50, 0, 0.10)}
+        for tier, rate in rates.items():
+            name = f"GPT-6.2 {tier}"
+            for raw in (f"gpt-6.2-{tier.lower()}", f"openai/gpt-6.2-{tier.lower()}", name, f"OpenAI: {name}"):
+                with self.subTest(raw=raw):
+                    self.assertEqual(P._canonicalize(raw), name)
+                    self.assertEqual(P.price_of(raw, "2026-11-18"), rate)
+            self.assertEqual(P.normalize_codex(f"gpt-6.2-{tier.lower()}"), name)
+            self.assertEqual(P.normalize_copilot(f"gpt-6.2-{tier.lower()}", ""), name)
+            self.assertEqual(P._normalize_opencode(f"gpt-6.2-{tier.lower()}", "openai"), name)
+        self.assertEqual(P.price_of("GPT-6 Astra", "2026-11-18"), (10, 50, 12.50, 0, 1), "GPT-6 Astra unchanged")
+        self.assertEqual(P.price_of("GPT-6.1 Sol", "2026-11-18"), (2, 10, 2.50, 0, 0.10), "6.1 Sol unchanged")
+
+    def test_gpt_6_3_astra_is_priced_and_sol_waits_for_its_own_published_rates(self):
+        # Astra launched by 2026-12-12: its model page and OpenAI's pricing page list $8 / $40, cached
+        # $0.40, 30-minute cache write $10 (short context), Fast 2x. Sol has no model page or pricing row
+        # yet, so it keeps its name and reads $0 rather than borrowing a rate; adding its verified row
+        # later reprices everything, because prices are computed when a page is served.
+        rates = {"Astra": (8, 40, 10.00, 0, 0.40), "Sol": (0, 0, 0, 0, 0)}
+        fast = {"Astra": (16, 80, 20, 0, 0.80), "Sol": (0, 0, 0, 0, 0)}
+        for tier in ("Astra", "Sol"):
+            name = f"GPT-6.3 {tier}"
+            for raw in (f"gpt-6.3-{tier.lower()}", f"openai/gpt-6.3-{tier.lower()}", name, f"OpenAI: {name}",
+                        f"gpt-6.3-{tier.lower()}-2026-12-16"):
+                with self.subTest(raw=raw):
+                    self.assertEqual(P._canonicalize(raw), name)
+                    self.assertEqual(P.price_of(raw, "2026-12-12"), rates[tier])
+            self.assertEqual(P.normalize_codex(f"gpt-6.3-{tier.lower()}"), name)
+            self.assertEqual(P.normalize_copilot(f"gpt-6.3-{tier.lower()}", ""), name)
+            self.assertEqual(P._normalize_opencode(f"gpt-6.3-{tier.lower()}", "openai"), name)
+            self.assertEqual(P.vendor_of(name), "OpenAI")
+            self.assertEqual(P.price_of(name + P.FAST_SUFFIX), fast[tier])
+        self.assertEqual(P.price_of("GPT-6.2 Astra", "2026-12-12"), rates["Astra"], "6.2 Astra unchanged")
+
+    def test_mai_code_models_are_named_and_priced_from_every_source(self):
+        # GitHub's models-and-pricing page (2026-11-18): MAI Code 2 $0.50 / $2.50, cached $0.025 and
+        # MAI Code 2 Flash $0.05 / $0.25, cached $0.005, both promotional until 2027-05-17 (the later
+        # rate is not encoded ahead of time); MAI-Code-1.1-Flash $0.20 / $1.20, cached $0.02. Only the
+        # exact "MAI-Code-1.1-Flash" spelling priced before; OpenCode's lower-case id read $0.
+        expected = {
+            "MAI Code 2": (0.50, 2.50, 0, 0, 0.025),
+            "MAI Code 2 Flash": (0.05, 0.25, 0, 0, 0.005),
+            "MAI-Code-1.1-Flash": (0.20, 1.20, 0, 0, 0.02),
+        }
+        aliases = {
+            "MAI Code 2": ("MAI Code 2", "mai-code-2", "MAI-Code-2", "microsoft/mai-code-2"),
+            "MAI Code 2 Flash": ("MAI Code 2 Flash", "mai-code-2-flash", "MAI-Code-2-Flash",
+                                 "microsoft/mai-code-2-flash"),
+            "MAI-Code-1.1-Flash": ("MAI-Code-1.1-Flash", "mai-code-1.1-flash", "MAI Code 1.1 Flash",
+                                   "microsoft/mai-code-1.1-flash"),
+        }
+        for name, spellings in aliases.items():
+            for raw in spellings:
+                with self.subTest(raw=raw):
+                    self.assertEqual(P._canonicalize(raw), name)
+                    self.assertEqual(P._normalize_opencode(raw, "microsoft"), name)
+                    self.assertEqual(P.normalize_copilot(raw, ""), name)
+                    self.assertEqual(P.price_of(raw, "2026-11-18"), expected[name])
+        # a version with no price row keeps its own spelling instead of borrowing another's rate
+        for raw in ("MAI-Code-1-Flash", "MAI-Code-1.1", "MAI Code 3"):
+            with self.subTest(raw=raw):
+                self.assertEqual(P.price_of(raw, "2026-11-18"), (0, 0, 0, 0, 0))
+
     def test_fable_and_mythos_5_2_are_named_and_priced_from_every_source(self):
         # Verified against platform.claude.com pricing and release notes (2026-11-10): launched
         # 2026-11-09 at $8 / $40, cache writes $10 / $16, cache read $0.20 (0.025x input); fast
@@ -106,7 +173,11 @@ class RegressionTests(unittest.TestCase):
         for name in aliases:
             with self.subTest(name=name):
                 self.assertEqual(P._canonicalize(name), "Gemini 4 Argon")
-                self.assertEqual(P.price_of(name), (2, 10, 0, 0, 0.1))
+                # $2 / $10 / $0.10 through 2026-11-30, $4 / $20 / $0.20 from 2026-12-01
+                # (in effect on aistudio.google.com/docs/pricing, checked 2026-12-08)
+                self.assertEqual(P.price_of(name, "2026-11-30"), (2, 10, 0, 0, 0.1))
+                self.assertEqual(P.price_of(name, "2026-12-01"), (4, 20, 0, 0, 0.2))
+                self.assertEqual(P.price_of(name), (4, 20, 0, 0, 0.2))
                 self.assertEqual(P._normalize_cursor_model(name), "Gemini 4 Argon")
                 self.assertEqual(P._normalize_hermes(name), "Gemini 4 Argon")
                 self.assertEqual(P._normalize_opencode(name, "google"), "Gemini 4 Argon")
@@ -118,9 +189,10 @@ class RegressionTests(unittest.TestCase):
                 self.assertNotEqual(P._canonicalize(name), "Gemini 4 Argon")
                 self.assertFalse(any(P.price_of(name)))
         args = ("Gemini 4 Argon", 1_000_000, 1_000_000, 1_000_000, 0, 0)
-        self.assertAlmostEqual(D._cost("cursor", *args), 12.1)
+        self.assertAlmostEqual(D._cost("cursor", *args, date="2026-11-30"), 12.1)
+        self.assertAlmostEqual(D._cost("cursor", *args, date="2026-12-01"), 24.2)
         self.assertEqual(D._cost("opencode", *args, logged_cost=7.5), 7.5)
-        self.assertAlmostEqual(D._cost("openclaw", *args, logged_cost=99), 12.1)
+        self.assertAlmostEqual(D._cost("openclaw", *args, logged_cost=99, date="2026-11-30"), 12.1)
 
     def test_carbon_names_prices_and_modality_exclusions(self):
         # Verified against aistudio.google.com/docs/pricing (2026-11-12): gemini-4-carbon is $2 / $10,
@@ -132,6 +204,7 @@ class RegressionTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(P._canonicalize(name), "Gemini 4 Carbon")
                 self.assertEqual(P.price_of(name, "2026-11-12"), (2, 10, 0, 0, 0.1))
+                self.assertEqual(P.price_of(name, "2026-12-01"), (4, 20, 0, 0, 0.2))
                 self.assertEqual(P._normalize_cursor_model(name), "Gemini 4 Carbon")
                 self.assertEqual(P._normalize_hermes(name), "Gemini 4 Carbon")
                 self.assertEqual(P._normalize_opencode(name, "google"), "Gemini 4 Carbon")
@@ -141,7 +214,53 @@ class RegressionTests(unittest.TestCase):
                 self.assertFalse(any(P.price_of("gemini-4-carbon-" + suffix)))
         self.assertEqual(P._canonicalize("gemini-4-argon"), "Gemini 4 Argon", "Argon unchanged")
         args = ("Gemini 4 Carbon", 1_000_000, 1_000_000, 1_000_000, 0, 0)
-        self.assertAlmostEqual(D._cost("cursor", *args), 12.1)
+        self.assertAlmostEqual(D._cost("cursor", *args, date="2026-11-30"), 12.1)
+        self.assertAlmostEqual(D._cost("cursor", *args), 24.2)
+
+    def test_meta_muse_names_vendor_and_prices(self):
+        # Verified against dev.meta.ai/docs/pricing-rate-limits (2026-12-08), Standard mode.
+        # Before, every tool kept the raw id ("muse-ember-1.0"), filed it under "Other" and
+        # priced Copilot or Cursor usage of it at $0.
+        expected = {
+            # free through 2026-12-15 by promotion, priced at its list rate (the owner's choice)
+            "Muse Ember 1.1": (0.07, 0.35, 0, 0, 0.002),
+            "Muse Ember 1.0": (0.10, 0.50, 0, 0, 0.004),
+            "Muse Wonder 1.0": (4.0, 20.0, 0, 0, 0.20),
+            "Muse Spark 1.3": (1.25, 4.25, 0, 0, 0.15),
+            "Muse Spark 1.2": (1.25, 4.25, 0, 0, 0.15),
+            "Muse Spark 1.1": (1.25, 4.25, 0, 0, 0.15),
+            "Muse Spark 1.3 Contributor": (0.10, 0.20, 0, 0, 0.002),
+            "Muse Spark 1.2 Contributor": (0.10, 0.20, 0, 0, 0.002),
+        }
+        for display, price in expected.items():
+            raw = display.lower().replace(" ", "-")          # muse-spark-1.3-contributor
+            for name in (display, raw, "meta/" + raw, "Meta: " + display, raw.replace("-", "_"),
+                         display + " (Preview)"):
+                with self.subTest(name=name):
+                    self.assertEqual(P._canonicalize(name), display)
+                    self.assertEqual(P._normalize_opencode(name, "meta"), display)
+                    self.assertEqual(P.normalize_copilot(name, ""), display)
+                    self.assertEqual(P._normalize_cursor_model(name), display)
+                    self.assertEqual(P._normalize_hermes(name), display)
+                    self.assertEqual(P.price_of(name, "2026-12-08"), price)
+            self.assertIn(display, P.PRICING)
+            self.assertEqual(P.vendor_of(display), "Meta")
+            self.assertEqual(P.vendor_of(display.lower().replace(" ", "-")), "Meta", "a raw cached id")
+        self.assertEqual(P.normalize_copilot("customendpoint/Meta/muse-ember-1.1", "Muse Ember 1.1 • 0x"),
+                         "Muse Ember 1.1")
+        # an unknown Muse name keeps its own spelling and no borrowed rate
+        self.assertEqual(P._canonicalize("muse-spark-2-full"), "muse-spark-2-full")
+        self.assertFalse(any(P.price_of("muse-spark-2-full")))
+        for name in ("llama-4-scout-17b-16e-instruct", "meta-llama/Llama-4-Maverick"):
+            self.assertEqual(P.vendor_of(P._normalize_opencode(name, "cloudflare")), "Meta")
+        for name in ("GLM 5.3", "Kimi K2.7 Code", "Claude Opus 5.5", "GPT-6 Sol", "Gemini 4 Neon"):
+            self.assertNotEqual(P.vendor_of(name), "Meta")
+        spark = ("Muse Spark 1.3", 1_000_000, 1_000_000, 1_000_000, 0, 0)
+        self.assertAlmostEqual(D._cost("copilot", *spark, date="2026-12-08"), 5.65)
+        self.assertEqual(D._cost("opencode", *spark, logged_cost=0.42), 0.42, "OpenCode's own figure wins")
+        ember = ("Muse Ember 1.1", 5_000_000, 100_000, 1_000_000, 0, 0)
+        for day in ("2026-12-08", "2026-12-15", "2026-12-16"):   # the free promotion is not a price
+            self.assertAlmostEqual(D._cost("copilot", *ember, date=day), 0.387)
 
     def test_hydrogen_names_prices_and_modality_exclusions(self):
         # Verified against aistudio.google.com/docs/pricing (2026-11-13): gemini-4-hydrogen is $1.50 /
@@ -163,6 +282,28 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(P._canonicalize("gemini-4-carbon"), "Gemini 4 Carbon", "Carbon unchanged")
         args = ("Gemini 4 Hydrogen", 1_000_000, 1_000_000, 1_000_000, 0, 0)
         self.assertAlmostEqual(D._cost("cursor", *args), 9.075)
+
+    def test_neon_names_prices_and_modality_exclusions(self):
+        # Verified against aistudio.google.com/docs/pricing (2026-11-19): gemini-4-neon is $3 / $15,
+        # $0.15 cached, with no prompt-size tier or dated change. It priced at $0 before.
+        aliases = ["Gemini 4 Neon", "Google: Gemini 4 Neon", "gemini-4-neon",
+                   "gemini-4-neon-preview", "gemini_4_neon", "google/gemini-4-neon",
+                   "models/gemini-4-neon", "Gemini 4 Neon (Preview)"]
+        for name in aliases:
+            with self.subTest(name=name):
+                self.assertEqual(P._canonicalize(name), "Gemini 4 Neon")
+                self.assertEqual(P.price_of(name, "2026-11-19"), (3.0, 15.0, 0, 0, 0.15))
+                self.assertEqual(P._normalize_cursor_model(name), "Gemini 4 Neon")
+                self.assertEqual(P._normalize_hermes(name), "Gemini 4 Neon")
+                self.assertEqual(P._normalize_opencode(name, "google"), "Gemini 4 Neon")
+                self.assertEqual(P.normalize_copilot(name, ""), "Gemini 4 Neon")
+        for suffix in ("live", "tts", "image", "audio", "embedding"):
+            with self.subTest(modality=suffix):
+                self.assertFalse(any(P.price_of("gemini-4-neon-" + suffix)))
+        for other in ("carbon", "hydrogen"):
+            self.assertEqual(P._canonicalize("gemini-4-" + other), "Gemini 4 " + other.title(), other + " unchanged")
+        args = ("Gemini 4 Neon", 1_000_000, 1_000_000, 1_000_000, 0, 0)
+        self.assertAlmostEqual(D._cost("cursor", *args), 18.15)
 
     def test_copilot_recorded_tokens_and_older_text_estimates(self):
         path = self.root / "chat.json"

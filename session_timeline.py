@@ -15,14 +15,14 @@ import unicodedata
 if __package__:
     from . import antigravity as AG
     from .parser import (
-        FAST_SUFFIX, US_SUFFIX, _CODEX_SKIP, _buckets, _first_text, _from_iso,
+        CODEX_FAST_TIERS, FAST_SUFFIX, US_SUFFIX, _CODEX_SKIP, _buckets, _first_text, _from_iso,
         _is_subagent_path, normalize_claude, normalize_codex, _claude_effort, _sdk_model, _sdk_tokens,
         ZstdReadError, ZstdUnavailable, is_zstd_path, zstd_stream,
     )
 else:
     import antigravity as AG
     from parser import (
-        FAST_SUFFIX, US_SUFFIX, _CODEX_SKIP, _buckets, _first_text, _from_iso,
+        CODEX_FAST_TIERS, FAST_SUFFIX, US_SUFFIX, _CODEX_SKIP, _buckets, _first_text, _from_iso,
         _is_subagent_path, normalize_claude, normalize_codex, _claude_effort, _sdk_model, _sdk_tokens,
         ZstdReadError, ZstdUnavailable, is_zstd_path, zstd_stream,
     )
@@ -617,6 +617,19 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
     recent_counts = []
     use_usage_records = False
     identity_mismatch = False
+    # Fast service tier, bound to each turn at task_started as parse_codex does.
+    tier, turn_fast, fast_turns = None, None, {}
+
+    def row(payload=None):
+        if current_model in (None, "codex-auto-review"):
+            return current_model
+        turn = payload.get("turn_id") if payload else None
+        if isinstance(turn, str) and turn in fast_turns:
+            fast = fast_turns[turn]
+        else:
+            fast = turn_fast if turn_fast is not None else tier in CODEX_FAST_TIERS
+        return current_model + FAST_SUFFIX if fast else current_model
+
     for line in lines:
         skip = any(marker in line for marker in _CODEX_SKIP)
         if skip and '"compacted"' not in line:
@@ -663,6 +676,19 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
             # Only an event that survives Codex's replay guard changes the
             # parser's source precedence from token_count to usage records.
             use_usage_records = True
+        if typ == "event_msg" and payload_type == "thread_settings_applied":
+            settings = payload.get("thread_settings")
+            thread = payload.get("thread_id")
+            if (isinstance(settings, dict) and "service_tier" in settings
+                    and not (isinstance(thread, str) and thread.lower() != str(session_id).lower())):
+                tier = settings.get("service_tier") if isinstance(settings.get("service_tier"), str) else None
+        elif typ == "event_msg" and payload_type == "task_started":
+            turn_fast = tier in CODEX_FAST_TIERS
+            if isinstance(payload.get("turn_id"), str):
+                fast_turns.pop(payload["turn_id"], None)
+                fast_turns[payload["turn_id"]] = turn_fast
+                while len(fast_turns) > 32:
+                    del fast_turns[next(iter(fast_turns))]
         if not timestamp:
             continue
         if typ == "turn_context":
@@ -677,6 +703,8 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
             current_effort = effort if isinstance(effort, str) else None
         elif typ == "event_msg" and payload_type in ("task_started", "task_complete", "turn_aborted"):
             label = {"task_started": "Turn started", "task_complete": "Turn completed", "turn_aborted": "Turn interrupted"}[payload_type]
+            if payload_type == "task_started" and turn_fast:
+                label += " · fast mode"
             _add(events, _event(timestamp, "session", label=label), event_limit, date_from, date_to)
         elif typ == "event_msg" and payload_type == "user_message":
             if current_model != "codex-auto-review":
@@ -700,7 +728,7 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
             # Codex writes one usage record per model response before its
             # token_count twin. Zero-usage compaction records are not requests.
             if (_number(raw_usage.get("input_tokens")) or _number(raw_usage.get("output_tokens"))):
-                _add(events, _event(timestamp, "request", model=current_model, **usage),
+                _add(events, _event(timestamp, "request", model=row(payload), **usage),
                      event_limit, date_from, date_to)
         elif typ == "event_msg" and payload_type == "token_count" and not use_usage_records:
             info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
@@ -713,7 +741,7 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
             if (last_input or last_output) and not (total and signature in recent_counts):
                 recent_counts.append(signature)
                 del recent_counts[:-32]
-                _add(events, _event(timestamp, "request", model=current_model, **_codex_usage(last)),
+                _add(events, _event(timestamp, "request", model=row(), **_codex_usage(last)),
                      event_limit, date_from, date_to)
         elif typ == "response_item":
             if payload_type in ("function_call", "custom_tool_call"):

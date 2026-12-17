@@ -84,6 +84,116 @@ class CopilotSDKTests(unittest.TestCase):
                 os.utime(self.path, ns=(before + 1_000_000_000, before + 1_000_000_000))
         return P.update_file(previous, "copilot", str(self.path), "Copilot SDK", {})
 
+    def test_an_entry_read_before_a_model_got_its_name_is_read_once_more(self):
+        # Meta Muse (2026-12-08): a session read by an older version kept the raw id, and the
+        # same model showed under two names beside the sessions read after the upgrade.
+        self.MODEL = "muse-ember-1.1"
+        self.turn(1, model="muse-ember-1.1")
+        self.events.append(self.receipt("call1", 2))
+        current = self.parse()
+        self.assertEqual(current["sessions"][0]["models"], ["Muse Ember 1.1"])
+        old = json.loads(json.dumps(current).replace("Muse Ember 1.1", "muse-ember-1.1"))
+        del old["model_names_version"]
+        again = self.parse(old, write=False)
+        self.assertEqual(again["sessions"][0]["models"], ["Muse Ember 1.1"])
+        self.assertNotIn("muse-ember-1.1", json.dumps(again["records"]))
+        self.assertEqual(again["totals"], current["totals"])
+        self.assertEqual(again["model_names_version"], P._MODEL_NAMES_VERSION)
+        # Once marked, an unchanged session is not read again.
+        self.assertIs(self.parse(again, write=False), again)
+
+    def workspace(self, name, user_named=True, client="github/cli"):
+        (self.path.parent / "workspace.yaml").write_text(
+            f"id: {self.SID}\ncwd: /tmp/review/pr125\nclient_name: {client}\nname: {name}\n"
+            f"user_named: {'true' if user_named else 'false'}\nsummary_count: 0\n", encoding="utf-8")
+
+    def test_a_session_the_terminal_cli_started_is_on_the_copilot_cli_surface(self):
+        # 2026-12-10: `copilot -p` sessions in a terminal were listed under the surface "Copilot SDK",
+        # which the CLI shares a runtime with. workspace.yaml names the client that started each one.
+        self.turn(1)
+        self.events.append(self.receipt("call1", 2))
+        self.workspace("rv123-a")
+        agg = self.parse()
+        self.assertEqual((agg["editor"], P._ide_of("copilot", agg, "Copilot SDK")), ("Copilot CLI", "Copilot CLI"))
+        self.assertEqual(agg["sessions"][0]["editor"], "Copilot CLI")
+        # Read under revision 3, the same session said "Copilot SDK": it is read once more.
+        old = copy.deepcopy(agg)
+        old["copilot_sdk"]["version"] = 3
+        old["editor"] = old["sessions"][0]["editor"] = "Copilot SDK"
+        again = self.parse(old, write=False)
+        self.assertEqual(again["editor"], "Copilot CLI")
+        self.assertEqual(again["totals"], agg["totals"])
+        # Another client (an app on the SDK, an ACP client) and a missing file keep "Copilot SDK".
+        for client in ("github/acp", "my-sdk-app"):
+            with self.subTest(client=client):
+                self.workspace("rv123-a", client=client)
+                self.assertEqual(self.parse()["editor"], "Copilot SDK")
+        (self.path.parent / "workspace.yaml").unlink()
+        self.assertEqual(self.parse()["editor"], "Copilot SDK")
+        # Some files carry only the last client. client_name, when present, is the one that started it.
+        for lines, editor in (("last_client_name: github/cli\n", "Copilot CLI"),
+                              ("client_name: vscode-agent-host\nlast_client_name: github/cli\n", "Copilot SDK")):
+            with self.subTest(workspace=lines):
+                (self.path.parent / "workspace.yaml").write_text(f"id: {self.SID}\n" + lines, encoding="utf-8")
+                self.assertEqual(self.parse()["editor"], editor)
+
+    def test_a_cli_session_several_editors_claim_stays_unattributed(self):
+        # Review of #128: the relabel overrode "ambiguous_editor", so a filter said "Copilot CLI"
+        # while the session's note said no editor could be named.
+        self.turn(1)
+        con = self.store()
+        self.usage(con, 1)
+        other = self.root / "other.db"
+        with closing(sqlite3.connect(other)) as target:
+            con.backup(target)
+        self.workspace("rv128-b")
+        with patch.object(P, "_copilot_sdk_hosts", return_value={self.SID: [
+                (str(other), "VS Code Insiders"), (str(self.db), "VS Code")]}):
+            agg = self.parse()
+        self.assertIn("ambiguous_editor", agg["copilot_sdk"]["limitations"])
+        self.assertEqual(agg["editor"], "Copilot SDK")
+
+    def test_a_cli_session_an_editor_hosts_keeps_the_editors_name(self):
+        self.turn(1)
+        con = self.store()
+        self.usage(con, 1)
+        self.workspace("Greeting")
+        self.assertEqual(self.parse()["editor"], "VS Code")
+
+    def test_a_copilot_cli_session_shows_the_name_it_was_given(self):
+        # 2026-12-10: review sessions started with `copilot --name rv123-b -p "You are a senior Python
+        # reviewer…"` listed under that prompt, while Copilot itself lists them as rv123-b. The name is
+        # only in workspace.yaml; the events carry no title event.
+        self.events[1:] = [self.event("user.message", "u1", 1, {"content": "You are a senior Python reviewer"})]
+        self.workspace("rv123-b")
+        agg = self.parse()
+        self.assertEqual(agg["title"], "rv123-b")
+        # A rename in Copilot rewrites only workspace.yaml: the unchanged events are read again.
+        workspace = self.path.parent / "workspace.yaml"
+        before = workspace.stat().st_mtime_ns
+        self.workspace("'review: pr 125 ''b'''")
+        os.utime(workspace, ns=(before + 1_000_000_000, before + 1_000_000_000))
+        renamed = self.parse(agg, write=False)
+        self.assertEqual(renamed["title"], "review: pr 125 'b'")
+        self.assertIs(self.parse(renamed, write=False), renamed, "unchanged files are not read again")
+        # An entry read before names were taken (no workspace.yaml in its signature) is read once more.
+        old = copy.deepcopy(renamed)
+        old["_sig"] = old["_sig"][:-1]
+        old["title"] = "You are a senior Python reviewer"
+        self.assertEqual(self.parse(old, write=False)["title"], "review: pr 125 'b'")
+
+    def test_an_unnamed_copilot_cli_session_keeps_its_first_prompt(self):
+        # Unnamed, Copilot stores the first prompt as the name (user_named: false); the prompt title stays.
+        self.events[1:] = [self.event("user.message", "u1", 1, {"content": "Fix the flaky test"})]
+        self.workspace("'Fix the flaky test, quoted by Copilot'", user_named=False)
+        self.assertEqual(self.parse()["title"], "Fix the flaky test")
+        for bad in ("|", "&anchor", "\"unterminated", "bad\u0007bell"):
+            with self.subTest(name=bad):
+                self.workspace(bad)
+                self.assertIsNone(P._copilot_cli_name(str(self.path)))
+        (self.path.parent / "workspace.yaml").unlink()
+        self.assertIsNone(P._copilot_cli_name(str(self.path)))
+
     def test_discovery_and_exact_host_totals_not_context_or_last_call(self):
         self.turn(1)
         con = self.store()
@@ -110,6 +220,27 @@ class CopilotSDKTests(unittest.TestCase):
         self.events += [self.event("session.context_changed", "move", 4, {"cwd": "/fixtures/other"}),
                         self.event("session.context_changed", "child-move", 5, {"cwd": "/private/child"}, agentId="child")]
         self.assertEqual(self.parse(newer)["cwd"], "/fixtures/other")
+
+    def test_vscode_scratch_chat_folder_names_no_project(self):
+        # VS Code's agent host runs a chat with no folder open in ~/.copilot/chats/<chat id>.
+        chat = "1bfd7804-6053-4eb9-8b56-69cfd84726ce"
+        for cwd in (f"/Users/fixture/.copilot/chats/{chat}", rf"C:\Users\fixture\.copilot\chats\{chat}"):
+            with self.subTest(cwd=cwd):
+                self.events[0]["data"]["context"]["cwd"] = cwd
+                self.events[1:] = []
+                self.turn(1)
+                agg = self.parse()
+                self.assertEqual(agg["project"], "(no folder)")
+                self.assertEqual(agg["sessions"][0]["project"], "(no folder)")
+                self.assertEqual(agg["cwd"], cwd)
+        self.events.append(self.event("session.context_changed", "open", 4, {"cwd": "/fixtures/demo"}))
+        self.assertEqual(self.parse()["project"], "demo")
+        self.events.append(self.event("session.context_changed", "close", 5,
+                                      {"cwd": f"/Users/fixture/.copilot/chats/{chat}"}))
+        self.assertEqual(self.parse()["project"], "(no folder)")
+        # A folder that merely sits under .copilot keeps its own name.
+        self.assertEqual(P._sdk_project("/Users/fixture/.copilot/skills/demo"), "demo")
+        self.assertEqual(P._sdk_project("/Users/fixture/chats/demo"), "demo")
 
     def test_three_named_sdk_children_are_breakdowns_not_extra_usage(self):
         self.turn(1)
@@ -260,6 +391,26 @@ class CopilotSDKTests(unittest.TestCase):
         agg = self.parse()
         self.assertEqual([agg["totals"][k] for k in ("in", "out", "cr", "reason")], [90, 20, 10, 5])
         self.assertEqual(agg["sessions"][0]["reason"], 5)
+
+    def test_a_shutdown_summary_equal_to_the_timed_calls_leaves_hours_complete(self):
+        # 2026-12-10: every finished `copilot -p` run carried the warning "hourly token distribution
+        # is incomplete", because its shutdown summary replaced the per-call receipts. In 69 of 74
+        # real sessions the summary equalled the receipts, so every token already had its hour.
+        self.turn(1)
+        self.events.append(self.receipt("call1", 2))
+        self.turn(2, 3)
+        self.events.append(self.receipt("call2", 4))
+        summary = {self.MODEL: {"requests": {"count": 2}, "usage": {"inputTokens": 200, "outputTokens": 40}}}
+        self.events.append(self.event("session.shutdown", "shutdown", 6, {"modelMetrics": summary}))
+        agg = self.parse()
+        self.assertEqual(agg["copilot_sdk"]["usage_status"], "recorded")
+        self.assertNotIn("hourly_usage", agg["copilot_sdk"]["limitations"])
+        self.assertEqual(sum(h["tokens"] for h in agg["hourly"].values()), 240)
+        # A summary larger than the calls holds tokens with no hour of their own.
+        summary[self.MODEL]["usage"]["inputTokens"] = 260
+        agg = self.parse()
+        self.assertEqual(agg["totals"]["in"], 260)
+        self.assertIn("hourly_usage", agg["copilot_sdk"]["limitations"])
 
     def test_shutdown_before_resumed_turn_does_not_overwrite_later_usage(self):
         self.turn(1)
@@ -597,7 +748,7 @@ class CopilotSDKTests(unittest.TestCase):
         agg["copilot_sdk"]["version"] = 1
         newer = self.parse(agg, write=False)
         self.assertIsNot(newer, agg)
-        self.assertEqual(newer["copilot_sdk"]["version"], 3)
+        self.assertEqual(newer["copilot_sdk"]["version"], P.SDK_AGG_VERSION)
         saved = copy.deepcopy(newer)
         self.events.append(self.receipt("broken", 3, inp=-1))
         with self.assertRaises(ValueError): self.parse(newer)

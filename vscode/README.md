@@ -12,7 +12,7 @@ Shown with demonstration data. [See the light theme](screenshots/agent-desk-ligh
 
 AgentTelemetry also ships as a **macOS menu bar app** and a **Windows tray app**. Each bundles its own Python, so there is no terminal setup and no separate Python install: open the app, make sure monitoring is on, and this extension attaches to its local service automatically. If your computer has no Python 3.9 or newer, the app is the simplest way to start.
 
-**[Download the latest release](https://github.com/uttamdeb/agent-telemetry/releases/latest)** for macOS 13+ (Apple Silicon or Intel DMG) or Windows 10/11 (x64 installer), or see the [product and install page](https://agenttelemetry-app.vercel.app/). These builds are unsigned/unnotarized: macOS may require **System Settings → Privacy & Security → Open Anyway**, and Windows SmartScreen may require **More info → Run anyway**. You can also run **AgentTelemetry: Get the desktop app** from the Command Palette.
+**[Download the latest release](https://github.com/uttamdeb/agent-telemetry/releases/latest)** for macOS 13+ (Apple Silicon or Intel DMG) or Windows 10/11 (x64 installer), or see the [product and install page](https://agenttelemetry-app.vercel.app/). These builds are unsigned/unnotarized: macOS may require **System Settings → Privacy & Security → Open Anyway**, and Windows SmartScreen may require **More info → Run anyway** ([step-by-step pictures](https://github.com/uttamdeb/agent-telemetry#first-launch-on-macos-and-windows)). You can also run **AgentTelemetry: Get the desktop app** from the Command Palette.
 
 ## AgentTelemetry Pro
 
@@ -93,6 +93,7 @@ The recorded-usage counter resets when the extension host reloads, the workspace
 | `AgentTelemetry: Refresh` | Ask the local backend to refresh recorded usage. |
 | `AgentTelemetry: Start monitoring` | Explicitly attach to or start the shared local service. |
 | `AgentTelemetry: Open local dashboard` | Open the identified service in your browser. |
+| `AgentTelemetry: Open Replay 2026` | Open the dashboard straight into Replay 2026, your year with AI agents. |
 | `AgentTelemetry: Reset usage baseline` | Reset the in-memory counter for this scope. |
 | `AgentTelemetry: Set up Python` | Choose an existing interpreter, open Python's download page or get the desktop app. |
 | `AgentTelemetry: Get the desktop app` | Open the latest release page with the macOS and Windows installers. |

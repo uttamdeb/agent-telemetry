@@ -9,7 +9,7 @@ import time
 import traceback
 
 from windows import win32 as w
-from windows.presentation import (WIDTH, INTERVALS, compact, figures, layout,
+from windows.presentation import (WIDTH, PANEL_WIDTH, INTERVALS, compact, figures, layout,
                                   local_servers, position, recent_sessions)
 
 C, W = w.C, w.W
@@ -27,7 +27,7 @@ def palette(dark=None):
                 "text": w.system_color(8), "muted": w.system_color(8),
                 "line": w.system_color(8), "accent": w.system_color(13),
                 "on_accent": w.system_color(14), "good": w.system_color(8),
-                "warning": w.system_color(8), "hover": w.system_color(15)}
+                "warning": w.system_color(8), "hover": w.system_color(15), "link": w.system_color(26)}
     if dark is None:
         import winreg
         try:
@@ -36,12 +36,18 @@ def palette(dark=None):
                 dark = not winreg.QueryValueEx(key, "AppsUseLightTheme")[0]
         except OSError:
             dark = False
-    values = ("202023", "2b2b2e", "f5f5f7", "b5b5be", "424249", "9a83f3", "17131f", "6cd391", "ffc06e", "37373c") if dark else (
-        "fafafa", "f0f0f2", "202026", "60606b", "d8d8df", "7053d6", "ffffff", "257448", "925315", "e7e7ec")
-    return dict(zip(("bg", "card", "text", "muted", "line", "accent", "on_accent", "good", "warning", "hover"), map(color, values)))
+    values = ("131519", "1a1d22", "eceef2", "a7aeb8", "30353d", "eceef2", "131519", "3fb96f", "e0a83a", "2b3038") if dark else (
+        "ffffff", "f3f4f6", "101318", "4f5763", "d3d7dd", "101318", "ffffff", "16803c", "8f5a00", "e8eaee")
+    colors = dict(zip(("bg", "card", "text", "muted", "line", "accent", "on_accent", "good", "warning", "hover"), map(color, values)))
+    colors["link"] = color("75baff" if dark else "0063b7")
+    return colors
 
 
 class Popover:
+    # Optional rows supplied by a downstream client, in logical pixels.
+    top_extra = 0
+    form_extra = 0
+
     def __init__(self, tray):
         self.tray = tray
         self.window = None
@@ -93,18 +99,18 @@ class Popover:
             raise C.WinError(C.get_last_error())
         # Standard HWNDs retain focus, keyboard and accessibility behavior.
         for identifier, title in ((2, "Start monitoring"), (9, "Details & settings"),
-            (1, "Open dashboard"), (13, "Local servers"), (3, "Refresh now"), (8, "Quit AgentTelemetry"),
+            (1, "Open dashboard"), (13, "Manage all servers"), (3, "Refresh now"), (8, "Quit AgentTelemetry"),
             (14, "View sessions for the last 7 days"),
             (10, "Icon"), (11, "Numbers"), (6, "Open at login"),
             (5, "Start monitoring automatically"), (7, "Import existing data…"), (12, "Retry")):
             handle = w.create_window(0, "BUTTON", title, 0x5001400b, 0, 0, 0, 0,
-                                      self.panel if identifier in (5, 6, 7, 10, 11, 14) else self.window,
+                                      self.panel if identifier in (5, 6, 7, 10, 11, 13, 14) else self.window,
                                       identifier + 100, tray.instance, None)
             if not handle:
                 raise C.WinError(C.get_last_error())
             self.controls[identifier] = handle
             self.labels[identifier] = title
-        self.combo = w.create_window(0, "COMBOBOX", "Shared refresh", 0x50210313,
+        self.combo = w.create_window(0, "COMBOBOX", "Refresh interval", 0x50210313,
                                       0, 0, 200, 180, self.panel, 20, tray.instance, None)
         if not self.combo:
             raise C.WinError(C.get_last_error())
@@ -122,6 +128,10 @@ class Popover:
                 self.detail_ids[identifier] = handle
                 self.detail_labels[identifier] = ""
         w.set_position(self.panel, self.controls[9], 0, 0, 0, 0, 0x13)  # Dialog tab order: header, details, settings, footer.
+        # Each navigation link follows its own list in the tab order.
+        for link, last in ((14, 202), (13, 205)):
+            w.set_position(self.controls[link], self.detail_ids[last], 0, 0, 0, 0, 0x13)
+        w.set_position(self.combo, self.controls[11], 0, 0, 0, 0, 0x13)
         self._fonts()
         self.update(force=True)
 
@@ -136,7 +146,7 @@ class Popover:
             w.delete_object(font)
         self.fonts = {}
         for size, weight in ((10, 400), (10, 600), (11, 400), (11, 600),
-                             (12, 400), (12, 600), (13, 600), (20, 600)):
+                             (12, 400), (12, 600), (13, 600), (15, 600), (17, 600), (20, 600)):
             font = w.create_font(-self.p(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 0, 5, "Segoe UI")
             if not font:
                 raise C.WinError(C.get_last_error())
@@ -201,23 +211,21 @@ class Popover:
                          "Loading server details…" if server_supported is None else "")
         return {"sessions": sessions, "servers": servers,
                 "session_message": session_message, "server_message": server_message,
-                "activity_heading": "RECENTLY ACTIVE",
-                "activity_window": "LAST 15 MIN",
-                "server_heading": "LOCAL SERVERS",
                 "activity_status": activity_status, "server_status": server_status,
                 "activity_stale": activity_stale, "server_stale": server_stale}
 
     @staticmethod
-    def _detail_layout(view):
+    def _detail_layout(view, start=0):
         session_rows = []
         for row in view.get("sessions", []):
             provider = row.get("provider")
             tokens = row.get("tokens")
             token_label = (compact(tokens) + " session tokens") if tokens is not None else "session tokens unavailable"
-            pieces = [row.get("tool", "Tool")]
-            if provider:
-                pieces.append(provider)
-            pieces.append(token_label)
+            tool = row.get("tool", "Tool")
+            if provider and provider.casefold() != tool.casefold():
+                tool += "  " + provider
+            if row.get("subagent"):
+                tool += "  ·  Subagent"
             accessible_parts = [row.get("tool", "Tool")]
             if provider:
                 accessible_parts.append(provider)
@@ -226,8 +234,9 @@ class Popover:
             if row.get("subagent"):
                 accessible_parts.append("subagent")
             session_rows.append({"title": row.get("title", "Untitled session"),
-                "subtitle": " · ".join(pieces), "tone": "text",
-                "accessible": "; ".join(accessible_parts), "height": 40})
+                "tool": tool, "subagent": row.get("subagent"),
+                "subtitle": row.get("age", "Recently") + "  ·  " + token_label,
+                "accessible": "; ".join(accessible_parts), "height": 50})
         if not session_rows and view.get("session_message"):
             session_rows.append({"title": view["session_message"], "subtitle": "", "tone": "muted",
                                  "accessible": view["session_message"], "height": 34})
@@ -238,28 +247,30 @@ class Popover:
             state_label = ("Pinned · " if row.get("isPinned") else "") + state
             title, address = row.get("title", "Local server"), row.get("address", "")
             server_rows.append({"title": title, "subtitle": state_label + " · " + address,
-                "tone": "text" if state == "Running" else "muted",
-                "accessible": "; ".join((state_label, title, address)), "height": 35})
+                "running": state == "Running",
+                "accessible": "; ".join((state_label, title, address)), "height": 36})
         if not server_rows and view.get("server_message"):
             server_rows.append({"title": view["server_message"], "subtitle": "", "tone": "muted",
                                 "accessible": view["server_message"], "height": 34})
 
-        session_top = 54 if view.get("activity_status") else 39
-        for index, row in enumerate(session_rows):
-            row["top"] = session_top + index * 44
-        session_end = (session_rows[-1]["top"] + session_rows[-1]["height"]) if session_rows else session_top
-        server_heading = session_end + 8
-        server_top = server_heading + 19 + (14 if view.get("server_status") else 0)
-        for index, row in enumerate(server_rows):
-            row["top"] = server_top + index * 39
-        server_end = (server_rows[-1]["top"] + server_rows[-1]["height"]) if server_rows else server_top
-        return {"sessions": session_rows, "servers": server_rows,
-                "activity_heading_y": 8,
-                "activity_window_y": 23,
-                "activity_status_y": 38 if view.get("activity_status") else None,
-                "server_heading_y": server_heading,
-                "server_status_y": server_heading + 16 if view.get("server_status") else None,
-                "content_height": max(90, server_end + 8)}
+        # One card per section, including its own keyboard-accessible dashboard link.
+        # At most three rows of each kind and two stale notices fit the 420px budget.
+        positions = {}
+        y = start
+        for kind, rows, heading in (("activity", session_rows, 39), ("server", server_rows, 27)):
+            positions[kind + "_heading_y"] = y
+            y += heading
+            positions[kind + "_status_y"] = y
+            if view.get(kind + "_status"):
+                y += 17
+            for row in rows:
+                row["top"] = y
+                y += row["height"]
+            positions[kind + "_link_y"] = y
+            y += 26
+            if kind == "activity":
+                y += 10
+        return dict(positions, sessions=session_rows, servers=server_rows, content_height=y - start)
 
     def _set_detail_controls(self, rows, controls, first_id):
         for index, handle in enumerate(controls):
@@ -285,20 +296,19 @@ class Popover:
         self._set_detail_controls(rows["servers"], self.detail_controls["server"], 203)
 
     def _place_detail(self, handle, y, height, visible):
-        width = getattr(self, "settings_width", 261)
-        w.set_position(handle, None, self.p(21), self.p(y), self.p(width), self.p(height), 0x14)
+        width = getattr(self, "settings_width", PANEL_WIDTH)
+        w.set_position(handle, None, self.p(6), self.p(y), self.p(width - 12), self.p(height), 0x14)
         w.show_window(handle, 5 if visible else 0)
 
     def update(self, force=False):
         snapshot = self.tray.monitor.snapshot()
         detail_view = self._detail_projection(snapshot)
-        detail_layout = self._detail_layout(detail_view)
-        details_changed = detail_view != self.detail_view or detail_layout != self.detail_layout
+        details_changed = detail_view != self.detail_view
         busy = bool(self.tray.queue.unfinished_tasks)
         # Routine clock polling should not disable buttons/focus every second.
         busy = busy and self.tray.pending_ui > 0
         changed = force or snapshot != self.snapshot or details_changed or busy != self.busy or self.last_interval != self.tray.monitor.interval
-        self.snapshot, self.detail_view, self.detail_layout, self.busy = snapshot, detail_view, detail_layout, busy
+        self.snapshot, self.detail_view, self.busy = snapshot, detail_view, busy
         self.last_interval = self.tray.monitor.interval
         if not changed:
             return
@@ -306,24 +316,27 @@ class Popover:
         self.warning = snapshot["stale"] or not (status in ("Monitoring on", "Monitoring off", "Using existing dashboard")
             or status.startswith(("Starting", "Stopping", "History imported")))
         max_height = int((self.work[3] - self.work[1]) / self.scale)
+        detail_layout = self._detail_layout(detail_view)
         key = (self.expanded, snapshot["stale"], self.warning, self.scale, max_height,
-               detail_layout["content_height"])
+               detail_layout["content_height"], self.top_extra, self.form_extra)
         geometry_changed = key != self.layout_key
         self.layout_key = key
         self.geometry = layout(self.expanded, snapshot["stale"], self.warning, max_height,
-                               list_height=detail_layout["content_height"])
+                               list_height=detail_layout["content_height"],
+                               top_extra=self.top_extra, form_extra=self.form_extra)
+        self.detail_layout = self._detail_layout(detail_view, self.geometry["list_start"]) if self.expanded else detail_layout
         details, settings, dashboard, footer = (self.geometry[k] for k in ("details", "settings", "dashboard", "footer"))
         if geometry_changed:
-            self._place(2, 244, 19, 50, 28)
-            self._place(9, 14, details, 282, 32)
-            self._place(12, 244, details - 29, 52, 24, self.warning)
+            self._place(2, WIDTH - 59, 16, 50, 28)
+            self._place(9, 14, details, PANEL_WIDTH, 32)
+            self._place(12, WIDTH - 74, details - 29, 60, 24, self.warning)
             self.place_settings()
-            self._place(1, 14, dashboard, 138, 30)
-            self._place(13, 160, dashboard, 136, 30)
-            self._place(3, 14, footer, 101, 26)
-            self._place(8, 126, footer, 170, 26)
-        if geometry_changed or details_changed:
-            self.place_details()
+            self._place(1, 14, dashboard, PANEL_WIDTH, 32)
+            self._place(3, 14, footer, 108, 26)
+            self._place(8, 124, footer, PANEL_WIDTH - 110, 26)
+        elif details_changed:
+            # Status lines may swap sections without changing the total height.
+            self.place_settings()
         requested = snapshot["requested"]
         closing = self.tray.quitting
         w.enable_window(self.controls[2], not closing and not busy)
@@ -357,29 +370,32 @@ class Popover:
             w.invalidate(handle, None, False)
         w.invalidate(self.panel, None, False)
 
+    def setting_tops(self, setting_start):
+        """Share control positions with keyboard scrolling and extended settings."""
+        return {10: setting_start + 6, 11: setting_start + 6, 20: setting_start + 43,
+                6: setting_start + 79, 5: setting_start + 108,
+                7: setting_start + 138 + self.form_extra,
+                14: self.detail_layout["activity_link_y"], 13: self.detail_layout["server_link_y"]}
+
     def place_settings(self):
         g = self.geometry
         height = g["settings_height"]
         content_height = g["settings_content_height"]
         self.scroll = min(self.scroll, max(0, content_height - height))
         scrolling = height < content_height
-        w.set_position(self.panel, None, self.p(14), self.p(g["settings"]), self.p(282), self.p(height), 0x14)
+        w.set_position(self.panel, None, self.p(14), self.p(g["settings"]), self.p(PANEL_WIDTH), self.p(height), 0x14)
         w.show_scrollbar(self.panel, 1, scrolling)
         w.show_window(self.panel, 5)
-        # The scrollbar only takes space on small/high-DPI screens.
-        inset = 18 if scrolling else 0
-        self.settings_width = 261 - inset
-        half = (261 - inset) // 2
-        y = -self.scroll
-        settings_start = g["settings_start"] if self.expanded else 0
-        self._place(10, 21, y + settings_start + 4, half, 28, self.expanded)
-        self._place(11, 21 + half, y + settings_start + 4, 261 - inset - half, 28, self.expanded)
-        self._place(20, 129, y + settings_start + 43, 153 - inset, 170, self.expanded)
-        self._place(6, 21, y + settings_start + 79, 261 - inset, 26, self.expanded)
-        self._place(5, 21, y + settings_start + 108, 261 - inset, 26, self.expanded)
-        self._place(7, 21, y + settings_start + 138, 261 - inset, 28, self.expanded)
-        self._place(14, 197, self.detail_layout["activity_heading_y"] - self.scroll + 1,
-                    84, 18, True)
+        width = self.settings_width = PANEL_WIDTH - (22 if scrolling else 0)
+        picker = width - 126 - 8
+        half = (picker - 4) // 2
+        tops = self.setting_tops(g["settings_start"] or 0)
+        for identifier, x, size, h in ((10, 126, half, 28), (11, 130 + half, picker - half - 4, 28),
+                                       (20, 126, picker, 170), (6, 8, width - 16, 26),
+                                       (5, 8, width - 16, 26), (7, 8, width - 16, 28)):
+            self._place(identifier, x, tops[identifier] - self.scroll, size, h, self.expanded)
+        for link in (14, 13):
+            self._place(link, 8, tops[link] - self.scroll, width - 16, 22)
         self.place_details()
         info = w.SCROLLINFO(C.sizeof(w.SCROLLINFO), 7, 0, content_height - 1, height, self.scroll, 0)
         w.set_scroll(self.panel, 1, C.byref(info), True)
@@ -414,6 +430,10 @@ class Popover:
         self.anchor = (rect.left, rect.top, rect.right, rect.bottom)
         self.work = (info.work.left, info.work.top, info.work.right, info.work.bottom)
         self.scale = w.dpi_for_monitor(monitor) / 96
+        # Each navigation link follows its own list in the tab order.
+        for link, last in ((14, 202), (13, 205)):
+            w.set_position(self.controls[link], self.detail_ids[last], 0, 0, 0, 0, 0x13)
+        w.set_position(self.combo, self.controls[11], 0, 0, 0, 0, 0x13)
         self._fonts()
         self.update(force=True)
         self.reposition()
@@ -451,77 +471,91 @@ class Popover:
     def paint(self, dc):
         g, colors, snapshot = self.geometry, self.colors, self.snapshot
         w.fill_rect(dc, C.byref(self.rect(0, 0, WIDTH, g["height"])), self.brush)
-        w.draw_icon(dc, self.p(14), self.p(19), self.header_icon, self.p(28), self.p(28), 0, None, 3)
-        self.text(dc, "AgentTelemetry", self.rect(51, 18, 186, 18), 13, 600)
+        w.draw_icon(dc, self.p(14), self.p(14), self.header_icon, self.p(32), self.p(32), 0, None, 3)
+        self.text(dc, "AgentTelemetry", self.rect(56, 11, WIDTH - 120, 20), 13, 600)
         status = snapshot["status"]
         title = "Needs attention" if self.warning else "Starting…" if status.startswith("Starting") else "Saving history…" if self.tray.quitting or status.startswith("Stopping") else "History imported" if status.startswith("History imported") else status
         tone = "warning" if self.warning else "good" if snapshot["requested"] else "muted"
-        self.box(dc, self.rect(51, 39, 5, 5), colors[tone], 2)
-        self.text(dc, title, self.rect(60, 35, 178, 16), 10, tone=tone)
-        self.box(dc, self.rect(*g["card"]), colors["card"], 9, colors["line"])
-        self.text(dc, "TODAY", self.rect(26, 70, 250, 14), 10, weight=400, tone="muted")
-        offset = 0
+        self.box(dc, self.rect(56, 37, 7, 7), colors[tone], 4)
+        self.text(dc, title, self.rect(69, 31, WIDTH - 134, 18), 11, tone=tone, flags=0x8024)
+        top = g["card"][1]
+        self.box(dc, self.rect(*g["card"]), colors["card"], 12, colors["line"])
+        self.text(dc, "TODAY", self.rect(27, top + 7, 100, 15), 11, 600, "muted")
         if snapshot["stale"]:
-            self.text(dc, "Last refresh; figures may be out of date", self.rect(26, 87, 256, 16), 10, tone="muted")
-            offset = 20
+            self.text(dc, "Last refresh · may be out of date", self.rect(86, top + 7, PANEL_WIDTH - 84, 16), 10, 600, "warning", 0x26)
         tokens, spend = figures(snapshot)
-        self.text(dc, "Tokens used", self.rect(26, 90 + offset, 124, 14), 11, tone="muted")
-        self.text(dc, "Estimated spend", self.rect(166, 90 + offset, 118, 14), 11, tone="muted")
-        self.text(dc, tokens, self.rect(26, 109 + offset, 124, 28), 20, 600)
-        self.text(dc, spend, self.rect(166, 109 + offset, 118, 28), 20, 600)
-        self.box(dc, self.rect(153, 94 + offset, 1, 34), colors["line"])
+        for x, label, value in ((27, "Tokens used", tokens), (WIDTH // 2 + 14, "Estimated spend", spend)):
+            width = PANEL_WIDTH // 2 - 24
+            self.text(dc, label, self.rect(x, top + 25, width, 17), 11, 600, "muted")
+            self.text(dc, value, self.rect(x, top + 41, width, 29), 20 if len(value) < 10 else 17, 600, flags=0x8024)
+        self.box(dc, self.rect(WIDTH // 2, top + 29, 1, 36), colors["line"])
         if self.warning:
-            self.text(dc, status, self.rect(14, 60 + g["card"][3] + 14, 282, 34), 11,
-                      tone="warning", flags=0x10)  # wrapped, never painted over controls
-        self.box(dc, self.rect(14, g["footer"] - 3, 282, 1), colors["line"])
+            self.text(dc, status, self.rect(14, top + g["card"][3] + 10, PANEL_WIDTH, 34), 12,
+                      tone="warning", flags=0x10)
+        self.box(dc, self.rect(14, g["footer"] - 3, PANEL_WIDTH, 1), colors["line"])
 
     def paint_settings(self, dc):
-        w.fill_rect(dc, C.byref(self.rect(0, 0, 282, self.geometry["settings_height"])), self.brush)
-        view = self.detail_view or {}
-        rows = self.detail_layout or {}
-        activity_tone = "warning" if view.get("activity_stale") else "muted"
-        server_tone = "warning" if view.get("server_stale") else "muted"
-        width = getattr(self, "settings_width", 261)
-        self.text(dc, view.get("activity_heading", "RECENTLY ACTIVE"),
-                  self.rect(21, rows.get("activity_heading_y", 8) - self.scroll, 165, 16),
-                  10, 600, activity_tone, 0x20 | 0x8000)
-        self.text(dc, view.get("activity_window", "LAST 15 MIN"),
-                  self.rect(21, rows.get("activity_window_y", 23) - self.scroll, 165, 13),
-                  10, tone="muted", flags=0x20 | 0x8000)
-        if view.get("activity_status"):
-            self.text(dc, view["activity_status"],
-                      self.rect(21, rows.get("activity_status_y", 38) - self.scroll, width, 13),
-                      10, tone=activity_tone, flags=0x20 | 0x8000)
-        self.text(dc, view.get("server_heading", "LOCAL SERVERS"),
-                  self.rect(21, rows.get("server_heading_y", 80) - self.scroll, width, 16),
-                  10, 600, server_tone, 0x20 | 0x8000)
-        if view.get("server_status"):
-            self.text(dc, view["server_status"],
-                      self.rect(21, rows.get("server_status_y", 96) - self.scroll, width, 13),
-                      10, tone=server_tone, flags=0x20 | 0x8000)
+        w.fill_rect(dc, C.byref(self.rect(0, 0, PANEL_WIDTH, self.geometry["settings_height"])), self.brush)
+        view, rows = self.detail_view, self.detail_layout
+        width = self.settings_width
+        for kind, label in (("activity", "Recently active"), ("server", "Local servers")):
+            top = rows[kind + "_heading_y"] - self.scroll
+            bottom = rows[kind + "_link_y"] - self.scroll + 26
+            self.box(dc, self.rect(0, top, width, bottom - top), self.colors["card"], 9, self.colors["line"])
+            self.text(dc, label, self.rect(10, top + 5, 126, 18), 12, 600)
+            if kind == "activity":
+                self.text(dc, "Last 15 min", self.rect(10, top + 21, 120, 15), 10, tone="muted")
+                count = len(view["sessions"])
+                summary = "%d session%s" % (count, "" if count == 1 else "s")
+            else:
+                summary = "%d running" % sum(row["state"] == "running" for row in view["servers"])
+            if not view[kind + "_status"]:
+                self.text(dc, summary, self.rect(136, top + 5, width - 146, 18), 11, tone="muted", flags=0x26)
+            else:
+                self.text(dc, view[kind + "_status"],
+                          self.rect(10, rows[kind + "_status_y"] - self.scroll, width - 20, 17), 11,
+                          tone="warning" if view[kind + "_stale"] else "muted", flags=0x8024)
         if self.expanded:
-            start = self.geometry["settings_start"]
-            self.box(dc, self.rect(21, start - self.scroll - 7, width, 1), self.colors["line"])
-            self.text(dc, "Settings", self.rect(21, start - self.scroll, width, 16),
-                      10, 600, "muted")
-            self.text(dc, "Shared refresh", self.rect(21, start + 27 - self.scroll, 104, 24),
-                      11, tone="muted")
+            start = self.geometry["settings_start"] - self.scroll
+            bottom = self.geometry["list_start"] - self.scroll - 10
+            self.box(dc, self.rect(0, start, width, bottom - start), self.colors["card"], 9, self.colors["line"])
+            self.text(dc, "Tray display", self.rect(9, start + 6, 112, 28), 12)
+            self.text(dc, "Refresh interval", self.rect(9, start + 43, 112, 28), 12)
 
     def draw_detail(self, item):
         row = self.detail_rows.get(item.id)
         if not row:
             return
         rect = item.rect
-        self.box(item.dc, rect, self.colors["card"], 5, self.colors["line"])
-        inset = self.p(9)
-        title_rect = W.RECT(rect.left + inset, rect.top + self.p(3),
-                            rect.right - inset, rect.top + self.p(18))
-        self.text(item.dc, row["title"], title_rect, 11, 600,
-                  "muted" if row["tone"] == "muted" else "text", 0x20 | 0x8000)
-        if row["subtitle"]:
-            subtitle_rect = W.RECT(rect.left + inset, rect.top + self.p(20),
-                                   rect.right - inset, rect.bottom - self.p(2))
-            self.text(item.dc, row["subtitle"], subtitle_rect, 10, tone="muted", flags=0x20 | 0x8000)
+        self.box(item.dc, rect, self.colors["hover" if item.state & 1 else "card"])
+        width = self.settings_width - 41
+        if row.get("tool"):
+            self.text(item.dc, "›_" if not row["subagent"] else "↳", self.rect(4, 0, 17, 16), 11, 600,
+                      tone="link" if row["subagent"] else "muted")
+            self.text(item.dc, row["tool"], self.rect(23, 0, width, 16), 11, 600, flags=0x8024)
+            self.text(item.dc, row["title"], self.rect(23, 16, width, 15), 11, tone="muted", flags=0x8024)
+            self.text(item.dc, row["subtitle"], self.rect(23, 31, width, 15), 10, 600, "muted", 0x8024)
+        elif row["subtitle"]:
+            self.box(item.dc, self.rect(6, 14, 7, 7), self.colors["good" if row["running"] else "muted"], 4)
+            self.text(item.dc, row["title"], self.rect(19, 1, width, 16), 11, 600, flags=0x8024)
+            self.text(item.dc, row["subtitle"], self.rect(19, 17, width, 16), 10, tone="muted", flags=0x8024)
+        else:
+            self.text(item.dc, row["title"], self.rect(4, 0, self.settings_width - 20, row["height"]),
+                      11, tone="muted", flags=0x8010)
+        if item.state & 0x10:
+            inset = self.p(2)
+            focus = W.RECT(inset, inset, rect.right - inset, rect.bottom - inset)
+            w.draw_focus(item.dc, C.byref(focus))
+
+    def draw_preference(self, dc, label, checked, enabled):
+        """Native button hit area with the same right-aligned switch for each preference."""
+        x = self.settings_width - 16 - 38
+        self.text(dc, label, self.rect(0, 0, x - 6, 26), 12,
+                  tone="text" if enabled else "muted", flags=0x8024)
+        active = checked and enabled
+        self.box(dc, self.rect(x, 4, 36, 18), self.colors["accent" if active else "line"], 9)
+        self.box(dc, self.rect(x + (20 if checked else 2), 6, 14, 14),
+                 self.colors["on_accent" if active else "text"], 7)
 
     def draw_button(self, item):
         identifier, dc, rect = item.id - 100, item.dc, item.rect
@@ -529,33 +563,33 @@ class Popover:
         focused = bool(item.state & 0x10)
         pressed = bool(item.state & 1)
         tone = "text" if enabled else "muted"
-        self.box(dc, rect, self.colors["bg"])
+        self.box(dc, rect, self.colors["card" if identifier in (5, 6, 7, 10, 11) else "bg"])
         if identifier == 2:
             on = self.snapshot["requested"]
             track = self.rect(5, 5, 40, 20)
             self.box(dc, track, self.colors["accent"] if on and enabled else self.colors["line"], 10)
-            self.box(dc, self.rect(27 if on else 7, 7, 16, 16), w.system_color(14) if self.colors["bg"] == w.system_color(5) else color("ffffff"), 8)
+            self.box(dc, self.rect(27 if on else 7, 7, 16, 16), self.colors["on_accent"] if on and enabled else self.colors["text"], 8)
         elif identifier in (5, 6):
             checked = self.tray.settings.get("auto_start", False) if identifier == 5 else self.tray.login_enabled()
-            self.box(dc, self.rect(0, 6, 14, 14), self.colors["accent"] if checked else self.colors["bg"], 3, self.colors["line"])
-            if checked:
-                self.text(dc, "✓", self.rect(1, 4, 13, 18), 12, 600, "on_accent", 0x25)
             title = "Open at login" if identifier == 6 else "Start monitoring automatically"
-            self.text(dc, title, self.rect(22, 0, 239, 26), 11, tone=tone)
+            self.draw_preference(dc, title, checked, enabled)
         elif identifier in (10, 11):
             selected = (self.tray.settings.get("display", "icon") == "icon") == (identifier == 10)
-            self.box(dc, rect, self.colors["hover"] if selected else self.colors["card"], 5, self.colors["line"])
+            self.box(dc, rect, self.colors["hover"] if selected else self.colors["bg"], 5, self.colors["line"])
             self.text(dc, "Icon" if identifier == 10 else "Numbers", rect, 12, 600 if selected else 400, tone, 0x25)
         elif identifier == 1:
             self.box(dc, rect, self.colors["accent"] if enabled else self.colors["line"], 6)
             self.text(dc, "Open dashboard  ↗", rect, 12, 600, "on_accent" if enabled else "muted", 0x25)
-        elif identifier == 13:
-            self.box(dc, rect, self.colors["hover"] if pressed else self.colors["card"], 6, self.colors["line"])
-            self.text(dc, "Local servers", rect, 12, 600, tone, 0x25)
-        elif identifier == 14:
-            self.text(dc, "View sessions ↗", rect, 10, 600, "accent", 0x25)
+        elif identifier in (13, 14):
+            self.box(dc, rect, self.colors["hover"] if pressed else self.colors["card"])
+            label = "View sessions  ↗" if identifier == 14 else "Manage all servers  ↗"
+            self.text(dc, label, rect, 11, 600, "link" if enabled else "muted", 0x25)
+        elif identifier in (7, 12):
+            self.box(dc, rect, self.colors["hover"] if pressed else self.colors["bg"], 7, self.colors["line"])
+            self.text(dc, self.labels[identifier], rect, 12, 600, tone, 0x25)
         elif identifier == 9:
-            self.text(dc, ("⌄" if self.expanded else "›") + "   Settings", rect, 12, 600, tone)
+            self.text(dc, "⚙  Settings", rect, 12, 600, tone)
+            self.text(dc, "⌃" if self.expanded else "⌄", self.rect(PANEL_WIDTH - 26, 0, 24, 32), 15, 600, tone, 0x25)
         else:
             if pressed:
                 self.box(dc, rect, self.colors["hover"], 5)
@@ -564,7 +598,8 @@ class Popover:
                 label = "↻  Refresh now"
             if identifier == 8 and not self.tray.quitting:
                 label = "⏻  Quit AgentTelemetry"
-            self.text(dc, label, rect, 11, tone="muted" if identifier in (3, 8) or not enabled else "text")
+            self.text(dc, label, rect, 12, tone="muted" if identifier in (3, 8) or not enabled else "text",
+                      flags=0x26 if identifier == 8 else 0x24)
         if focused:
             inset = W.RECT(rect.left + self.p(2), rect.top + self.p(2), rect.right - self.p(2), rect.bottom - self.p(2))
             w.draw_focus(dc, C.byref(inset))
@@ -644,12 +679,8 @@ class Popover:
                     # Tab into a clipped setting scrolls it into view.
                     row = self.detail_rows.get(identifier)
                     setting_start = self.geometry.get("settings_start") or 0
-                    top = (row["top"] if row else
-                           {10: setting_start + 4, 11: setting_start + 4,
-                            20: setting_start + 43, 6: setting_start + 79,
-                            5: setting_start + 108, 7: setting_start + 138,
-                            14: self.detail_layout["activity_heading_y"]}.get(identifier))
-                    item_height = row.get("height", 34) if row else 28
+                    top = row["top"] if row else self.setting_tops(setting_start).get(identifier)
+                    item_height = row["height"] if row else 22 if identifier in (13, 14) else 28
                     if top is not None:
                         viewport = self.geometry["settings_height"]
                         if top < self.scroll:

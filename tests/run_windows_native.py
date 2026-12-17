@@ -55,7 +55,7 @@ class BITMAPINFO(C.Structure):
         ("used", W.DWORD), ("important", W.DWORD), ("colors", W.DWORD * 3)]
 
 
-def screenshot(window, destination, background=None):
+def screenshot(window, destination, background=None, *, composed=False):
     rect = W.RECT()
     assert w.api(w.U, "GetWindowRect", W.BOOL, W.HWND, C.POINTER(W.RECT))(window, C.byref(rect))
     width, height = rect.right - rect.left, rect.bottom - rect.top
@@ -68,7 +68,13 @@ def screenshot(window, destination, background=None):
         # compositor capture intermittently clips those off-screen regions to
         # black. WM_PRINT renders the actual HWND and its native children into
         # this DC synchronously, without depending on desktop visibility.
-        w.send(window, 0x317, memory, 0x1e)  # WM_PRINT: nonclient/client/background/children.
+        if composed:
+            # DWM and the WebView2 surface exist only in the composed screen image.
+            bit_blt = w.api(w.G, "BitBlt", W.BOOL, W.HDC, C.c_int, C.c_int, C.c_int, C.c_int,
+                            W.HDC, C.c_int, C.c_int, W.DWORD)
+            assert bit_blt(memory, 0, 0, width, height, dc, rect.left, rect.top, 0x40cc0020)
+        else:
+            w.send(window, 0x317, memory, 0x1e)  # WM_PRINT: nonclient/client/background/children.
         w.select_object(memory, old)
         info = BITMAPINFO()
         info.size, info.width, info.height, info.planes, info.bits = 40, width, -height, 1, 32
@@ -286,10 +292,30 @@ def main():
                         assert panel.error is None, panel.error
                         assert w.is_visible(panel.panel), "Recent-session and server lists must remain visible"
                         assert w.is_visible(panel.detail_controls["session"][0]), "Recent sessions must show by default"
+                        rows = panel.detail_layout
+                        assert rows["sessions"][-1]["top"] + rows["sessions"][-1]["height"] == rows["activity_link_y"]
+                        assert rows["activity_link_y"] + 22 < rows["server_heading_y"]
+                        assert rows["server_link_y"] + 22 <= panel.geometry["settings_content_height"]
+                        assert rows["sessions"][0]["tool"] and "session tokens" in rows["sessions"][0]["subtitle"]
                         print("Capture", dark, scale, expanded, panel.geometry)
                         screenshot(panel.window, options.screenshots / ("%s-%s-%s.png" % (
                             "dark" if dark else "light", int(scale * 100), "expanded" if expanded else "collapsed")), panel.colors["bg"])
                         assert panel.expanded == expanded, "Printing toggled settings"
+                # Also capture a typical short list so the card heights and navigation
+                # can be compared with the Mac menu independently of truncation.
+                detail_fixture(app, server_count=1)
+                for row, title in zip(app.monitor.activity["sessions"], (
+                        "Polish the settings drawer", "Review the tray layout", "Check keyboard shortcuts")):
+                    row["title"] = title
+                app.monitor.servers["servers"][0]["title"] = "Dashboard preview"
+                panel.expanded = False
+                panel.update(force=True)
+                pump()
+                screenshot(panel.window, options.screenshots / ("dark-menu.png" if dark else "light-menu.png"),
+                           panel.colors["bg"])
+                detail_fixture(app)
+                panel.expanded = True
+                panel.update(force=True)
             assert len(panel.detail_view["sessions"]) == 3
             assert len(panel.detail_view["servers"]) == 3
             assert "session tokens" in panel.detail_labels[200]
@@ -361,6 +387,10 @@ def main():
             assert last_server_row["top"] >= panel.scroll
             assert last_server_row["top"] + last_server_row["height"] <= (
                 panel.scroll + panel.geometry["settings_height"])
+            w.set_focus(panel.controls[13])
+            pump()
+            link = panel.detail_layout["server_link_y"]
+            assert panel.scroll <= link and link + 22 <= panel.scroll + panel.geometry["settings_height"]
             click(panel, 205)
             assert app.calls[-1] == ("open", "local-servers")
             assert not w.is_visible(panel.window)
@@ -372,8 +402,9 @@ def main():
             panel.anchor = (1500, 940, 1532, 960)
             panel.update(force=True)
             w.set_focus(panel.controls[7])
-            assert panel.scroll > 0, ("Import focus did not scroll settings into view",
-                                      panel.scroll, panel.expanded, panel.geometry)
+            top = panel.setting_tops(panel.geometry["settings_start"])[7]
+            assert panel.scroll <= top and top + 28 <= panel.scroll + panel.geometry["settings_height"], (
+                "Import focus did not scroll settings into view", panel.scroll, panel.expanded, panel.geometry)
             assert w.is_visible(panel.controls[8])
             pump()
             screenshot(panel.window, options.screenshots / "light-200-small-screen.png", panel.colors["bg"])

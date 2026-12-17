@@ -74,11 +74,12 @@ struct MacNativeRegression {
             print(message)
             fflush(stdout)
         }
-        func captureRecentActivity(_ name: String, dark: Bool = false) throws {
+        func captureRecentActivity(_ name: String, dark: Bool = false, expanded: Bool = false) throws {
             guard CommandLine.arguments.count > 3 else { return }
             let directory = URL(fileURLWithPath: CommandLine.arguments[3])
             let layout = MenuBarPopoverLayout()
-            layout.maximumScrollHeight = 400
+            layout.detailsExpanded = expanded
+            layout.maximumScrollHeight = layout.desiredHeight
             let background = NSColor(calibratedWhite: dark ? 0.13 : 0.94, alpha: 1)
             let preview = StatusMenu(
                 backend: backend,
@@ -90,12 +91,12 @@ struct MacNativeRegression {
                 openLocalServers: {},
                 openRecentSessions: {},
                 quit: {},
-                onDisclosureChange: { _ in }
+                onDisclosureChange: { _ in layout.maximumScrollHeight = layout.desiredHeight }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(nsColor: background))
             let host = NSHostingView(rootView: preview)
-            host.frame = NSRect(x: 0, y: 0, width: 310, height: 720)
+            host.frame = NSRect(x: 0, y: 0, width: MenuBarPopoverLayout.width, height: ceil(host.fittingSize.height))
             let previewWindow = NSWindow(contentRect: host.frame, styleMask: [.borderless],
                                          backing: .buffered, defer: false)
             previewWindow.isReleasedWhenClosed = false
@@ -105,6 +106,9 @@ struct MacNativeRegression {
             host.appearance = previewWindow.appearance
             previewWindow.contentView = host
             previewWindow.orderFrontRegardless()
+            previewWindow.displayIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            previewWindow.setContentSize(NSSize(width: MenuBarPopoverLayout.width, height: ceil(host.fittingSize.height)))
             previewWindow.displayIfNeeded()
             host.layoutSubtreeIfNeeded()
             let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
@@ -120,6 +124,7 @@ struct MacNativeRegression {
         }
         try captureRecentActivity("mac-recent-activity.png")
         try captureRecentActivity("mac-recent-activity-dark.png", dark: true)
+        try captureRecentActivity("mac-settings.png", expanded: true)
         log("PASS opaque light and dark recent-activity previews")
 
         log("Starting short-screen popover layout check")
@@ -139,10 +144,10 @@ struct MacNativeRegression {
         .background(Color(nsColor: NSColor(calibratedWhite: 0.94, alpha: 1)))
         let compactHost = NSHostingView(rootView: compactPreview)
         compactHost.appearance = NSAppearance(named: .aqua)
-        compactHost.frame = NSRect(x: 0, y: 0, width: 310, height: 900)
-        compactLayout.maximumScrollHeight = 360
+        compactHost.frame = NSRect(x: 0, y: 0, width: MenuBarPopoverLayout.width, height: 900)
+        compactLayout.maximumScrollHeight = compactLayout.desiredHeight
         compactHost.layoutSubtreeIfNeeded()
-        let compactFixedHeight = compactHost.fittingSize.height - 360
+        let compactFixedHeight = compactHost.fittingSize.height - compactLayout.maximumScrollHeight
         compactLayout.constrainScrollHeight(availableHeight: 320, fixedHeight: compactFixedHeight)
         try await Task.sleep(nanoseconds: 100_000_000)
         compactHost.layoutSubtreeIfNeeded()
@@ -431,6 +436,80 @@ struct MacNativeRegression {
         precondition(quits == 1 && (nextHeartbeat["time"] as! Double) > (firstHeartbeat["time"] as! Double))
         native.finish()
         print("PASS closing native app retains a live heartbeat while its owned backend saves")
+
+        // One-click updates: the app takes only its own, well-formed request, once, and checks the image's version.
+        precondition(SelfUpdate.isTag("v2.3.9") && SelfUpdate.isTag("v2.3.9-beta.1") && !SelfUpdate.isTag("2.3.9")
+            && !SelfUpdate.isTag("v2.3.9-beta.0") && !SelfUpdate.isTag("v2.3.9-rc.1") && !SelfUpdate.isTag("v2.3.9/../x"))
+        precondition(SelfUpdate.versionMatches(build: "v2.3.9-beta.1", short: "2.3.9", tag: "v2.3.9-beta.1")
+            && SelfUpdate.versionMatches(build: "v2.3.9-beta.1-3-g0bb26d6", short: "2.3.9", tag: "v2.3.9-beta.1")
+            && SelfUpdate.versionMatches(build: "v2.4.0", short: "2.4.0", tag: "v2.4.0")
+            && !SelfUpdate.versionMatches(build: "v2.3.9-beta.10", short: "2.3.9", tag: "v2.3.9-beta.1")
+            && !SelfUpdate.versionMatches(build: "v2.3.9-beta.1-dirty", short: "2.3.9", tag: "v2.3.9-beta.1")
+            && !SelfUpdate.versionMatches(build: "v2.3.9-beta.1", short: "2.3.8", tag: "v2.3.9-beta.1")
+            && !SelfUpdate.versionMatches(build: "v2.3.9-beta.1", short: "2.3.9", tag: "v2.3.9")
+            && !SelfUpdate.versionMatches(build: nil, short: "2.3.9", tag: "v2.3.9"),
+            "An image of another version would have been installed")
+        let abc = controls.appendingPathComponent("abc.bin")
+        try Data("abc".utf8).write(to: abc)
+        precondition(SelfUpdate.sha256(of: abc) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        let updates = controls.appendingPathComponent("updates", isDirectory: true)
+        let sum = String(repeating: "a", count: 64)
+        let image = updates.appendingPathComponent("AgentTelemetry-2.3.9-beta.1-macos-arm64.dmg").path
+        precondition(SelfUpdate.request(from: ["path": image, "sha256": sum, "tag": "v2.3.9-beta.1"], updates: updates)
+            == SelfUpdate.Request(image: URL(fileURLWithPath: image), sha256: sum, tag: "v2.3.9-beta.1"))
+        for bad: [String: Any] in [
+            ["path": image, "sha256": sum, "tag": "v2.3.9"],                                   // another version's file
+            ["path": "/tmp/AgentTelemetry-2.3.9-beta.1-macos-arm64.dmg", "sha256": sum, "tag": "v2.3.9-beta.1"],
+            ["path": updates.appendingPathComponent("../AgentTelemetry-2.3.9-beta.1-macos-arm64.dmg").path,
+             "sha256": sum, "tag": "v2.3.9-beta.1"],
+            ["path": updates.appendingPathComponent("evil.dmg").path, "sha256": sum, "tag": "v2.3.9-beta.1"],
+            ["path": image, "sha256": String(repeating: "A", count: 64), "tag": "v2.3.9-beta.1"],
+            ["path": image, "sha256": sum],
+        ] {
+            precondition(SelfUpdate.request(from: bad, updates: updates) == nil, "A malformed update request was taken")
+        }
+        precondition(SelfUpdate.swapScript.contains("open \"$target\" --args --resume-monitoring"))
+        let updateControl = NativeControl(root: controls, generation: "update-fixture")
+        let requestURL = controls.appendingPathComponent("native-update.json")
+        try JSONSerialization.data(withJSONObject: ["generation": "other", "path": image, "sha256": sum,
+                                                    "tag": "v2.3.9-beta.1"]).write(to: requestURL)
+        precondition(updateControl.takeUpdateRequest("update-fixture") == nil
+            && FileManager.default.fileExists(atPath: requestURL.path), "Another generation's update was taken")
+        try JSONSerialization.data(withJSONObject: ["generation": "update-fixture", "path": image, "sha256": sum,
+                                                    "tag": "v2.3.9-beta.1"]).write(to: requestURL)
+        precondition(updateControl.takeUpdateRequest("update-fixture")?.tag == "v2.3.9-beta.1"
+            && !FileManager.default.fileExists(atPath: requestURL.path)
+            && updateControl.takeUpdateRequest("update-fixture") == nil, "The update request was not taken once")
+        try JSONSerialization.data(withJSONObject: ["generation": "update-fixture", "path": "/etc/hosts",
+                                                    "sha256": sum, "tag": "v2.3.9-beta.1"]).write(to: requestURL)
+        precondition(updateControl.takeUpdateRequest("update-fixture") == nil)
+        let report = try JSONSerialization.jsonObject(with: Data(contentsOf: controls.appendingPathComponent(
+            "native-update-status.json"))) as! [String: Any]
+        precondition(report["state"] as? String == "failed" && report["generation"] as? String == "update-fixture"
+            && (report["error"] as? String)?.contains("/") == false, "A refused update was not reported")
+        print("PASS one-click updates take only this app's checked request, once, and check the image's version")
+
+        // A dashboard this app did not start keeps running when the app quits: its update request is refused.
+        let adopted = controls.appendingPathComponent("adopted", isDirectory: true)
+        try FileManager.default.createDirectory(at: adopted, withIntermediateDirectories: true)
+        try Data(#"{"enabled":true,"generation":"adopted-fixture"}"#.utf8)
+            .write(to: adopted.appendingPathComponent("native-control.json"))
+        let adoptedUpdates = adopted.appendingPathComponent("updates", isDirectory: true)
+        try JSONSerialization.data(withJSONObject: ["generation": "adopted-fixture",
+            "path": adoptedUpdates.appendingPathComponent("AgentTelemetry-2.3.9-beta.1-macos-arm64.dmg").path,
+            "sha256": sum, "tag": "v2.3.9-beta.1"]).write(to: adopted.appendingPathComponent("native-update.json"))
+        var adoptedQuits = 0
+        let adoptedControl = NativeControl(root: adopted, generation: "adopted-fixture")
+        adoptedControl.start(quit: { adoptedQuits += 1 }, monitoring: { true }, owned: { false })
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        let refused = try JSONSerialization.jsonObject(with: Data(contentsOf: adopted.appendingPathComponent(
+            "native-update-status.json"))) as! [String: Any]
+        precondition(refused["state"] as? String == "failed"
+            && refused["error"] as? String == SelfUpdate.Failure.notOwned.message
+            && !FileManager.default.fileExists(atPath: adopted.appendingPathComponent("native-update.json").path)
+            && adoptedQuits == 0, "An update was started under a dashboard the app does not own")
+        adoptedControl.finish()
+        print("PASS an update is refused while a dashboard the app did not start serves the page")
 
         var latestURL: URL?
         let host = NSHostingView(rootView: DashboardWebView(url: base,

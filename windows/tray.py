@@ -21,12 +21,20 @@ if sys.platform != "win32":
     raise SystemExit("The system tray app runs on Windows. Run python install.py to select your OS.")
 
 from windows.win32 import *  # Typed Win32 bindings, no third-party GUI toolkit.
+from windows.glass_window import DashboardWindow
 from windows.popover import Popover
 from windows.presentation import compact
 
 
+_WM_APP_DASHBOARD = 0x8004
+
+
 class Tray:
-    def __init__(self, generation=None, self_test=False):
+    # One-click updates (windows/self_update.py, imported only when on). A product with its own updater turns this
+    # off in its subclass.
+    ONE_CLICK_UPDATES = True
+
+    def __init__(self, generation=None, self_test=False, dashboard_sta=True):
         self.self_test = self_test
         self.settings_path = native.support_dir() / "tray-settings.json"
         try:
@@ -40,6 +48,9 @@ class Tray:
                                sys.executable, interval)
         self.generation = None if self_test else native.register(generation)
         self.quitting = False
+        self.updating = False
+        self.update_started = None
+        self.self_update = None  # the windows.self_update module while this installation can update itself
         self.pending_ui = 0
         self.queue = queue.Queue()
         self.next_poll = 0
@@ -60,6 +71,9 @@ class Tray:
                                     0, 0, 0, 0, None, None, self.instance, None)
         if not self.window:
             raise C.WinError(C.get_last_error())
+        self.dashboard_requests = queue.SimpleQueue()
+        self.dashboard = (DashboardWindow(native.support_dir() / "dashboard-webview", self.base_icon)
+                          if dashboard_sta else None)
         self.nid = NOTIFYICONDATA()
         self.nid.size = C.sizeof(NOTIFYICONDATA)
         self.nid.window, self.nid.id = self.window, 1
@@ -73,12 +87,28 @@ class Tray:
             destroy_window(self.window)
             return
         threading.Thread(target=self.worker, daemon=True).start()
+        if self.ONE_CLICK_UPDATES:
+            from windows import self_update
+            if self_update.supported(ROOT):
+                self.self_update = self_update
+                native.announce_update_support(self.generation)
         set_timer(self.window, 1, 1000, None)
-        if generation or self.settings.get("auto_start"):
+        # Monitoring on at launch (a dashboard launch, an update relaunch, or the user's opt-in) resumes itself.
+        # The update flag is used once: a later ordinary start follows the user's own setting again.
+        resume = bool(self.settings.pop("resume_monitoring", False))
+        if resume:
+            self.save_settings()
+        if generation or self.settings.get("auto_start") or resume:
             self.submit("start")
 
     def save_settings(self):
-        native._write("tray-settings.json", self.settings)
+        # The update worker writes too: dump a copy, so a change on the UI thread can't break the iteration.
+        native._write("tray-settings.json", dict(self.settings))
+
+    def forget_resume(self):
+        """An update that did not happen must not turn monitoring on at the next ordinary start."""
+        if self.settings.pop("resume_monitoring", None) is not None:
+            self.save_settings()
 
     def test_handles(self):
         # Hosted runners may have no Explorer. Visual/interaction fixtures are
@@ -114,7 +144,7 @@ class Tray:
                     result = self.monitor.apply_command(operation, intent)
                     quit_ok = operation == "quit" and result
                 elif operation == "open":
-                    self.monitor.open_dashboard(intent, webbrowser.open, view=argument)
+                    self.monitor.open_dashboard(intent, lambda url: self.post_dashboard(url, intent), view=argument)
                 elif operation == "refresh":
                     self.monitor.refresh(parse=True, intent=intent)
                 elif operation == "poll":
@@ -134,6 +164,77 @@ class Tray:
                 # Only the UI thread updates HWNDs and its pending-operation count.
                 post(self.window, 0x8002, int(quit_ok),
                      int(operation == "quit") | (int(operation != "poll") << 1))
+
+    UPDATE_WAIT_SECONDS = 420  # beyond Setup's own wait for the tray to close (register_install.py, 300 s)
+
+    def check_update(self):
+        """UI thread, once a second: take an update the service checked for this app, once; report a tray still
+        running minutes after it started the installer (the installer could not close it) and allow a new attempt."""
+        if self.self_update is None or self.quitting:
+            return
+        if self.updating and self.update_started is not None and time.time() - self.update_started > self.UPDATE_WAIT_SECONDS:
+            native.report_update(self.generation, "failed", self.self_update.STILL_OPEN)
+            self.forget_resume()
+            self.updating = False
+            self.update_started = None
+            return
+        if self.updating:
+            return
+        request = native.take_update_request(self.generation)
+        if request is not None:
+            self.updating = True
+            self.update_started = time.time()
+            threading.Thread(target=self.install_update, args=(request,), daemon=True).start()
+
+    def install_update(self, request):
+        """Check the download again, start its installer and close the app. The installer asks the tray to save and
+        quit through native control and waits for it (PR #134); the tray's own close here is the same normal path,
+        kept so a silent setup that finds the tray gone still finishes. ``updating`` resets on every terminal path."""
+        updater = self.self_update
+        try:
+            # A dashboard this tray adopted rather than started keeps running when the tray quits, and Setup would
+            # replace files under it. Only a dashboard the tray owns (and stops, saving first) may be updated.
+            if self.monitor.process is None:
+                raise updater.UpdateFailed(updater.NOT_OWNED)
+            installer = updater.installer_for(request, native.support_dir() / "updates")
+            # Persist "monitoring was on" before quitting, so the relaunched tray resumes it (like the Mac's flag).
+            if self.monitor.requested.is_set():
+                self.settings["resume_monitoring"] = True
+                self.save_settings()
+            native.report_update(self.generation, "installing")
+            updater.start_installer(installer, native.support_dir() / updater.LOG_NAME, sha256=request.get("sha256"))
+        except updater.UpdateFailed as error:
+            native.report_update(self.generation, "failed", str(error))
+            self.forget_resume()
+            self.updating = False
+            self.update_started = None
+            return
+        except Exception:
+            traceback.print_exc()
+            native.report_update(self.generation, "failed", updater.FAILED)
+            self.forget_resume()
+            self.updating = False
+            self.update_started = None
+            return
+        post(self.window, 0x10, 0, 0)  # WM_CLOSE: quit through the normal path, on the UI thread
+        # Still running after the wait above reports failed and resets; keep updating set until then so a
+        # second installer can never start.
+
+    def post_dashboard(self, url, intent):
+        self.dashboard_requests.put((url, intent))
+        post(self.window, _WM_APP_DASHBOARD, 0, 0)
+
+    def show_dashboard(self):
+        try:
+            url, intent = self.dashboard_requests.get_nowait()
+        except queue.Empty:
+            return
+
+        def eligible():
+            return not self.quitting and self.monitor._active(intent)
+
+        if eligible() and not (self.dashboard and self.dashboard.open(url, eligible=eligible)):
+            webbrowser.open(url)
 
     def numbers_icon(self, tokens, spend):
         dc = get_dc(None)
@@ -235,6 +336,7 @@ class Tray:
             elif message == 0x113:
                 if not native.heartbeat(self.generation, closing=self.quitting):
                     self.quit()
+                self.check_update()
                 if not self.quitting and self.monitor.requested.is_set() and time.time() >= self.next_poll and not self.queue.unfinished_tasks:
                     self.next_poll = time.time() + 1
                     self.submit("poll")
@@ -252,6 +354,8 @@ class Tray:
                     self.update_icon()
                 if not wparam:
                     self.popover.update(force=bool(lparam & 2))
+            elif message == _WM_APP_DASHBOARD:
+                self.show_dashboard()
             elif message == 0x8003:
                 self.popover.hide()
                 message_box(window, "The panel could not be drawn. See the local tray.log for details.",
@@ -259,6 +363,8 @@ class Tray:
             elif message == 0x10:
                 self.quit()
             elif message == 0x2:
+                if getattr(self, "dashboard", None):
+                    self.dashboard.close()
                 if hasattr(self, "popover"):
                     self.popover.close()
                 if hasattr(self, "nid"):
@@ -305,15 +411,16 @@ def main():
     if C.get_last_error() == 183:
         close_handle(mutex)
         return
-    api(O, "CoInitializeEx", C.c_long, C.c_void_p, W.DWORD)(None, 2)
+    com_ready = api(O, "CoInitializeEx", C.c_long, C.c_void_p, W.DWORD)(None, 2) >= 0
     try:
-        app = Tray(options.native_generation, options.self_test)
+        app = Tray(options.native_generation, options.self_test, dashboard_sta=com_ready)
         if options.self_test:
             app.test_handles()
         elif app.generation is not None:
             app.run()
     finally:
-        api(O, "CoUninitialize", None)()
+        if com_ready:
+            api(O, "CoUninitialize", None)()
         close_handle(mutex)
 
 

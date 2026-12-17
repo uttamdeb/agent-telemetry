@@ -3,7 +3,7 @@
   "displayName": "AgentTelemetry",
   "icon": "media/app-icon.png",
   "description": "Tokens, estimated API cost and subagent sessions for Claude Code, Codex, Copilot and more. Local by default.",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "publisher": "agenttelemetry-team",
   "license": "MIT",
   "engines": {
@@ -86,6 +86,11 @@
         "command": "agentTelemetry.openBrowser",
         "title": "AgentTelemetry: Open local dashboard",
         "icon": "$(link-external)"
+      },
+      {
+        "command": "agentTelemetry.openReplay",
+        "title": "AgentTelemetry: Open Replay 2026",
+        "icon": "$(play-circle)"
       },
       {
         "command": "agentTelemetry.resetBaseline",

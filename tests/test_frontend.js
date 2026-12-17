@@ -215,6 +215,47 @@ assert.ok(run(`srcBadge('copilot')`).includes('/static/tool-icons/copilot.svg'))
 assert.ok(run(`toolLabel('codex')`).includes('aria-hidden="true"'));
 assert.ok(run(`legendHTML('test',[{source:'codex',label:'Codex',color:'#fff'}])`).includes('data-k="Codex"'));
 assert.ok(!run(`toolIcon('<img src=x onerror=alert(1)>')`).includes('<img src=x'));
+{
+  // A model's maker mark: the backend's four providers, then the model families it files under "Other",
+  // as the parsers spell them (PRICING, OpenCode, Copilot, Cursor, Hermes). Unknown makers get no mark.
+  const makers={
+    'Claude Opus 5.5':'anthropic','GPT-6.2 Sol':'openai','GPT-6.1 Terra (fast)':'openai','o3':'openai','GPT-OSS':'openai',
+    'Gemini 3 Flash':'google','Gemma 4 26B':'google','Muse Ember 1.1':'meta','muse-ember-1.1-instruct':'meta',
+    'MAI Code 2 Flash':'microsoft','MAI-Code-1.1-Flash':'microsoft','MAI Code 2':'microsoft',
+    'GLM 5.3':'zai','GLM 5.2':'zai','Kimi K2.7 Code':'moonshot','Kimi K3':'moonshot',
+    'DeepSeek V4 Flash Free':'deepseek','Qwen 3.7 Max':'qwen','qwen3-coder':'qwen','Grok Code Fast 1':'xai',
+    'Codestral 25.08':'mistral','Devstral Medium':'mistral','MiniMax M2':'minimax','Cursor Composer 2':'cursor',
+    'Hermes 4 405B':'nous','nousresearch/hermes-4-70b':'nous',
+    'Raptor Mini':null,'Big Pickle':null,'North Mini Code':null,'codex-auto-review':null,'Unknown':null,'Auto':null,'(synthetic)':null,
+  };
+  const vendors={'Claude Opus 5.5':'Anthropic','GPT-6.2 Sol':'OpenAI','GPT-6.1 Terra (fast)':'OpenAI','o3':'OpenAI','GPT-OSS':'OpenAI',
+    'Gemini 3 Flash':'Google','Gemma 4 26B':'Google','Muse Ember 1.1':'Meta','muse-ember-1.1-instruct':'Meta'};
+  run(`RAW={model_vendor:${JSON.stringify(vendors)}}`);
+  for(const [model,maker] of Object.entries(makers))
+    assert.equal(run(`modelMaker(${JSON.stringify(model)})`),maker,model);
+  for(const key of run(`Object.keys(MAKERS)`)){
+    const icon=run(`MAKERS[${JSON.stringify(key)}].icon`);
+    assert.ok(fs.existsSync(path.join(root,'static/tool-icons',icon+'.svg')),key+' lacks its bundled mark');
+    const html=run(`makerIcon(${JSON.stringify(key)})`);
+    assert.match(html,/role="img" aria-label="Made by [^"]+"/);
+    assert.ok(html.includes(`/static/tool-icons/${icon}.svg`) && !html.includes('https://'));
+  }
+  assert.match(run(`modelIcon('GPT-6.2 Sol',true)`),/aria-hidden="true"[^>]*><img src="\/static\/tool-icons\/openai\.svg"/);
+  assert.equal(run(`modelIcon('Big Pickle')`),'','an unknown maker draws nothing');
+  assert.match(run(`modelIcon('Big Pickle',false,true)`),/maker-icon none" aria-hidden="true"/,'a table keeps the room');
+  assert.match(run(`providerIcon('Meta')`),/meta\.svg/);
+  assert.equal(run(`providerIcon('Other')`),'');
+  assert.match(run(`legendHTML('m',[{label:'MAI Code 2 Flash',model:'MAI Code 2 Flash',color:'#fff'}])`),/microsoft\.svg[^]*MAI Code 2 Flash/);
+  assert.match(run(`legendStatic([{label:'Anthropic',provider:'Anthropic',color:'#fff'}])`),/anthropic\.svg/);
+  assert.doesNotMatch(run(`legendHTML('m',[{label:'<img src=x onerror=alert(1)>',model:'<img src=x onerror=alert(1)>',color:'#fff'}])`),/<img src=x/);
+  // Every maker mark is in each package's file list, so no build ships a broken image.
+  const lists=['pyproject.toml','MANIFEST.in','vscode/scripts/backend-files.js','tests/check_python_distribution.py']
+    .map(name=>[name,fs.readFileSync(path.join(root,name),'utf8')]);
+  for(const icon of new Set(run(`Object.values(MAKERS).map(m=>m.icon)`)))
+    for(const [name,text] of lists) assert.ok(text.includes(`static/tool-icons/${icon}.svg`),`${name} lacks ${icon}.svg`);
+  for(const [name,text] of lists) assert.ok(text.includes('static/tool-icons/LICENSE.lobe-icons.txt'),`${name} lacks the Lobe Icons licence`);
+  run(`RAW=null`);
+}
 assert.ok(!run(`renameButton({device:'Mac',source:'codex',id:'fixture',title:'<img src=x onerror=alert(1)>'})`).includes('<img src=x'));
 assert.notEqual(run(`sessionIdentity({device:'Mac',source:'codex',id:'same'})`),
                 run(`sessionIdentity({device:'PC',source:'codex',id:'same'})`));
@@ -479,6 +520,147 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
   vm.runInContext("RAW.version.git=false;renderVersion()",updating);
   assert.doesNotMatch(versionNode.innerHTML,/data-upd=/,'Packaged build offers unsupported git update');
   console.log('Update checks remain repeatable after an up-to-date result.');
+  // One-click updates for a packaged copy: Update appears only when this copy and its open app can install the
+  // offer; it shows progress, reloads on the new version and keeps the release page on failure.
+  {
+    const node={innerHTML:''}, calls=[];
+    const escape=value=>String(value).replace(/[&<>"']/g,ch=>`&#${ch.charCodeAt(0)};`);
+    let answers=[];
+    const offer={download_only:true,release_notes:{update_available:true,latest:{tag:'v2.3.9-<b>beta</b>.1',url:'https://github.com/uttamdeb/agent-telemetry/releases/tag/v2.3.9-beta.1'}},
+      install:{supported:true,app:true,state:'idle'}};
+    let reloaded=0;
+    const ctx=vm.createContext({RAW:{version:{git:false,describe:'v2.3.8-beta.1'}},esc:escape,location:{reload(){reloaded++}},
+      setTimeout:fn=>fn(),
+      releaseNotesDownloadAction:result=>result&&result.download_only&&result.release_notes&&result.release_notes.update_available?'<a class="link" href="https://github.com/x">Download</a>':'',
+      document:{getElementById:()=>node,addEventListener(){}},
+      fetch:async(url,options)=>{calls.push([url,options&&options.method||'GET',options&&options.body]);
+        const next=answers.shift(); if(next instanceof Error) throw next; return {ok:next.ok!==false,json:async()=>next.body}}});
+    vm.runInContext(views.slice(views.indexOf('let UPD ='),views.indexOf('/* ---------------- STORAGE')),ctx);
+    vm.runInContext('UPD=null',ctx);
+    ctx.UPD_FIXTURE=offer;
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.match(node.innerHTML,/data-upd="install"[^>]*>Update to v2\.3\.9-&#60;b&#62;beta&#60;\/b&#62;\.1</,'Update was not offered, or its tag was not escaped');
+    for(const install of [{supported:false,app:true},{supported:true,app:false},undefined]){
+      ctx.UPD_FIXTURE=Object.assign({},offer,{install});
+      vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+      assert.doesNotMatch(node.innerHTML,/data-upd="install"/,'Update was offered without a copy and app that can install it');
+      assert.match(node.innerHTML,/Download/,'The release page link went missing');
+    }
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{update_available:false,latest:{tag:'v2.3.8-beta.1'}}});
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.doesNotMatch(node.innerHTML,/data-upd="install"/,'Update was offered with nothing newer');
+    assert.match(node.innerHTML,/Up to date/,'A check that worked and found nothing newer is up to date');
+    // GitHub refused the check (rate limited, offline) and nothing newer was found: say why, never "Up to date".
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{status:'unavailable',update_available:false,latest:{tag:'v2.3.0'},
+      error:'GitHub update information is temporarily rate limited. Try again later.'}});
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.doesNotMatch(node.innerHTML,/Up to date/,'A refused check said Up to date');
+    assert.match(node.innerHTML,/class="ver-err"[^>]*>GitHub update information is temporarily rate limited\. Try again later\.</);
+    assert.match(node.innerHTML,/data-upd="check">Retry</,'A refused check offered no retry');
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{status:'unavailable',update_available:false}});
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.match(node.innerHTML,/Couldn&#39;t reach GitHub to check for updates/);
+    assert.doesNotMatch(node.innerHTML,/Up to date/);
+    // The beta listing failed but the stable answer came back: still not known to be up to date.
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{status:'available',update_available:false,error:'GitHub release information could not be checked.'}});
+    vm.runInContext('UPD=UPD_FIXTURE;renderVersion()',ctx);
+    assert.doesNotMatch(node.innerHTML,/Up to date/);
+    // Download, hand over, the app closes (fetch fails), then the new version answers: the page reloads.
+    // The offered tag carries the <b> fixture escaping; the server's install.version is the clean tag the page compares.
+    answers=[{body:{install:{state:'downloading',version:'v2.3.9-beta.1',progress:0.25}}},
+      {body:{install:{state:'installing',version:'v2.3.9-beta.1'}}},
+      {body:{version:{describe:'v2.3.8-beta.1'}}}, {body:{install:{state:'installing',version:'v2.3.9-beta.1'}}},
+      new Error('closing'), {body:{version:{describe:'v2.3.9-beta.1'}}}];
+    ctx.UPD_FIXTURE=Object.assign({},offer,{release_notes:{update_available:true,latest:{tag:'v2.3.9-beta.1',url:'https://github.com/x'}}});
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.deepEqual(calls[0],['/api/update','POST',JSON.stringify({action:'install'})]);
+    assert.deepEqual(calls.slice(1).map(call=>call[0]),['/api/update','/api/data','/api/update','/api/data','/api/data']);
+    assert.equal(reloaded,1,'The page did not reload on the new version');
+    // A failure shows its reason and keeps the release page.
+    calls.length=0; answers=[{body:{install:{state:'downloading',version:'v2.3.9-beta.1',progress:0}}},
+      {body:{install:{state:'failed',version:'v2.3.9-beta.1',error:'The download didn\'t match its checksum, so it wasn\'t kept. Try again.'}}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.match(node.innerHTML,/class="ver-err"[^>]*>The download didn&#39;t match its checksum/);
+    assert.match(node.innerHTML,/Download/,'A failed update lost the release page');
+    assert.match(node.innerHTML,/data-upd="install">Try again</,'A failed update offered no retry');
+    // The app reopened on the old version: say so instead of waiting.
+    answers=[{body:{install:{state:'installing',version:'v2.3.9-beta.1'}}}, {body:{version:{describe:'v2.3.8-beta.1'}}},
+      {body:{install:{state:'idle'}}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.match(node.innerHTML,/didn&#39;t install, so this copy is still v2\.3\.8-beta\.1/);
+    // Reload only for the offered version: an unrelated version change must not reload.
+    assert.equal(reloaded,1,'Reloaded for a version that was not offered');
+    answers=[{body:{install:{state:'installing',version:'v2.3.9-beta.1'}}}, {body:{version:{describe:'v9.9.9'}}},
+      {body:{install:{state:'failed',version:'v2.3.9-beta.1',error:'The app closed before it could install.'}}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.equal(reloaded,1,'Reloaded for an unrelated version instead of showing the failure');
+    assert.match(node.innerHTML,/The app closed before it could install\./);
+    // The Windows app reports its bare version ("2.3.9-beta.1"), the Mac app its tag: both are the offered version.
+    answers=[{body:{install:{state:'installing',version:'v2.3.9-beta.1'}}}, {body:{version:{describe:'2.3.9-beta.1'}}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.equal(reloaded,2,'The Windows spelling of the offered version did not reload');
+    assert.equal(vm.runInContext("canonicalVersion('v2.3.9-beta.1-4-gabcdef1-dirty')",ctx),'2.3.9-beta.1');
+    assert.equal(vm.runInContext("isOfferedVersion('2.3.9','v2.3.9-beta.1')",ctx),false);
+    assert.equal(vm.runInContext("isOfferedVersion('unknown','unknown')",ctx),false);
+    answers=[{ok:false,body:{error:'Check for updates first.'}}];
+    vm.runInContext('UPD=UPD_FIXTURE',ctx);
+    await vm.runInContext("updateAction('install')",ctx);
+    assert.match(node.innerHTML,/Check for updates first\./);
+    console.log('One-click updates: offered only when installable, progress, reload on the new version, failures keep the release page.');
+  }
+  // Settings › Updates: the switch shows the channel, saves a pick through the loopback
+  // release-notes endpoint, and drops what the footer offered for the other channel.
+  {
+    const nodes={chanBox:{innerHTML:''},version:{innerHTML:''}}, clicks=[], posts=[];
+    const segButtons=[{disabled:false},{disabled:false}];
+    nodes.chanSeg={dataset:{},querySelectorAll:()=>segButtons};
+    let status={channel:'beta',channel_choice:null,running_version:'2.3.7-beta.1',stable_version:'2.3.0',ahead_of_stable:true};
+    let saved={ok:true,value:{channel:'stable',channel_choice:'stable',running_version:'2.3.7-<b>beta</b>',stable_version:'2.3.0',ahead_of_stable:true}};
+    const escape=value=>String(value).replace(/[&<>"']/g,ch=>`&#${ch.charCodeAt(0)};`);
+    const channeling=vm.createContext({RAW:{version:{git:false,describe:'v2.3.7-beta.1'}},esc:escape,
+      document:{getElementById:id=>nodes[id]||null,addEventListener(type,fn){if(type==='click')clicks.push(fn)}},
+      fetch:async(url,options)=>{
+        if(options&&options.method==='POST'){posts.push({url,body:JSON.parse(options.body),headers:options.headers});return {ok:saved.ok,json:async()=>saved.value}}
+        return {ok:true,json:async()=>status};
+      }});
+    vm.runInContext(views.slice(views.indexOf('let UPD ='),views.indexOf('/* ---------------- STORAGE')),channeling);
+    await vm.runInContext('loadUpdateChannel()',channeling);
+    assert.match(nodes.chanBox.innerHTML,/data-chan="beta" aria-pressed="true" class="on"/,'The build\'s channel was not shown as selected');
+    assert.match(nodes.chanBox.innerHTML,/Beta, because this copy is a beta release/);
+    assert.doesNotMatch(nodes.chanBox.innerHTML,/never offered/,'The stable-only note showed on the beta channel');
+    vm.runInContext("UPD={download_only:true,release_notes:{update_available:true}}",channeling);
+    const click=chan=>({target:{closest:selector=>selector==='[data-chan]'?{dataset:{chan}}:null},preventDefault(){}});
+    for(const fn of clicks) await fn(click('stable'));
+    assert.deepEqual(posts.map(post=>[post.url,post.body]),[['/api/release-notes',{action:'channel',channel:'stable'}]]);
+    assert.equal(posts[0].headers['Content-Type'],'application/json');
+    assert.equal(vm.runInContext('UPD',channeling),null,'The other channel\'s offer stayed in the footer');
+    assert.match(nodes.version.innerHTML,/data-upd="check">Check for updates/);
+    assert.match(nodes.chanBox.innerHTML,/data-chan="stable" aria-pressed="true" class="on"/);
+    assert.match(nodes.chanBox.innerHTML,/Stable saved\. <button class="link" data-upd="check">Check for updates<\/button>/);
+    assert.match(nodes.chanBox.innerHTML,/An older version is never offered/);
+    assert.match(nodes.chanBox.innerHTML,/2\.3\.7-&#60;b&#62;beta&#60;\/b&#62;/,'A version from the server was not escaped');
+    assert.doesNotMatch(nodes.chanBox.innerHTML,/Stable until you pick Beta/,'A saved pick still read as the default');
+    saved={ok:false,value:{error:'Choose the stable or the beta channel.'}};
+    nodes.chanSeg.dataset={};
+    for(const fn of clicks) await fn(click('beta'));
+    assert.match(nodes.chanBox.innerHTML,/class="stg-msg err" id="chanMsg">Choose the stable or the beta channel\./);
+    assert.match(nodes.chanBox.innerHTML,/data-chan="stable" aria-pressed="true"/,'A refused pick changed the switch');
+    status={channel:'beta',channel_choice:'beta',channel_note:'This is <b>Pro</b> Beta. Its Stable is a separate app.'};
+    await vm.runInContext('loadUpdateChannel()',channeling);
+    assert.equal(nodes.chanBox.innerHTML,'<div class="stg-note">This is &#60;b&#62;Pro&#60;/b&#62; Beta. Its Stable is a separate app.</div>',
+      'A product with its own channels was offered the switch, or its note was not escaped');
+    nodes.chanBox.innerHTML=''; posts.length=0;
+    vm.runInContext("RAW.version={git:true,branch:'beta',commit:'abc'}",channeling);
+    await vm.runInContext('loadUpdateChannel()',channeling);
+    assert.match(nodes.chanBox.innerHTML,/follows its\s+branch \(<code>beta<\/code>\)/);
+    assert.doesNotMatch(nodes.chanBox.innerHTML,/data-chan=/,'A git checkout was offered a channel it does not use');
+    console.log('The update channel switch saves, escapes and resets the footer.');
+  }
   let tick={seconds:15,revision:'first'}, loads=0, requested;
   const clock=vm.createContext({URLSearchParams,location:{search:''},document,console,S:{live:true},
     load:async()=>{loads++;return true},fetch:async(url,options)=>{requested=options; if(options){tick={seconds:JSON.parse(options.body).seconds,revision:'native-setting'};}return {ok:true,json:async()=>tick}}});
@@ -555,7 +737,7 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
   console.log('Actual dashboard load discards superseded results and retains data on HTTP failure.');
   let state={supported:true,installed:true,running:false,requested:false,label:'Menu bar app',error:null};
   const nodes={nativeAppToggle:{dataset:{}},nativeAppMsg:{}};
-  const box={dataset:{},isConnected:true,set innerHTML(value){nodes.nativeAppToggle={dataset:{}};nodes.nativeAppMsg={};}};
+  const box={dataset:{},isConnected:true,set innerHTML(value){this.html=value;nodes.nativeAppToggle={dataset:{}};nodes.nativeAppMsg={};}};
   const fixture=vm.createContext({esc:value=>String(value),
     document:{getElementById:id=>id==='nativeAppBox'?box:nodes[id]},
     fetch:async()=>({ok:true,json:async()=>state})});
@@ -567,7 +749,21 @@ console.log('Frontend regression checks passed: pricing, precision, scope, model
   state={...state,running:true,requested:true};
   await vm.runInContext('loadNativeSettings()',fixture);
   assert.notStrictEqual(nodes.nativeAppToggle,toggle,'Changed status was not rendered');
-  console.log('Native Settings retains the toggle across unchanged status polls.');
+  assert.match(box.html,/role="switch"/);
+  assert.match(box.html,/>Running<\/span>/);
+  const check=async(next,expected)=>{
+    state={...state,...next};
+    await vm.runInContext('loadNativeSettings()',fixture);
+    assert.ok(box.html.includes(expected),box.html);
+  };
+  await check({running:false},'Starting…');
+  await check({error:'No response'},'Failed to start');
+  await check({requested:false,running:true,error:null},'Closing…');
+  await check({installed:false,running:false},'Not installed');
+  assert.match(box.html,/disabled/);
+  await check({supported:false},'macOS and Windows');
+  assert.doesNotMatch(box.html,/nativeAppToggle/);
+  console.log('Native Settings preserves idle focus and distinguishes heartbeat and request states.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 
 (async()=>{

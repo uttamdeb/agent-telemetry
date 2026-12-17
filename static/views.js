@@ -129,7 +129,7 @@ function multiPanel(panelId, items, set, isTools){
   const on = k => isTools ? set.has(k) : (set.size===0 || set.has(k));
   p.innerHTML = items.map(it=>`<div class="dd-item" data-k="${esc(it.key)}">
       <input type="checkbox" ${on(it.key)?"checked":""} tabindex="-1" aria-label="${esc(it.label)}">
-      ${it.source?toolIcon(it.source,true):it.color?`<span class="sw" style="background:${it.color}"></span>`:""}
+      ${it.source?toolIcon(it.source,true):it.color?`<span class="sw" style="background:${it.color}"></span>`:""}${it.model?modelIcon(it.model,true):it.provider?providerIcon(it.provider):""}
       <span class="t">${esc(it.label)}</span>
       <span class="v">${it.value||""}</span><span class="only" data-only="1">only</span>
     </div>`).join("") || `<div class="dd-item dim">nothing in this range</div>`;
@@ -156,10 +156,10 @@ function buildFilterPanels(){
     ORDER.filter(s=>seen.has(s)).map(s=>({key:s,source:s,label:SRC[s].label,color:srcColor(s),value:fmtTok(tokBySrc[s]||0)})),
     S.tools, true);
   multiPanel("provPanel",
-    PROVIDERS.filter(p=>tokByProv[p]).map(p=>({key:p,label:p,color:provColor(p),value:fmtTok(tokByProv[p])})), S.provs);
+    PROVIDERS.filter(p=>tokByProv[p]).map(p=>({key:p,label:p,provider:p,color:provColor(p),value:fmtTok(tokByProv[p])})), S.provs);
   multiPanel("modelPanel",
     Object.entries(tokByModel).sort((a,b)=>b[1]-a[1]).slice(0,60)
-      .map(([k,v])=>({key:k,label:k,color:modelColor(k),value:fmtTok(v)})), S.models);
+      .map(([k,v])=>({key:k,label:k,model:k,color:modelColor(k),value:fmtTok(v)})), S.models);
   multiPanel("projPanel",
     Object.entries(tokByProj).sort((a,b)=>b[1]-a[1]).slice(0,80)
       .map(([k,v])=>({key:k,label:k,value:fmtTok(v)})), S.projs);
@@ -645,7 +645,7 @@ function viewOverview(d){
   const mTot = models.reduce((a,e)=>a+e.v,0) || 1;
   document.getElementById("topModels").innerHTML = models.length
     ? `<thead><tr><th class="nosort">Model</th><th class="nosort">Tools</th><th class="r nosort">Est. $</th><th class="r nosort">Tokens</th><th class="r nosort">Share</th></tr></thead><tbody>` +
-      models.slice(0,7).map(e=>`<tr><td class="name"><span class="sw" style="background:${modelColor(e.model)};margin-right:8px"></span>${esc(e.model)}${modelPriceWarning(e.model,e.unpriced)}</td>
+      models.slice(0,7).map(e=>`<tr><td class="name"><span class="sw" style="background:${modelColor(e.model)};margin-right:8px"></span>${modelIcon(e.model,false,true)}${esc(e.model)}${modelPriceWarning(e.model,e.unpriced)}</td>
         <td>${topSources(e.src,3).map(toolDot).join(" ")}</td>
         <td class="r">${modelCostCoverage(e.cost,e.unpriced)}</td><td class="r">${fmtTok(e.tok)}</td><td class="r dim">${fmtPct(e.v/mTot)}</td></tr>`).join("") + "</tbody>"
     : `<tbody><tr><td class="empty">Nothing in range.</td></tr></tbody>`;
@@ -787,7 +787,7 @@ function viewCost(d){
     const p=r.project||"(unknown)"; bp[p]=(bp[p]||0)+r.cost;
     (bpSrc[p]=bpSrc[p]||{})[r.source]=(bpSrc[p][r.source]||0)+r.cost; }
   barList("costByModel", Object.entries(bm).sort((a,b)=>b[1]-a[1])
-    .map(([m,v])=>({label:m, value:v, color:modelColor(m)})), {fmt:fmtUSD, total:t.cost, limit:10, more:"see Models"});
+    .map(([m,v])=>({label:m, model:m, value:v, color:modelColor(m)})), {fmt:fmtUSD, total:t.cost, limit:10, more:"see Models"});
   barList("costByProj", Object.entries(bp).sort((a,b)=>b[1]-a[1])
     .map(([p,v])=>({label:p, value:v, dots:topSources(bpSrc[p],3), attr:`data-proj="${esc(p)}"`})),
     {fmt:fmtUSD, total:t.cost, limit:10, more:"see Projects"});
@@ -833,7 +833,7 @@ function viewCost(d){
   for(const r of d.recs){ if(r.model==="(user)") continue;
     const b=rm[r.model]||(rm[r.model]={tok:0,out:0,cost:0}); b.tok+=recTokens(r); b.out+=r.out||0; b.cost+=r.cost||0; }
   barList("rateList", Object.entries(rm).filter(([,v])=>v.cost>0 && (perOut ? v.out>1000 : v.tok>10000))
-    .map(([m,v])=>({label:m, value:v.cost/(perOut?v.out:v.tok)*1e6, color:modelColor(m)}))
+    .map(([m,v])=>({label:m, model:m, value:v.cost/(perOut?v.out:v.tok)*1e6, color:modelColor(m)}))
     .sort((a,b)=>b.value-a.value), {fmt:v=>"$"+(v>=100?Math.round(v).toLocaleString():v.toFixed(2)), share:false, limit:10});
   document.getElementById("rateHint").textContent = perOut
     ? "total cost ÷ output tokens — comparable across models and providers"
@@ -907,7 +907,7 @@ function viewModels(d){
     const models=Object.entries(provModels[p]).sort((a,b)=>b[1]-a[1]);
     const tools=Object.entries(provTools[p]).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
     return `<div class="prov">
-      <div class="prov-h"><span class="sw" style="background:${provColor(p)}"></span>${esc(p)}<span class="pct">${fmtPct(prov[p]/grand)}</span></div>
+      <div class="prov-h"><span class="sw" style="background:${provColor(p)}"></span>${providerIcon(p)}${esc(p)}<span class="pct">${fmtPct(prov[p]/grand)}</span></div>
       <div class="prov-v">${fmt(prov[p])}</div>
       <div class="bar-track"><div class="bar-fill" style="width:${(prov[p]/grand*100).toFixed(1)}%;background:${provColor(p)}"></div></div>
       <div class="prov-s">${models.length} model${models.length>1?"s":""} · top ${esc(models[0][0])}</div>
@@ -941,7 +941,7 @@ function viewModels(d){
     sortRows(rows, S.modelSort).map(r=>{
       const multi = r.toolList.length>1, expanded = multi && S.modelExpanded.has(r.model);
       const main = `<tr class="${multi?"clickable":""}" ${multi?`data-model="${esc(r.model)}"`:""}>
-        <td class="name">${multi?`<span class="caret">${expanded?"▾":"▸"}</span>`:'<span class="caret"></span>'}<span class="sw" style="background:${modelColor(r.model)};margin-right:8px"></span>${esc(r.model)}${modelPriceWarning(r.model,r.unpriced,r.cost)}</td>
+        <td class="name">${multi?`<span class="caret">${expanded?"▾":"▸"}</span>`:'<span class="caret"></span>'}<span class="sw" style="background:${modelColor(r.model)};margin-right:8px"></span>${modelIcon(r.model,false,true)}${esc(r.model)}${modelPriceWarning(r.model,r.unpriced,r.cost)}</td>
         <td>${r.toolList.map(t=>srcBadge(t.source)).join(" ")}</td><td class="dim">${esc(r.prov)}</td>
         <td class="r">${modelUsageValue(r.tok,r.usageStatus)}</td><td class="r">${modelUsageValue(r.out,r.outputStatus)}</td>
         <td class="r">${modelUsageValue(r.cr,r.cacheReadStatus)}</td><td class="r"><b>${modelCostValue(r.cost,r.usageStatus,r.unpriced)}</b></td>
@@ -957,7 +957,7 @@ function viewModels(d){
   const byDM={}; for(const r of recs){ if(!topM.includes(r.model)) continue;
     (byDM[r.model]=byDM[r.model]||{})[r.date]=(byDM[r.model][r.date]||0)+val(r); }
   document.getElementById("modelTLLegend").innerHTML =
-    legendHTML("modelTL", topM.map(m=>({label:m,color:modelColor(m)})));
+    legendHTML("modelTL", topM.map(m=>({label:m,model:m,color:modelColor(m)})));
   mk("modelTL",{type:"line", $fmt:fmt, $stacked:true, data:{labels:days.map(shortDay),
       datasets:topM.filter(m=>!isMuted("modelTL",m)).map(m=>areaDS(m, days.map(x=>+((byDM[m]||{})[x]||0).toFixed(4)), modelColor(m)))},
     options:{interaction:{mode:"index",intersect:false},
@@ -973,7 +973,7 @@ function viewModels(d){
     return {label:p,data,borderColor:provColor(p),backgroundColor:provColor(p)+"3d",borderWidth:1.5,
       pointRadius:soloPoint(data),pointHoverRadius:4,tension:.25,fill:true,stack:"a",spanGaps:false};
   });
-  document.getElementById("provShareLegend").innerHTML = legendStatic(provs.map(p=>({label:p,color:provColor(p)})));
+  document.getElementById("provShareLegend").innerHTML = legendStatic(provs.map(p=>({label:p,provider:p,color:provColor(p)})));
   mk("provShare",{type:"line", $fmt:v=>v.toFixed(1)+"%", data:{labels:days.map(shortDay),datasets:shareDS},
     options:{interaction:{mode:"index",intersect:false},
       scales:axes({y:{stacked:true,min:0,max:100,ticks:{callback:v=>v+"%"}}}),
@@ -983,7 +983,7 @@ function viewModels(d){
   const srcs = ORDER.filter(s=>S.tools.has(s) && recs.some(r=>r.source===s));
   let h = `<thead><tr><th class="nosort">Provider</th>${srcs.map(s=>`<th class="r nosort">${toolLabel(s)}</th>`).join("")}<th class="r nosort">Total</th></tr></thead><tbody>`;
   for(const p of provs){
-    h += `<tr><td><span class="sw" style="background:${provColor(p)};margin-right:8px"></span>${esc(p)}</td>` +
+    h += `<tr><td><span class="sw" style="background:${provColor(p)};margin-right:8px"></span>${providerIcon(p)}${esc(p)}</td>` +
       srcs.map(s=>`<td class="r">${(provTools[p]||{})[s]?fmt(provTools[p][s]):'<span class="dim">—</span>'}</td>`).join("") +
       `<td class="r"><b>${fmt(prov[p])}</b></td></tr>`;
   }
@@ -1067,7 +1067,7 @@ function renderModelEff(d){
   const sorted = sortRows(rows, S.effSort);
   el.innerHTML = thead([["model","Model"],["turns","Prompts"],["edits","Editing prompts"],["os","One-shot"],
       ["rpe","Retries / edit"],["tpt","Tokens / prompt"],["cpt","Est. $ / prompt"]], S.effSort, "eff") + "<tbody>" +
-    sorted.map(r=>`<tr><td class="name">${toolDot(domSource(r.src))} ${esc(r.model)}</td><td class="r">${fmtNum(r.turns)}</td>
+    sorted.map(r=>`<tr><td class="name">${modelIcon(r.model,true)}${esc(r.model)} ${toolDot(domSource(r.src))}</td><td class="r">${fmtNum(r.turns)}</td>
       <td class="r">${fmtNum(r.edits)}</td><td class="r"><b>${r.edits?fmtPct(r.os):'<span class="dim">—</span>'}</b></td>
       <td class="r">${r.edits?r.rpe.toFixed(2):'<span class="dim">—</span>'}</td><td class="r">${fmtTok(r.tpt)}</td>
       <td class="r">${fmtUSD2(r.cpt)}</td></tr>`).join("") + "</tbody>";
@@ -1317,7 +1317,7 @@ function sessionModelHTML(s){
         :"";
   const description=cursorNote||(limited?"Whole-session model. This older entry has no model-by-day detail for the current range.":
     summary.nmodels?"Models with recorded usage in the selected date range and model/provider filters.":"No model usage was recorded in the selected date range and model/provider filters.");
-  return `<span title="${esc(description)}">${esc(summary.model)}</span>`
+  return modelIcon(summary.model,true)+`<span title="${esc(description)}">${esc(summary.model)}</span>`
     +(summary.nmodels>1?` <span class="dim" title="${esc(sessionModelList(summary))}">+${summary.nmodels-1}</span>`:"")
     +(summary.availability==="partial"?'<small class="session-model-scope">Partial model labels</small>':
       limited?'<small class="session-model-scope">Whole session</small>':"");
@@ -1763,9 +1763,14 @@ function renderVersion(){
   let action = "";
   if(!v.git){
     if(UPD && UPD.busy) action = `<span class="dim">${esc(UPD.busy)}</span>`;
+    else if(UPD && UPD.installError) action = `<span class="ver-err" title="${esc(UPD.installError)}">${esc(UPD.installError)}</span>${
+      oneClickOffer(UPD) ? ` <button class="link" data-upd="install">Try again</button>` : ""}${
+      typeof releaseNotesDownloadAction==="function" && releaseNotesDownloadAction(UPD) ? " · "+releaseNotesDownloadAction(UPD) : ""}`;
+    else if(oneClickOffer(UPD)) action = `<button class="btn sm primary" data-upd="install" title="Downloads ${esc(oneClickOffer(UPD))}, checks it, and the app installs it and opens again">Update to ${esc(oneClickOffer(UPD))}</button>`;
     else if(UPD && UPD.error && typeof releaseNotesLink==="function") action = `<span class="ver-err" title="${esc(UPD.error)}">${esc(UPD.error)}</span> <button class="link" data-upd="check">Retry</button>`;
     else if(UPD && UPD.error) action = `<span class="ver-err" title="${esc(UPD.error)}">${esc(UPD.error)}</span>`;
     else if(UPD && typeof releaseNotesDownloadAction==="function" && releaseNotesDownloadAction(UPD)) action = releaseNotesDownloadAction(UPD);
+    else if(checkFailed(UPD)) action = `<span class="ver-err" title="${esc(checkFailed(UPD))}">${esc(checkFailed(UPD))}</span> <button class="link" data-upd="check">Retry</button>`;
     else if(UPD) action = `<span class="dim">Up to date · </span><button class="link" data-upd="check">Check for updates</button>`;
     else action = `<button class="link" data-upd="check">Check for updates</button>`;
   }
@@ -1777,7 +1782,76 @@ function renderVersion(){
   const notesLink=typeof releaseNotesLink==="function"?releaseNotesLink():"";
   el.innerHTML = `<span class="ver" title="${esc(title)}">${esc(versionLabel(v))}</span>${action?`<span class="ver-a">${action}</span>`:""}${notesLink}`;
 }
+/* A packaged copy learns about releases only from GitHub. When that part of the check failed (rate limited,
+   offline) and found nothing newer, the copy doesn't know whether it is up to date: say why, never "Up to date". */
+function checkFailed(u){
+  const notes = u && u.release_notes && typeof u.release_notes==="object" ? u.release_notes : null;
+  if(!notes || notes.update_available) return "";
+  if(typeof notes.error==="string" && notes.error) return notes.error;
+  return notes.status==="unavailable" ? "Couldn't reach GitHub to check for updates. Try again later." : "";
+}
+/* One-click updates for a packaged copy: the service downloads and checks the release the
+   check offered, and the open app installs it and opens again (app_update.py). */
+function oneClickOffer(u){
+  if(!u || !u.download_only || !u.install || !u.install.supported || !u.install.app) return "";
+  const notes = u.release_notes && typeof u.release_notes==="object" ? u.release_notes : {};
+  const tag = notes.update_available && notes.latest && notes.latest.tag;
+  return typeof tag==="string" ? tag : "";
+}
+function installProgress(st){
+  const v = st.version || "the update";
+  if(st.state==="downloading") return `Downloading ${v}${typeof st.progress==="number" ? ` · ${Math.round(st.progress*100)}%` : ""}…`;
+  return `Installing ${v}… AgentTelemetry opens again by itself`;
+}
+/* A packaged copy reports its version in its own spelling: the Mac app its tag ("v2.3.9-beta.1"), the Windows
+   app its bare version ("2.3.9-beta.1"), a checkout "-K-gHASH" and "-dirty" after it. Compare them the way the
+   server's _RUNNING_RE reads them, and reload only for the version that was offered. */
+function canonicalVersion(v){
+  if(typeof v!=="string" || v.length>128) return null;
+  const m = /^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-beta\.([1-9][0-9]{0,8}))?(?:-[0-9]+-g[0-9a-fA-F]{4,40})?(?:-dirty)?$/.exec(v);
+  return m ? `${m[1]}.${m[2]}.${m[3]}${m[4] ? `-beta.${m[4]}` : ""}` : null;
+}
+function isOfferedVersion(describe, offeredTag){
+  const running = canonicalVersion(describe), offered = canonicalVersion(offeredTag);
+  return running!==null && running===offered;
+}
+async function installUpdate(){
+  const offered = UPD;
+  let wanted = oneClickOffer(offered) || (offered && offered.install && offered.install.version) || "";
+  UPD = {busy:"Preparing the update…"}; renderVersion();
+  const fail = message => { UPD = Object.assign({}, offered, {installError: message}); renderVersion(); };
+  try{
+    let r = await fetch("/api/update",{method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"install"})});
+    let out = await r.json();
+    if(!r.ok) throw new Error(out.error||"request failed");
+    // The service installs what its latest check offered, which another tab may have moved on: follow its answer.
+    if(out.install && typeof out.install.version==="string" && out.install.version) wanted = out.install.version;
+    const was = (RAW.version||{}).describe;
+    let handedOver = false;
+    for(let i=0;i<1800;i++){                     // up to 30 minutes for the download and the install
+      const st = out.install || {};
+      if(st.state==="failed") return fail(st.error || "The update couldn't be prepared.");
+      if(st.state!=="downloading" && st.state!=="installing") return fail(handedOver
+        ? `The update didn't install, so this copy is still ${was||"the same version"}. Try again, or use the release page.`
+        : "The update stopped. Try again.");
+      handedOver = handedOver || st.state==="installing";
+      UPD = {busy: installProgress(st)}; renderVersion();
+      await new Promise(res=>setTimeout(res,1000));
+      try{
+        if(st.state==="installing"){
+          const x = await (await fetch("/api/data",{cache:"no-store"})).json();
+          // Only the offered version reloads; a failed install the service reports shows its error above.
+          if(x.version && isOfferedVersion(x.version.describe, wanted)){ location.reload(); return; }
+        }
+        r = await fetch("/api/update",{cache:"no-store"}); out = await r.json();
+      }catch(e){ out = {install:{state:"installing", version:st.version}}; }  // the app is closing or opening
+    }
+    fail("The update is taking long. Reload the page.");
+  }catch(e){ fail(String(e.message||e)); }
+}
 async function updateAction(action){
+  if(action==="install") return installUpdate();
   UPD = {busy: action==="apply" ? "Updating…" : "Checking…"}; renderVersion();
   try{
     const r = await fetch("/api/update",{method:"POST",
@@ -1803,6 +1877,73 @@ async function updateAction(action){
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-upd]"); if(!b) return;
   e.preventDefault(); updateAction(b.dataset.upd);
+});
+
+/* The update channel (Settings › Updates): stable or beta, for a packaged copy. Saving it
+   contacts nothing; what the channel offers shows at the next clicked check. A git
+   checkout follows its branch instead. */
+let CHANNEL = null;          // the last /api/release-notes answer the section showed
+async function loadUpdateChannel(){
+  const box = document.getElementById("chanBox"); if(!box) return;
+  const v = (RAW && RAW.version) || {};
+  if(v.git){
+    box.innerHTML = `<div class="stg-note">This copy runs from a git checkout, so <b>Check for updates</b> follows its
+      branch${v.branch ? ` (<code>${esc(v.branch)}</code>)` : ""}. Switch branches with git to change channel.</div>`;
+    return;
+  }
+  try{
+    const r = await fetch("/api/release-notes", {cache:"no-store"});
+    const out = await r.json();
+    if(!r.ok) throw new Error(out.error || "The update channel could not be read.");
+    renderUpdateChannel(out);
+  }catch(e){
+    if(document.getElementById("chanBox")) document.getElementById("chanBox").innerHTML =
+      `<div class="stg-msg err">${esc(String(e.message || e))}</div>`;
+  }
+}
+function renderUpdateChannel(st, message){
+  const box = document.getElementById("chanBox"); if(!box || !st) return;
+  CHANNEL = st;
+  // A product with channels of its own (AgentTelemetry Pro's Stable and Beta are separate apps)
+  // says so in channel_note: there is nothing here to switch.
+  if(typeof st.channel_note === "string" && st.channel_note){
+    box.innerHTML = `<div class="stg-note">${esc(st.channel_note)}</div>`;
+    return;
+  }
+  const ch = st.channel === "beta" ? "beta" : "stable";
+  const name = c => c === "beta" ? "Beta" : "Stable";
+  const notice = message ? message.text : (st.channel_error || "");
+  box.innerHTML = `
+    <div class="stg-note"><b>Stable</b> gets tested releases. <b>Beta</b> gets new features first and can have
+      rough edges. Switch any time. Nothing is downloaded for you, and GitHub is asked only when you click
+      <b>Check for updates</b>.</div>
+    <div class="seg" id="chanSeg" role="group" aria-label="Update channel" style="margin-top:14px">${
+      ["stable","beta"].map(c => `<button data-chan="${c}" aria-pressed="${c === ch}"${c === ch ? ' class="on"' : ""}>${name(c)}</button>`).join("")}</div>
+    ${st.channel_choice ? "" : `<div class="stg-hint" style="margin-top:8px">${ch === "beta"
+      ? "Beta, because this copy is a beta release. Pick Stable to leave it."
+      : "Stable until you pick Beta."}</div>`}
+    ${ch === "stable" && st.ahead_of_stable ? `<div class="stg-note" style="margin-top:12px">This copy (${esc(st.running_version || "")}) is newer
+      than the latest stable release${st.stable_version ? ` (${esc(st.stable_version)})` : ""}, so it stays until a newer stable
+      release is out. An older version is never offered: going back to one can lose usage history this one kept.</div>` : ""}
+    <div class="stg-msg${message && message.err ? " err" : ""}" id="chanMsg">${esc(notice)}${
+      message && message.check ? ` <button class="link" data-upd="check">Check for updates</button>` : ""}</div>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-chan]"); if(!b) return;
+  e.preventDefault();
+  const seg = document.getElementById("chanSeg"); if(!seg || seg.dataset.busy) return;
+  seg.dataset.busy = "1";
+  seg.querySelectorAll("button").forEach(x => x.disabled = true);
+  try{
+    const r = await fetch("/api/release-notes", {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"channel", channel:b.dataset.chan})});
+    const out = await r.json();
+    if(!r.ok) throw new Error(out.error || "The update channel could not be saved.");
+    UPD = null; renderVersion();        // what the footer offered came from the other channel
+    renderUpdateChannel(out, {text:`${out.channel === "beta" ? "Beta" : "Stable"} saved.`, check:true});
+  }catch(err){
+    renderUpdateChannel(CHANNEL, {text:String(err.message || err), err:true});
+  }
 });
 
 /* ---------------- STORAGE ---------------- */
@@ -1966,7 +2107,11 @@ function acceptRefreshSync(state){
   if(changed) syncNeedsLoad=true;
   sharedPollMs=state.seconds*1000; syncRevision=state.revision;
   const seg=document.getElementById("pollSeg");
-  if(seg) [...seg.children].forEach(b=>b.classList.toggle("on",+b.dataset.ms===sharedPollMs));
+  if(seg) [...seg.children].forEach(b=>{
+    const on=+b.dataset.ms===sharedPollMs;
+    b.classList.toggle("on",on);
+    b.setAttribute("aria-pressed",String(on));
+  });
   return changed;
 }
 async function setPollMs(v){
@@ -2007,21 +2152,42 @@ let nativeSettingsTimer;
 async function loadNativeSettings(){
   const box=document.getElementById("nativeAppBox");
   if(!box) return;
+  const request=box.nativeRequest={};
   try{
     const r=await fetch("/api/native");
     if(!r.ok) throw new Error("Could not read native app status.");
     const state=await r.json();
-    if(!box.isConnected) return;
+    if(!box.isConnected || request!==box.nativeRequest) return;
     const signature=JSON.stringify(state);
     if(box.dataset.nativeState===signature) return;
     box.dataset.nativeState=signature;
-    if(!state.supported){ box.innerHTML='<div class="stg-hint">Native menu apps support macOS and Windows. Use the browser dashboard on this OS.</div>'; return; }
-    box.innerHTML=`<label class="stg-field"><input type="checkbox" id="nativeAppToggle" ${state.requested?"checked":""} ${state.installed||state.running?"":"disabled"}> ${esc(state.label)}</label>
-      <div class="stg-hint">${!state.installed?"Install once with <code>python install.py</code>; it selects the app for your OS.":state.running?(state.requested?"Running":"Closing…"):(state.requested?"Waiting for the app to start…":"Off")}</div>
-      <div class="stg-note">Launch or quit the native menu app. Open at Login is a separate, optional setting inside that app. Quitting stops only a backend started by the native app.</div>
-      <div id="nativeAppMsg" class="stg-msg">${esc(state.error||"")}</div>`;
+    if(!state.supported){
+      box.innerHTML='<p class="stg-copy">The desktop app is available on macOS and Windows. You can use this dashboard in your browser.</p>';
+      return;
+    }
+    const available=state.installed || state.running;
+    const phase=state.error?"Failed to start":!available?"Not installed":
+      state.running?(state.requested?"Running":"Closing…"):(state.requested?"Starting…":"Off");
+    const tone=state.error?"error":!available?"":state.running!==state.requested?"pending":state.running?"live":"";
+    const focused=document.activeElement===document.getElementById("nativeAppToggle");
+    box.innerHTML=`<label class="desktop-row">
+        <img width="36" height="36" src="/static/icon-192.png" alt="">
+        <span class="desktop-info"><strong id="nativeAppName">${esc(state.label)}</strong>
+          <span id="nativeAppStatus" class="desktop-state ${tone}" role="status">${phase}</span>
+        </span>
+        <input type="checkbox" class="stg-switch" role="switch" id="nativeAppToggle"
+          aria-labelledby="nativeAppName" aria-describedby="nativeAppStatus nativeAppHint nativeAppMsg"
+          ${available&&state.requested?"checked":""} ${available?"":"disabled"}>
+      </label>
+      <p class="stg-copy" id="nativeAppHint">${available
+        ?"See today’s usage across all tools and devices, regardless of dashboard filters. Set <b>Open at login</b> in the app. Quitting also stops the local service if the app started it."
+        :"Run <code>python install.py</code> once to install the app for this computer."}</p>
+      <div id="nativeAppMsg" role="alert" class="stg-msg${state.error?" native-error":""}">${esc(state.error||"")}</div>`;
+    if(focused) document.getElementById("nativeAppToggle").focus({preventScroll:true});
     document.getElementById("nativeAppToggle").onchange=async event=>{
       const toggle=event.target, enabled=toggle.checked;
+      box.nativeRequest=null; // Ignore an earlier poll that finishes during the write.
+      const restoreFocus=document.activeElement===toggle;
       toggle.disabled=true;
       toggle.dataset.busy="1";
       const msg=document.getElementById("nativeAppMsg");
@@ -2030,48 +2196,60 @@ async function loadNativeSettings(){
         const response=await fetch("/api/native",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled})});
         const result=await response.json();
         if(!response.ok) throw new Error(result.error||"Could not change the native app.");
-        await loadNativeSettings();
+        if(box.isConnected){
+          delete box.dataset.nativeState;
+          await loadNativeSettings();
+        }
       }catch(e){ toggle.checked=!enabled; toggle.disabled=false; delete toggle.dataset.busy; msg.textContent=e.message; msg.className="stg-msg err"; }
-      finally{ if(toggle.isConnected){ toggle.disabled=false; delete toggle.dataset.busy; } }
+      finally{
+        if(toggle.isConnected){ toggle.disabled=false; delete toggle.dataset.busy; }
+        if(restoreFocus && box.isConnected && document.activeElement===document.body)
+          document.getElementById("nativeAppToggle")?.focus({preventScroll:true});
+      }
     };
-  }catch(e){ if(box.isConnected) box.innerHTML='<div class="stg-msg err">'+esc(e.message)+'</div>'; }
+  }catch(e){
+    if(box.isConnected && request===box.nativeRequest){
+      delete box.dataset.nativeState;
+      box.innerHTML='<div role="alert" class="stg-msg err">'+esc(e.message)+'</div>';
+    }
+  }
 }
 function renderSettings(cfg){
   clearInterval(nativeSettingsTimer);
   const days=cfg.claude_cleanup_days, def=cfg.claude_cleanup_default;
   openDrawer(`
-    <div class="eyebrow">Settings</div>
+    <div class="stg-title"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings</div>
     ${cfg.project_names_error?`<div class="stg-note" role="alert">${esc(cfg.project_names_error)}</div>`:""}
-    <h2 class="stg-h">Menu bar / system tray</h2>
-    <div id="nativeAppBox"><div class="stg-hint">Loading…</div></div>
-    <h2 class="stg-h">Claude Code log retention</h2>
-    <div class="stg-note">Claude Code deletes its own session transcripts after this
-      many days &mdash; the <code>cleanupPeriodDays</code> setting. Codex, by contrast,
-      keeps everything forever. Raise it to keep more history on disk.</div>
-    <div class="stg-note">Shortening it never shrinks your analytics: this dashboard
-      keeps every session it has already parsed, even after the tool deletes the log.</div>
+    <h2 class="stg-h">Desktop app</h2>
+    <div id="nativeAppBox"><div class="stg-hint">Checking app status…</div></div>
+    <div class="stg-refresh">
+      <h3>Refresh interval</h3>
+      <p class="stg-copy">Shared across the desktop app and browser windows. Manual waits for you to refresh in either. Log collection continues.</p>
+      <div class="seg" id="pollSeg" role="group" aria-label="Refresh interval">${
+      POLL_CHOICES.map(([v,l])=>`<button data-ms="${v}" aria-pressed="${String(pollMs())===v}"${
+        String(pollMs())===v?' class="on"':''}>${l}</button>`).join("")}</div>
+      <div class="stg-msg" id="pollMsg"></div>
+    </div>
+
+    <h2 class="stg-h stg-sec">Claude Code log retention</h2>
+    <p class="stg-copy">Claude Code deletes transcripts older than this limit. Sessions already counted stay in your dashboard.</p>
     <div class="stg-field">
       <input class="field" type="number" id="stgDays" min="1" max="36500" step="1"
         placeholder="${def}" value="${days==null?"":days}" aria-label="Retention in days">
-      <span class="stg-hint">days<br>blank = tool default (${def})</span>
+      <span class="stg-hint">days · leave blank for the default (${def})</span>
     </div>
     <div class="stg-actions">
       <button class="btn primary" id="stgSave">Save</button>
       <button class="btn" id="stgReset">Reset to default</button>
     </div>
     <div class="stg-msg" id="stgMsg"></div>
-    <div class="stg-path"><b>Writes to</b><span>${esc(cfg.claude_settings_path)}</span>${
+    <details class="stg-file"><summary>Settings file and backup</summary>Writes <code>cleanupPeriodDays</code> to<br><span>${esc(cfg.claude_settings_path)}</span>${
       cfg.claude_settings_exists?"":"<br>Not created yet &mdash; it will be on first save."}
-      <br>Other settings in the file are preserved, and a <span>.bak</span> is kept.</div>
+      <br>Other settings in the file are preserved, and a <code>.bak</code> is kept.</details>
 
     <h2 class="stg-h stg-sec">Install as an app</h2>
-    <div class="stg-note">Off by default. Turning this on registers a service worker so
-      the dashboard can be installed to your Dock or taskbar and still open its shell when
-      <code>dashboard.py</code> isn't running. Your usage data is never cached &mdash;
-      <code>/api/</code> always goes to the live server.</div>
-    <div class="stg-note">A service worker keeps controlling <code>${esc(location.host)}</code>
-      until you turn it off here, including for any <em>other</em> tool you later run on this
-      port. Turning it off unregisters it and clears its cache.</div>
+    <p class="stg-copy">Add the browser dashboard to your Dock or taskbar. Only the app shell is cached. Usage data still needs the live server.</p>
+    <p class="stg-copy">This registers a service worker for <code>${esc(location.host)}</code>, including other tools that later use this port. Turning it off removes the worker and its cache.</p>
     <div class="stg-actions">
       <button class="btn${pwaWanted()?"":" primary"}" id="pwaBtn"${pwaSupported()?"":" disabled"}>${
         pwaWanted()?"Turn off":"Turn on"}</button>
@@ -2081,16 +2259,8 @@ function renderSettings(cfg){
     </div>
     <div class="stg-msg" id="pwaMsg"></div>
 
-    <h2 class="stg-h stg-sec">Refresh interval</h2>
-    <div class="stg-note">Shared by all browser windows and the menu bar / tray app on this
-      dashboard. Figures update on the same clock; refreshing in either app updates both.
-      <b>Manual</b> waits for a refresh in any app. The server keeps parsing either way.
-      The native figures show today's usage across all tools and connected devices;
-      dashboard date ranges and filters still apply only to that dashboard.</div>
-    <div class="seg" id="pollSeg" style="margin-top:14px">${
-      POLL_CHOICES.map(([v,l])=>`<button data-ms="${v}"${
-        String(pollMs())===v?' class="on"':''}>${l}</button>`).join("")}</div>
-    <div class="stg-msg" id="pollMsg"></div>
+    <h2 class="stg-h stg-sec">Updates</h2>
+    <div id="chanBox"><div class="stg-hint">Loading…</div></div>
 
     <h2 class="stg-h stg-sec">Your devices</h2>
     <div id="devBox"><div class="stg-hint">Loading…</div></div>
@@ -2118,6 +2288,7 @@ function renderSettings(cfg){
     <div class="stg-path"><b>Cache file</b><span>${esc(cfg.cache_path||"")}</span></div>
   `);
   loadNativeSettings();
+  loadUpdateChannel();
   for(const p of EXT.panels) if(typeof p.load==="function") p.load();
   renderMaintenance();
   nativeSettingsTimer=setInterval(()=>{
@@ -2127,10 +2298,14 @@ function renderSettings(cfg){
     if(toggle?.dataset.busy || document.getElementById("nativeAppMsg")?.classList.contains("err")) return;
     loadNativeSettings();
   },4000);
-  const msgEl=document.getElementById("stgMsg");
-  const msg=(t,cls)=>{ msgEl.textContent=t; msgEl.className="stg-msg"+(cls?" "+cls:""); };
+  const msg=(t,cls)=>{
+    const msgEl=document.getElementById("stgMsg");
+    if(!msgEl) return;
+    msgEl.textContent=t;
+    msgEl.className="stg-msg"+(cls?" "+cls:"");
+  };
   const send=async(value,okText,btn)=>{
-    const btns=[...document.querySelectorAll(".stg-actions .btn")];
+    const btns=["stgSave","stgReset"].map(id=>document.getElementById(id));
     btns.forEach(b=>b.disabled=true); msg("Saving\u2026");
     try{
       const r=await fetch("/api/settings",{method:"POST",
@@ -2157,7 +2332,7 @@ function renderSettings(cfg){
     const b=e.target.closest("button[data-ms]"); if(!b) return;
     const msg=document.getElementById("pollMsg"); msg.textContent="";
     [...seg.children].forEach(x=>x.disabled=true);
-    try{ await setPollMs(+b.dataset.ms); [...seg.children].forEach(x=>x.classList.toggle("on",+x.dataset.ms===pollMs())); }
+    try{ await setPollMs(+b.dataset.ms); [...seg.children].forEach(x=>{ const on=+x.dataset.ms===pollMs(); x.classList.toggle("on",on); x.setAttribute("aria-pressed",String(on)); }); }
     catch(error){ msg.textContent=error.message; msg.className="stg-msg err"; }
     finally{ [...seg.children].forEach(x=>x.disabled=false); }
   });

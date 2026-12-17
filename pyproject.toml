@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agenttelemetry-app"
-version = "2.3.0"
+version = "2.4.0"
 description = "A private, local dashboard for AI coding agent usage"
 readme = "README.md"
 license = "MIT"
@@ -53,6 +53,10 @@ agent_telemetry = [
   "static/icon-512.png",
   "static/maintenance.js",
   "static/release-notes.js",
+  "static/replay.css",
+  "static/replay.js",
+  "static/replay-media.js",
+  "static/replay-scenes.js",
   "static/timeline.js",
   "static/tool-icons/LICENSE.hermes.txt",
   "static/tool-icons/LICENSE.antigravity.txt",
@@ -67,6 +71,18 @@ agent_telemetry = [
   "static/tool-icons/openai.svg",
   "static/tool-icons/openclaw.svg",
   "static/tool-icons/opencode.svg",
+  "static/tool-icons/LICENSE.lobe-icons.txt",
+  "static/tool-icons/anthropic.svg",
+  "static/tool-icons/google.svg",
+  "static/tool-icons/meta.svg",
+  "static/tool-icons/microsoft.svg",
+  "static/tool-icons/zai.svg",
+  "static/tool-icons/xai.svg",
+  "static/tool-icons/deepseek.svg",
+  "static/tool-icons/mistral.svg",
+  "static/tool-icons/qwen.svg",
+  "static/tool-icons/moonshot.svg",
+  "static/tool-icons/minimax.svg",
   "static/views.js",
   "sw.js",
 ]

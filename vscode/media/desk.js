@@ -439,7 +439,7 @@
     const target = event.target.closest('button, .tree-line');
     if (!target) return;
     if (target.dataset.action) {
-      const allowed = ['refresh', 'start', 'openBrowser', 'resetBaseline', 'setupPython', 'getDesktopApp', 'openSettings'];
+      const allowed = ['refresh', 'start', 'openBrowser', 'openReplay', 'resetBaseline', 'setupPython', 'getDesktopApp', 'openSettings'];
       if (allowed.includes(target.dataset.action) && !target.disabled) send(target.dataset.action);
     } else if (target.dataset.sessionFilter && ['all', 'main', 'subagents'].includes(target.dataset.sessionFilter)) {
       sessionFilter = target.dataset.sessionFilter; renderTree(); renderDetail(); markControls(); persist();

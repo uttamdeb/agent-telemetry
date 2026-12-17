@@ -159,5 +159,35 @@ class ReleaseNotesAPITests(unittest.TestCase):
         release_notes.assert_not_called()
 
 
+    def test_the_update_channel_is_saved_only_from_this_machine_and_contacts_nothing(self):
+        D.VERSION = {"git": False, "describe": "v2.3.7-beta.1"}
+        with tempfile.TemporaryDirectory() as directory:
+            support = Path(directory) / "AgentTelemetryNative"
+            with patch.object(D.N, "support_dir", return_value=support), \
+                    patch.object(D.RN.urllib.request, "build_opener", side_effect=AssertionError("network used")):
+                status, payload = self.request("GET", "/api/release-notes")
+                self.assertEqual(status, 200)
+                self.assertEqual((payload["channel"], payload["channel_choice"]), ("beta", None))
+
+                status, payload = self.post("/api/release-notes", {"action": "channel", "channel": "stable"})
+                self.assertEqual(status, 200)
+                self.assertEqual((payload["channel"], payload["channel_choice"]), ("stable", "stable"))
+                self.assertEqual(json.loads((support / "update-channel.json").read_text()), {"version": 1, "channel": "stable"})
+
+                for body in ({"action": "channel", "channel": "nightly"}, {"action": "channel"},
+                             {"action": "channel", "channel": "beta", "extra": True}, {"action": "check", "channel": "beta"}):
+                    with self.subTest(body=body):
+                        status, payload = self.post("/api/release-notes", body)
+                        self.assertEqual(status, 400)
+                status, _ = self.post("/api/release-notes", {"action": "channel", "channel": "beta"},
+                                      origin="https://example.invalid")
+                self.assertEqual(status, 403)
+                with patch.object(D.Handler, "_loopback_client", return_value=False):
+                    status, _ = self.post("/api/release-notes", {"action": "channel", "channel": "beta"})
+                self.assertEqual(status, 403)
+                self.assertEqual(json.loads((support / "update-channel.json").read_text())["channel"], "stable",
+                                 "a refused request changes nothing")
+
+
 if __name__ == "__main__":
     unittest.main()
