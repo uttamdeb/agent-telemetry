@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0
+
+- The stable release of everything in the 2.3.1–2.3.14 pre-releases, with the bundled AgentTelemetry 2.4.0 backend:
+  - **Replay 2026.** The Agent desk's glowing Replay button and the "AgentTelemetry: Open Replay 2026" command open the dashboard straight into a film of your year with AI agents.
+  - **New prices:** GPT-6.3 and GPT-6.2 Astra, GPT-6.2 Sol, MAI Code 2 and MAI Code 2 Flash, Gemini 4 Neon and Meta's Muse models, Codex fast mode at OpenAI's Fast rates, and December's new rates for Gemini 4 Argon and Carbon and GPT-5.6 Sol.
+  - **More accurate counts:** Copilot CLI is its own surface and keeps its session names, finished Copilot runs lose a false warning, and OpenCode reasoning counts inside output again.
+  - **Models show who made them**, with each maker's mark next to the model's name.
+
 ## 2.3.14 (pre-release)
 
 - The bundled AgentTelemetry 2.3.14 backend: Replay 2026 adds "Your favorite buddy", the model you used most, and its open-source chapter counts the public, licensed repositories from every device.

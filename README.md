@@ -53,9 +53,9 @@ Security → Open Anyway**; Windows SmartScreen may require **More info → Run 
 [Step-by-step pictures for both](#first-launch-on-macos-and-windows).
 [Product and install page](https://agenttelemetry-app.vercel.app/) ·
 [All releases](https://github.com/uttamdeb/agent-telemetry/releases) ·
-[What's new in 2.3.0](docs/releases/v2.3.0.md) ·
+[What's new in 2.4.0](docs/releases/v2.4.0.md) ·
 [SHA-256 checksums in release assets](https://github.com/uttamdeb/agent-telemetry/releases/latest) ·
-[PyPI package 2.3.0](https://pypi.org/project/agenttelemetry-app/2.3.0/)
+[PyPI package 2.4.0](https://pypi.org/project/agenttelemetry-app/2.4.0/)
 
 ### First launch on macOS and Windows
 
