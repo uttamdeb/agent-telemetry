@@ -101,3 +101,7 @@ The next stable extension must be 2.3.14 or later.
 
 The 2.3.14 betas (`v2.3.14-beta.<n>`) use extension **2.3.14** as a pre-release.
 The next stable extension must be 2.3.15 or later.
+
+**2.4.0** is the stable release of the 2.3.1–2.3.14 betas, built from the 2.3.14 code: app, extension (a regular release
+on both stores, packaged without `--pre-release`) and PyPI package all 2.4.0. Betas after it start at 2.4.1, so the next
+extension, stable or pre-release, must be 2.4.1 or later.
