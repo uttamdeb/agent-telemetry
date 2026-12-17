@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1 (pre-release)
+
+- The bundled AgentTelemetry 2.4.1 backend: each Codex and Claude limit says whether it lasts until its reset or about when it runs out, and a one-click button connects Claude's status line so Claude's limits can show. On the third day of use, Overview asks once for a GitHub star.
+
 ## 2.4.0
 
 - The stable release of everything in the 2.3.1–2.3.14 pre-releases, with the bundled AgentTelemetry 2.4.0 backend:

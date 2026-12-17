@@ -14,7 +14,7 @@ import webbrowser
 
 
 # A source install (install.py) reports this release's number; the version bump keeps it current.
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 _BUILD_VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:-beta\.\d+)?")
 
 
