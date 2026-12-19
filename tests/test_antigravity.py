@@ -200,6 +200,23 @@ class AntigravityReaderTests(unittest.TestCase):
         con.close()
         return path
 
+    def test_helium_model_name_backfills_on_unchanged_conversation(self):
+        usage = usage_proto(input_tokens=20, output_tokens=8, cache_read=5, reasoning=3)
+        raw = "gemini-helium-xhigh"
+        path = str(self.make_db(generations=[
+            generation(0, [], usage=usage, raw_model=raw, display="Gemini Helium (XHigh)",
+                       seconds=self.seconds),
+        ]))
+        with patch.object(P, "_MODEL_NAMES_VERSION", 1), patch.object(P, "_canonicalize", lambda name: name):
+            old = P.update_file(None, "antigravity", path, "Antigravity IDE", {})
+        updated = P.update_file(old, "antigravity", path, "Antigravity IDE", {})
+        self.assertEqual(updated["_sig"], old["_sig"])
+        self.assertEqual(updated["totals"], old["totals"])
+        self.assertEqual([key.split("\t")[1] for key in old["records"]], [raw])
+        self.assertEqual([key.split("\t")[1] for key in updated["records"]], ["Gemini Helium"])
+        self.assertEqual(updated["sessions"][0]["model"], "Gemini Helium")
+        self.assertIs(P.update_file(updated, "antigravity", path, "Antigravity IDE", {}), updated)
+
     def test_usage_privacy_context_checkpoint_subagent_and_filter_before_cap(self):
         one = usage_proto(model_enum=42, input_tokens=20, output_tokens=8,
                           cache_read=5, reasoning=3, response_output=4,

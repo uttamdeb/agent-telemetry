@@ -283,6 +283,25 @@ class RegressionTests(unittest.TestCase):
         args = ("Gemini 4 Hydrogen", 1_000_000, 1_000_000, 1_000_000, 0, 0)
         self.assertAlmostEqual(D._cost("cursor", *args), 9.075)
 
+    def test_helium_names_and_standard_prices(self):
+        aliases = ("Gemini Helium", "gemini-helium", "models/gemini-helium",
+                   "Google: Gemini Helium (High)", "google/gemini-helium-xhigh",
+                   "gemini_4_helium", "Gemini Helium Extra High")
+        for name in aliases:
+            with self.subTest(name=name):
+                self.assertEqual(P._canonicalize(name), "Gemini Helium")
+                self.assertEqual(P.price_of(name, "2026-12-19"), (1.50, 7.50, 0, 0, 0.075))
+                self.assertEqual(P._normalize_cursor_model(name), "Gemini Helium")
+                self.assertEqual(P._normalize_opencode(name, "google"), "Gemini Helium")
+                self.assertEqual(P._normalize_hermes(name), "Gemini Helium")
+                self.assertEqual(P.normalize_copilot(name, ""), "Gemini Helium")
+        for name in ("gemini-helium-live", "gemini-helium-tts", "Gemini Helium (Image)",
+                     "gemini-helium-audio", "gemini-helium-embedding"):
+            with self.subTest(name=name):
+                self.assertFalse(any(P.price_of(name)))
+        self.assertAlmostEqual(D._cost("antigravity", "gemini-helium-xhigh",
+                                       1_000_000, 1_000_000, 1_000_000, 0, 0), 9.075)
+
     def test_neon_names_prices_and_modality_exclusions(self):
         # Verified against aistudio.google.com/docs/pricing (2026-11-19): gemini-4-neon is $3 / $15,
         # $0.15 cached, with no prompt-size tier or dated change. It priced at $0 before.
