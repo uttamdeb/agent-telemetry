@@ -340,6 +340,9 @@ PRICING = {
     # (2026-11-13): $1.50 / $7.50 / $0.075 cached, one rate (no prompt-size tier, no dated
     # change). Implicit caching only.
     "Gemini 4 Hydrogen": (1.50, 7.50, 0, 0, 0.075),
+    # Gemini Helium — gemini-helium, Standard paid tier, verified 2026-12-19 against
+    # aistudio.google.com/docs/pricing#gemini-helium. Output includes thinking tokens.
+    "Gemini Helium": (1.50, 7.50, 0, 0, 0.075),
     # Gemini 4 Neon — gemini-4-neon, launched 2026-11-18; verified against
     # aistudio.google.com/docs/pricing (2026-11-19): $3 / $15 / $0.15 cached, one rate (no
     # prompt-size tier, no dated change, not on the free tier). Implicit caching only.
@@ -573,6 +576,15 @@ def _canonicalize(name):
         elif nums:
             ver = nums[0]
         return f"Claude {tier} {ver}".strip()
+
+    # Google's unversioned Helium id also appears with thinking-level suffixes in Antigravity.
+    if re.fullmatch(r"(?:models/)?gemini(?:[ -]+4)?[ -]+helium"
+                    r"(?:[ -]+(?:preview|latest|minimal|low|medium|high|xhigh|extra(?:[ -]+high)?|thinking))?", low):
+        qualifiers = re.findall(r"\(([^)]*)\)", name)
+        if all(q.strip().lower() in ("preview", "minimal", "low", "medium", "high",
+                                     "xhigh", "extra", "extra high", "thinking") for q in qualifiers):
+            return "Gemini Helium"
+        return name.strip()
 
     # Gemini — "gemini-3.1-pro-preview", "Google: Gemini 4 Argon", "gemini-4-neon"
     # → one display name. Preview/date/effort suffixes drop; Live, TTS, image, embedding and
@@ -1792,8 +1804,8 @@ _CODEX_TIER_VERSION = 1
 # Raw model ids that _canonicalize learned to name later (Meta Muse, 2026-12-08: "muse-ember-1.1"
 # is "Muse Ember 1.1") stay raw in entries parsed before, so one model showed under two names.
 # Entries from these sources without this marker are read once more; bump it when the names change.
-_MODEL_NAMES_VERSION = 1
-_NAMED_SOURCES = ("copilot", "opencode", "cursor", "hermes", "openclaw")
+_MODEL_NAMES_VERSION = 2
+_NAMED_SOURCES = ("copilot", "opencode", "cursor", "hermes", "openclaw", "antigravity")
 
 
 def _codex_tier_settings(agg, payload):
