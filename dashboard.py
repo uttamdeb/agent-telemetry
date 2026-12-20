@@ -457,6 +457,7 @@ def _refresh_locked(verbose=False):
             # with an empty aggregate or advance its signature. Retry next time.
             sys.stderr.write(f"[parse:{source}] {path}: {type(e).__name__}: {e}\n")
             DG.record_failure(source, path, e)
+        # The Mac app's starting page reads this line for its progress bar (StartingView.swift); keep its shape.
         if verbose and (i % 5 == 0 or i == len(found) - 1):
             sys.stderr.write(f"\r[scan] {i+1}/{len(found)} files...")
             sys.stderr.flush()

@@ -70,6 +70,21 @@ struct MacNativeRegression {
         precondition(!afterExpiry.contains { $0.key == recentActivity.sessions[0].key },
                      "The native client must age the list out locally after fifteen minutes")
         print("PASS recent-activity payload decoding, tool branding, subagent and lifetime-token semantics")
+        // The starting page's progress comes from the service's own start-up lines on stderr (dashboard.py).
+        let startup = StartupOutputReader()
+        let began = startup.read(Data("[init] parsing local logs (first run reads everything)...\n\r[scan] 1".utf8))
+        precondition(began?.stage == .reading && began?.total == 0,
+                     "Reading starts with the init line; a scan line without its end must wait for the rest")
+        let counted = startup.read(Data("0/40 files...\r[scan] 16/40 fi".utf8))
+        precondition(counted?.done == 10 && counted?.total == 40 && counted?.fraction == 0.25)
+        let later = startup.read(Data("les...\r[scan] 99/40 files...\r[scan] x/40 files...\r[scan] 3/40 files...\r".utf8))
+        precondition(later?.done == 16 && later?.fraction == 0.4,
+                     "A count past its total or not a number is ignored, and a start never goes backwards")
+        let finished = startup.read(Data("[init] 40 files in 3.2s\r\n".utf8))
+        precondition(finished?.stage == .finishing && finished?.fraction == 1)
+        precondition(startup.read(Data("\r[scan] 5/40 files...\r".utf8)) == nil, "Nothing moves a finished start back")
+        precondition(startup.read(Data(String(repeating: "x", count: 20_000).utf8)) == nil)
+        print("PASS starting-page progress read from the service's start-up lines")
         func log(_ message: String) {
             print(message)
             fflush(stdout)

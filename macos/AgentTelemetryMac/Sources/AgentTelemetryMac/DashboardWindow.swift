@@ -13,25 +13,18 @@ struct DashboardWindow: View {
                     onNavigate: { backend.lastDashboardURL = $0 }
                 )
             } else {
-                VStack(spacing: 10) {
-                    Image(systemName: backend.status.symbol)
-                        .font(.system(size: 25))
-                        .foregroundStyle(.secondary)
-                    Text(backend.status.title)
-                        .font(.headline)
-                    if let message = backend.status.message {
-                        Text(message)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    Button("Start monitoring") { backend.start() }
-                        .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Nothing to press while it starts: opening the dashboard means tracking.
+                StartingView(status: backend.status, progress: backend.startup, began: backend.startupBegan,
+                             retry: { backend.start() })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(minWidth: 760, minHeight: 560)
+        .onAppear {
+            // A window that opens on a stopped service (restored at launch, say) starts it. Stopping it while the
+            // window is open is a choice, and the page then offers Resume instead.
+            if backend.status == .stopped { backend.start() }
+        }
         .background {
             if DashboardWebView.glassAllowed {
                 GlassBackground().ignoresSafeArea()

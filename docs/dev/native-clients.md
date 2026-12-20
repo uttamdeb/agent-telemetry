@@ -159,3 +159,22 @@ navigation link and scrolls it into view on keyboard focus. Windows keeps their 
 relative to `list_start` so an extended form, keyboard focus and the scroll viewport
 agree. Keep the dashboard and quit actions outside that viewport. Downstream clients
 can reserve extra rows with `top_extra` and `form_extra`.
+
+## The Mac dashboard window while it starts
+
+Until the service answers, the dashboard window shows `StartingView` (`StartingView.swift`), not the page.
+It has no Start button. A window that opens on a stopped service starts it. A Resume or Try again button
+appears only after a pause the user chose from the menu, or after a failure.
+- **Theme.** It uses the dashboard's own colours (`StartingTheme`, copied from `static/app.css`): ink and
+  paper, the brand mark from `index.html`, the green live dot and its 2.6 s pulse, and the release notes' ✦
+  green. Keep them in step with `app.css`.
+- **Real progress.** `BackendController.drain` passes the service's stderr to `StartupOutputReader`, which
+  reads three lines from `dashboard.py`:
+  - `[init] parsing local logs` (the reading has begun);
+  - `\r[scan] N/M files...` (one every five logs, and the last);
+  - `[init] N files in` (done).
+- **Keeping the format.** `tests/test_startup_progress.py` and `tests/MacNativeRegression.swift` pin it.
+  Change the wording only together with the reader.
+- **No numbers** come from a service the app didn't start, because it prints nothing here. The bar then sweeps.
+- **Reduce Motion** stops the animation.
+- **Pro build.** Pro's Mac staging copies this file, so add it to the allowlist in `pro/scripts/stage-macos.mjs`.
