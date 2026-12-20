@@ -204,6 +204,7 @@ try:
             "MenuBarPopoverController.swift",
             "NativeControl.swift",
             "SelfUpdate.swift",
+            "StartingView.swift",
         )
         command = ["swiftc", "-sdk", sdk, "-parse-as-library", str(backend)]
         command += [str(SOURCE / name) for name in names]

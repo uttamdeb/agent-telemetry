@@ -106,6 +106,9 @@ enum BackendStatus: Equatable {
 @MainActor
 final class BackendController: ObservableObject {
     @Published private(set) var status: BackendStatus = .stopped
+    /// How far a start has got, for the starting page (StartingView). Real counts only from a service this app started.
+    @Published private(set) var startup = StartupProgress()
+    private(set) var startupBegan = Date()
     @Published private(set) var summary = DailySummary.empty
     @Published private(set) var summaryStale = false
     @Published private(set) var lastSummaryUpdate: Date?
@@ -177,6 +180,8 @@ final class BackendController: ObservableObject {
         syncRevision = nil
         sharedInterval = nil
         status = .starting
+        startup = StartupProgress()
+        startupBegan = Date()
         healthTask?.cancel()
         healthTask = Task { [weak self] in
             guard let self else { return }
@@ -582,14 +587,24 @@ final class BackendController: ObservableObject {
 
     private func drain(_ handle: FileHandle) {
         let buffer = diagnostics
-        handle.readabilityHandler = { file in
+        let reader = StartupOutputReader()
+        handle.readabilityHandler = { [weak self] file in
             let data = file.availableData
             if data.isEmpty {
                 file.readabilityHandler = nil
             } else {
                 buffer.append(data)
+                if let progress = reader.read(data) {
+                    Task { @MainActor [weak self] in self?.showStartup(progress) }
+                }
             }
         }
+    }
+
+    /// The service's own report of its start ("[scan] 120/3310 files..."), shown while the window waits for it.
+    private func showStartup(_ progress: StartupProgress) {
+        guard status == .starting, progress.stage >= startup.stage else { return }
+        startup = progress
     }
 
     private func locateBackendDirectory() -> URL? {
