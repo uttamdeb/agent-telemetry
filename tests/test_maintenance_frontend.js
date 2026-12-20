@@ -64,4 +64,26 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(JSON.parse(writes.at(-1).options.body).confirmed,true);
   assert.equal(writes.at(-1).options.headers['Content-Type'],'application/json');
   console.log('Maintenance diagnostics reject unsafe labels and backup IDs, and require preview confirmation before restore.');
+
+  // An extension's part of Backups (Pro's cloud copies) renders after the local list and
+  // loads with its own element; one that throws leaves the local backups working.
+  {
+    const g=fixture(), loaded=[], errors=[];
+    const extEl={dataset:{maintExt:'cloud'}};
+    g.root.querySelectorAll=s=>s==='[data-maint-ext]'?[extEl]:[];
+    g.ctx.console={error:(...a)=>errors.push(a)};
+    g.ctx.EXT={backups:[{id:'cloud',html:()=>'<p>Cloud copies</p>',load:el=>{loaded.push(el);}},
+      {id:'broken',html:()=>{throw new Error('boom');}}]};
+    g.ctx.api.renderMaintenance(g.root);
+    await settle();
+    assert.match(g.root.innerHTML,/data-maint-msg[^]*<div class="maintenance-ext" data-maint-ext="cloud"><p>Cloud copies<\/p><\/div>/);
+    assert.doesNotMatch(g.root.innerHTML,/data-maint-ext="broken"/);
+    assert.equal(errors.length,1);
+    assert.deepEqual(loaded,[extEl]);
+    g.root.listener({target:{closest:()=>({dataset:{maintAction:'refresh'}})}});
+    assert.equal(loaded.length,2,'Refresh reloads the extension part too');
+    await settle();
+    assert.match(g.nodes['[data-maint-backups]'].innerHTML,/Backup/);
+  }
+  console.log('Backups render an extension\'s part after the local list and survive one that fails.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

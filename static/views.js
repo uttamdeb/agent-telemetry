@@ -2502,7 +2502,12 @@ function renderDevices(st, msg){
       <div class="stg-actions"><button class="btn primary" id="devShareOn">Share this device…</button></div>`}
     ${me.error?`<div class="stg-msg err">${esc(me.error)}</div>`:""}
     <div class="dev-sub">Connected devices</div>
-    ${peers.map(p=>`<div class="dev-card">
+    ${peers.map(p=>p.restored?`<div class="dev-card">
+        <div><span class="dev-name">${esc(p.name)}</span> <span class="dev-meta">${esc(p.os||"")}${p.os?" · ":""}restored from a backup</span></div>
+        <div class="dev-meta">Restored ${ago(p.restored)}${p.shown?` · ${fmtNum(p.logs)} logs`:""}${p.app?` · ${esc(p.app)}`:""} · shows its history as it was backed up</div>
+        ${p.error?`<div class="dev-err">${esc(p.error)}</div>`:""}
+        <div class="stg-actions"><button class="btn" data-dev-off="${esc(p.id)}" data-dev-name="${esc(p.name)}" data-dev-restored="1">Remove…</button></div>
+      </div>`:`<div class="dev-card">
         <div><span class="dev-name">${esc(p.name)}</span> <span class="dev-meta">${esc(p.os||"")} · ${esc(p.addr||"")}${p.via?` (answering at ${esc(p.via)})`:""}</span></div>
         <div class="dev-meta">${p.last_ok?`Synced ${ago(p.last_ok)}`:"Never synced"}${p.shown?` · ${fmtNum(p.logs)} logs`:""}${p.app?` · ${esc(p.app)}`:""}</div>
         ${p.error?`<div class="dev-err">${esc(p.error)}</div>`:""}
@@ -2564,10 +2569,15 @@ function renderDevices(st, msg){
   box.querySelectorAll("[data-dev-sync]").forEach(b=>b.addEventListener("click",()=>
     act({action:"sync"},"Syncing…","Synced.")));
   box.querySelectorAll("[data-dev-off]").forEach(b=>b.addEventListener("click",async()=>{
-    if(!await askConfirm({title:`Disconnect ${b.dataset.devName}?`, ok:"Disconnect", danger:true,
-      body:`<p>Its usage leaves this dashboard and the copy kept here is deleted. Nothing on
-        that device changes.</p>`})) return;
-    act({action:"disconnect",id:b.dataset.devOff},"Disconnecting…","Disconnected.");
+    const restored=b.dataset.devRestored==="1";
+    if(!await askConfirm(restored
+      ? {title:`Remove ${b.dataset.devName}?`, ok:"Remove", danger:true,
+        body:`<p>Its restored history leaves this dashboard and the copy kept here is deleted.
+          The backup it came from isn't changed, so you can restore it again.</p>`}
+      : {title:`Disconnect ${b.dataset.devName}?`, ok:"Disconnect", danger:true,
+        body:`<p>Its usage leaves this dashboard and the copy kept here is deleted. Nothing on
+          that device changes.</p>`})) return;
+    act({action:"disconnect",id:b.dataset.devOff},restored?"Removing…":"Disconnecting…",restored?"Removed.":"Disconnected.");
   }));
 }
 

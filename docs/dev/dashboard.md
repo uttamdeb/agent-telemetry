@@ -99,9 +99,12 @@ reads) also carries a `device` id; see [devices.md](devices.md).
 
 **Optional extensions.** `core.js` exposes a feature-neutral registry: `EXT`,
 `registerView({id, title, label, icon, after, html, render(d), badge(d)})` and
-`registerSettingsPanel({html, begin, current, close, load})`. A plain `<script src>`
+`registerSettingsPanel({html, begin, current, close, load})` and
+`registerBackupSection({id, html, load(el)})`, a part of Settings → Backups after the local
+list (Pro's cloud copies; `maintenance.js` renders it, calls `load` on each render and
+Refresh, and logs one that throws without breaking the local backups). A plain `<script src>`
 placed between `core.js` and `views.js` may call them; nothing in this repository does,
-so both lists are empty and every loop over them is a no-op. `registerView` builds the
+so the lists are empty and every loop over them is a no-op. `registerView` builds the
 `#tabs` button and `#v-<id>` section, ignores an id that already exists, and `views.js`
 merges registered titles into `VIEW_TITLES` (an unregistered `#hash` falls back to
 Overview), dispatches `render(d)` inside `renderAll()`'s error guard and refreshes badges.
