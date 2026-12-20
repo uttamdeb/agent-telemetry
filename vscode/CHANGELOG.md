@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.2 (pre-release)
+
+- The bundled AgentTelemetry 2.4.2 backend: Codex web searches logged only as completed items are counted again, Gemini Helium is priced, and model names no longer have a colour square beside their maker's mark.
+
 ## 2.4.1 (pre-release)
 
 - The bundled AgentTelemetry 2.4.1 backend: each Codex and Claude limit says whether it lasts until its reset or about when it runs out, and a one-click button connects Claude's status line so Claude's limits can show. On the third day of use, Overview asks once for a GitHub star.
