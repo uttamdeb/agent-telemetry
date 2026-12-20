@@ -44,9 +44,10 @@ file before changing that area, and put what you learn there, not here.
     `toolLabel()` for identity throughout filters, badges, bars, legends and tables;
     retain chart swatches and the existing series colors. Brand marks are local assets
     with documented sources; never fetch icons remotely at runtime. Icon-only references
-    carry the full tool name/provider as an accessible label and tooltip. A model's name
-    carries its maker's mark (`modelIcon()`, `modelMaker()`) beside its swatch, never in
-    place of the tool's; a model whose maker isn't known gets no mark.
+    carry the full tool name/provider as an accessible label and tooltip. A model's or
+    provider's name carries its maker's mark (`modelIcon()`, `modelMaker()`), never in place
+    of the tool's, and no colour swatch outside chart legends; a model whose maker isn't
+    known gets no mark.
     OpenCode's display name is `OpenCode`; its source id, paths and asset names
     remain `opencode` for compatibility with existing ledgers and saved filters.
 11. **"AgentTelemetry Pulsar" is `parser.py`'s user-facing name, nothing more.** The brand

@@ -141,7 +141,8 @@ function toolDot(s){
 }
 /* A ranked list with inline bars — easier to read than a horizontal bar chart,
    and the numbers are text, so nothing is gated behind a tooltip.
-   row: {label, value, color? (swatch + bar), model? (its maker's mark), barColor?, dots? [sources], title?, attr?} */
+   row: {label, value, color? (bar; also a swatch unless the row names a tool or model), model? (its maker's mark),
+   barColor?, dots? [sources], title?, attr?}. A model's colour stays on its bar, not beside its name. */
 function barList(el, rows, o){
   o = o || {};
   if(typeof el === "string") el = document.getElementById(el);
@@ -154,8 +155,8 @@ function barList(el, rows, o){
   const shown = rows.slice(0, o.limit || rows.length), rest = rows.length - shown.length;
   el.innerHTML = `<div class="bars">` + shown.map(r=>{
     const w = r.value > 0 ? Math.max(1.5, r.value/max*100) : 0;
-    const lead = r.source ? toolIcon(r.source,true) : (r.color ? `<span class="sw" style="background:${r.color}"></span>` : "")
-      + (r.model ? modelIcon(r.model,true) : "");
+    const lead = r.source ? toolIcon(r.source,true) : r.model ? modelIcon(r.model,true,true)
+      : r.color ? `<span class="sw" style="background:${r.color}"></span>` : "";
     const dots = r.dots && r.dots.length ? `<span class="dots">${r.dots.map(toolDot).join("")}</span>` : "";
     const share = o.share === false || !total ? "" : `<span>${fmtPct((r.value||0)/total)}</span>`;
     const bar = r.barColor || r.color;

@@ -281,6 +281,30 @@ assert.ok(!run(`toolIcon('<img src=x onerror=alert(1)>')`).includes('<img src=x'
   assert.match(run(`legendHTML('m',[{label:'MAI Code 2 Flash',model:'MAI Code 2 Flash',color:'#fff'}])`),/microsoft\.svg[^]*MAI Code 2 Flash/);
   assert.match(run(`legendStatic([{label:'Anthropic',provider:'Anthropic',color:'#fff'}])`),/anthropic\.svg/);
   assert.doesNotMatch(run(`legendHTML('m',[{label:'<img src=x onerror=alert(1)>',model:'<img src=x onerror=alert(1)>',color:'#fff'}])`),/<img src=x/);
+  // Model and provider names carry the maker's mark and no colour swatch; the bar keeps the colour,
+  // an unknown maker keeps the mark's room, and a row with no maker (a token kind) keeps its swatch.
+  assert.match(run(`providerIcon('Other',true,true)`),/maker-icon none" aria-hidden="true"/);
+  {
+    const html=run(`(()=>{const el={};barList(el,[{label:'GPT-6.2 Sol',model:'GPT-6.2 Sol',value:3,color:'#1baf7a'},
+      {label:'Big Pickle',model:'Big Pickle',value:2,color:'#884466'},{label:'Cache read',value:1,color:'#2a78d6'}]);return el.innerHTML})()`);
+    const rows=html.split('<div class="bar-row');
+    assert.match(rows[1],/openai\.svg/); assert.doesNotMatch(rows[1],/class="sw"/); assert.match(rows[1],/bar-fill[^>]*background:#1baf7a/);
+    assert.match(rows[2],/maker-icon none/); assert.doesNotMatch(rows[2],/class="sw"/);
+    assert.match(rows[3],/class="sw" style="background:#2a78d6"/);
+  }
+  {
+    const panel={};
+    run(`document.getElementById=()=>globalThis.__panel`); context.__panel=panel;
+    run(`multiPanel('p',[{key:'Meta',label:'Meta',provider:'Meta',color:'#e8a33a'},{key:'Other',label:'Other',provider:'Other',color:'#e87ba4'},
+      {key:'GPT-6.2 Sol',label:'GPT-6.2 Sol',model:'GPT-6.2 Sol',color:'#1baf7a'}],new Set())`);
+    run(`document.getElementById=()=>null`);
+    assert.doesNotMatch(panel.innerHTML,/class="sw"/);
+    assert.match(panel.innerHTML,/meta\.svg[^]*maker-icon none[^]*openai\.svg/);
+  }
+  for(const fn of ['viewOverview','viewModels']){
+    const src=views.slice(views.indexOf(`function ${fn}(`)); const body=src.slice(0,src.indexOf('\nfunction ',1));
+    assert.doesNotMatch(body,/class="sw" style="background:\$\{(modelColor|provColor)\(/,fn+' puts a swatch beside a model or provider name');
+  }
   // Every maker mark is in each package's file list, so no build ships a broken image.
   const lists=['pyproject.toml','MANIFEST.in','vscode/scripts/backend-files.js','tests/check_python_distribution.py']
     .map(name=>[name,fs.readFileSync(path.join(root,name),'utf8')]);

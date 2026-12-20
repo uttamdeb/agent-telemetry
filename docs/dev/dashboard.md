@@ -110,13 +110,16 @@ Overview), dispatches `render(d)` inside `renderAll()`'s error guard and refresh
 
 ### Model maker marks
 
-A model's name shows its maker's mark between the swatch and the name: the Overview's Model
-mix, the Models tables, legends and cards, the Cost bars, the filter lists and the Sessions
-model column. `modelMaker()` in `core.js` takes the maker from the backend's `model_vendor`
-for Anthropic, OpenAI, Google and Meta, and matches a model the backend files under "Other"
-by its family (`OTHER_MAKERS`: MAI is Microsoft, GLM is Z.ai, Kimi is Moonshot AI, Composer
-is Cursor, Hermes is Nous Research, and so on). An unmatched model gets no mark; tables keep
-the mark's room so names line up. The swatch keeps the provider colour and the tool keeps
+A model's name shows its maker's mark before the name: the Overview's Model mix, the Models
+tables, legends and cards, the Cost bars, the filter lists and the Sessions model column.
+`modelMaker()` in `core.js` takes the maker from the backend's `model_vendor` for Anthropic,
+OpenAI, Google and Meta, and matches a model the backend files under "Other" by its family
+(`OTHER_MAKERS`: MAI is Microsoft, GLM is Z.ai, Kimi is Moonshot AI, Composer is Cursor,
+Hermes is Nous Research, and so on). An unmatched model gets no mark; tables, bar lists and
+filter lists keep the mark's room so names line up ("Other" does too). A model or provider
+name has no colour swatch beside it in lists, tables, cards and filters: the mark and the
+name identify it. Colour stays where it identifies a chart mark: the bars, lines and areas
+themselves, and the legends of charts that draw several models or providers. The tool keeps
 its own mark. The marks live in `static/tool-icons/` with their sources; a new mark goes in
 every package list (`pyproject.toml`, `MANIFEST.in`, `vscode/scripts/backend-files.js`,
 `tests/check_python_distribution.py`), which `tests/test_frontend.js` checks.

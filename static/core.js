@@ -103,10 +103,11 @@ function toolIcon(source,decorative=false){
 function toolLabel(source){
   return `<span class="tool-label">${toolIcon(source,true)}${esc((SRC[source]||{label:source}).label)}</span>`;
 }
-/* Who made a model, for the mark beside its name. The mark adds the maker; the swatch
-   keeps the provider colour and the tool keeps its own mark. The four providers come
-   from the backend (model_vendor); a model it files under "Other" is matched by its
-   name's family. No match, no mark: a maker is never guessed. */
+/* Who made a model, for the mark beside its name. Names of models and providers carry
+   this mark and no colour swatch: colour stays on chart marks and legends, and the tool
+   keeps its own mark. The four providers come from the backend (model_vendor); a model
+   it files under "Other" is matched by its name's family. No match, no mark: a maker is
+   never guessed. */
 const MAKERS = {
   anthropic:{label:"Anthropic", icon:"anthropic"}, openai:{label:"OpenAI", icon:"openai"},
   google:{label:"Google", icon:"google"}, meta:{label:"Meta", icon:"meta"},
@@ -145,7 +146,7 @@ function makerIcon(key, decorative=false, keepSpace=false){
   return `<span class="tool-icon maker-icon${maker.color?'':' mono'}" title="${esc(label)}" ${decorative?'aria-hidden="true"':`role="img" aria-label="${esc(label)}"`}><img src="/static/tool-icons/${maker.icon}.svg" width="16" height="16" alt="" decoding="async"></span>`;
 }
 function modelIcon(model, decorative=false, keepSpace=false){ return makerIcon(modelMaker(model), decorative, keepSpace); }
-function providerIcon(provider, decorative=true){ return makerIcon(PROVIDER_MAKER[provider], decorative); }
+function providerIcon(provider, decorative=true, keepSpace=false){ return makerIcon(PROVIDER_MAKER[provider], decorative, keepSpace); }
 const recTokens = r => (r.in||0)+(r.out||0)+(r.cr||0)+(r.cc||0);
 const ctxTokens = r => (r.in||0)+(r.cr||0)+(r.cc||0);
 
