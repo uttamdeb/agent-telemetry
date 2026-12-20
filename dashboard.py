@@ -2856,8 +2856,27 @@ def _load_mirrors():
 
 def _peer_items():
     with _peer_lock:
-        return [(f"peer:{pid}:{path}", a) for pid, files in _peer["mirrors"].items()
-                for path, a in files.items()]
+        restored = {pid for pid, p in _peer_cfg()["peers"].items() if p.get("restored")}
+        items = [(pid, path, a) for pid, files in _peer["mirrors"].items()
+                 for path, a in files.items()]
+    if restored & {pid for pid, _, _ in items}:
+        # A restored computer's logs may have come along to this one (a migrated home
+        # folder): this machine's copy counts, never both. A paired device's logs are
+        # its own, so only restored copies are compared.
+        with _lock:
+            here = {_portable_id(path, a) for path, a in _state["files"].items()}
+        here.discard(None)
+        items = [(pid, path, a) for pid, path, a in items
+                 if pid not in restored or _portable_id(path, a) not in here]
+    return [(f"peer:{pid}:{path}", a) for pid, path, a in items]
+
+
+def _portable_id(path, agg):
+    """A conversation's id that is the same on every computer holding its log: the
+    tool and the UUID in the log's file name (as replay.conversation_ids)."""
+    leaf = P._leaf(agg.get("path") if isinstance(agg.get("path"), str) else path)
+    match = _UUID.search(leaf.lower()) if isinstance(agg.get("source"), str) else None
+    return (agg["source"], match.group(0)) if match else None
 
 
 def _devices_meta():
@@ -2867,7 +2886,7 @@ def _devices_meta():
         for pid, p in cfg["peers"].items():
             out.append({"id": pid, "name": p.get("name") or "Other device", "os": p.get("os") or "",
                         "local": False, "synced": p.get("last_ok"), "error": p.get("error"),
-                        "shown": pid in _peer["mirrors"]})
+                        "restored": p.get("restored"), "shown": pid in _peer["mirrors"]})
     return out
 
 
@@ -3548,19 +3567,60 @@ def _pull(addr, code, etag=None, timeout=30):
         data = json.loads(raw)
     except ValueError:
         data = None
+    return _check_export(data, "That address answered, but not as AgentTelemetry.",
+                         "That device runs a different AgentTelemetry version ({app}). "
+                         "Update both to the same version."), new_etag, alts
+
+
+def _check_export(data, not_ours, other_version):
+    """A peer export as /api/peer/export serves it, or ValueError. Malformed entries
+    are dropped: one would break the whole payload."""
     if (not isinstance(data, dict) or data.get("proto") != PEER_PROTO
             or not isinstance(data.get("files"), dict)
             or not _ID_RE.match(str(data.get("device_id") or ""))):
-        raise ValueError("That address answered, but not as AgentTelemetry.")
+        raise ValueError(not_ours)
     if not _peer_cache_ok(data.get("cache_version")):
-        raise ValueError(f"That device runs a different AgentTelemetry version "
-                         f"({data.get('app') or 'unknown'}). Update both to the same version.")
-    # a malformed entry would break the whole payload; drop it rather than guess
+        raise ValueError(other_version.format(app=data.get("app") or "unknown"))
     data["files"] = {p: a for p, a in data["files"].items()
-                     if isinstance(a, dict) and isinstance(a.get("source"), str)
+                     if isinstance(p, str) and isinstance(a, dict) and isinstance(a.get("source"), str)
                      and isinstance(a.get("records", {}), dict)
                      and isinstance(a.get("sessions", []), list)}
-    return data, new_etag, alts
+    return data
+
+
+def import_restored_copy(data, restored_at=None):
+    """Show another computer's history from a backup of its export (what
+    /api/peer/export serves), as that computer: a device like a paired one that is
+    never pulled, so it stays exactly as backed up until it is removed. Used when a
+    computer is lost; Pro's cloud backup calls it. Returns the device's id.
+
+    This machine's own copies of the same conversations win (see _peer_items), so a
+    new computer that brought the old one's logs along never counts them twice."""
+    data = _check_export(data, "That isn't an AgentTelemetry backup.",
+                         "That backup is from AgentTelemetry {app}, which this version can't read. "
+                         "Update AgentTelemetry, then restore it again.")
+    pid = data["device_id"]
+    cfg = _peer_cfg()
+    if pid == cfg["device_id"]:
+        raise ValueError("That backup is from this computer, so its history is already here. "
+                         "Use a local backup to go back to an earlier copy.")
+    device = data.get("device") if isinstance(data.get("device"), dict) else {}
+    name = str(device.get("name") or "")[:120] or "Restored computer"
+    os_name = str(device.get("os") or "")[:120]
+    when = restored_at if isinstance(restored_at, (int, float)) and restored_at > 0 else time.time()
+    with _sync_lock:
+        with _peer_lock:
+            old = cfg["peers"].get(pid)
+            if old is not None and not old.get("restored"):
+                raise ValueError(f"{old.get('name') or name} is connected in Your devices, "
+                                 "so its history is already here.")
+            cfg["peers"][pid] = {"name": name, "os": os_name, "app": data.get("app"),
+                                 "added": (old or {}).get("added") or time.time(),
+                                 "restored": when, "error": None}
+            _save_peer_cfg()
+        _store_mirror(pid, data)
+    notify_refresh()
+    return pid
 
 
 def _store_mirror(pid, data):
@@ -3605,7 +3665,7 @@ def _pull_any(p, etag, timeout=30, deadline=None):
 def _sync_peer(pid, timeout=30, deadline=None):
     """Pull one connected device. Call with _sync_lock held."""
     p = _peer_cfg()["peers"].get(pid)
-    if p is None:
+    if p is None or p.get("restored"):         # a restored copy has no address
         return
     p["last_try"] = time.time()
     try:
@@ -3670,7 +3730,8 @@ def devices_status():
                   "via": (p.get("last_addr") if p.get("last_addr")
                           and p.get("last_addr") != _addr_key(p.get("addr")) else None),
                   "last_try": p.get("last_try"), "error": p.get("error"),
-                  "logs": len(_peer["mirrors"].get(pid) or {}), "shown": pid in _peer["mirrors"]}
+                  "logs": len(_peer["mirrors"].get(pid) or {}), "shown": pid in _peer["mirrors"],
+                  "restored": p.get("restored")}
                  for pid, p in cfg["peers"].items()]
         err = _peer["share_error"]
     return {"this": {"id": cfg["device_id"], "name": DEVICE["name"], "os": DEVICE["os"],

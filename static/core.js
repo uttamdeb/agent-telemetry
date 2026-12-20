@@ -156,8 +156,10 @@ const ctxTokens = r => (r.in||0)+(r.cr||0)+(r.cc||0);
    over them is a no-op. views.js reads EXT when it loads and on every render.
      view:  {id, title, label, icon (inner SVG markup, 16x16 viewBox), after (id of an
             existing view to follow), html (the section's markup), render(d), badge(d)}
-     panel: {html(), begin() -> token, current(token), close(), load()} */
-const EXT = {views:[], panels:[]};
+     panel: {html(), begin() -> token, current(token), close(), load()}
+     backup: {id, html(), load(el)}: a part of Settings → Backups after this computer's
+            own backups (Pro's cloud copies). load(el) runs on each render and Refresh. */
+const EXT = {views:[], panels:[], backups:[]};
 function registerView(v){
   if(!v || typeof v.id!=="string" || !/^[a-z][a-z0-9-]*$/.test(v.id)
       || typeof v.title!=="string" || typeof v.render!=="function"
@@ -184,6 +186,12 @@ function registerView(v){
 function registerSettingsPanel(p){
   if(!p || typeof p.html!=="function") return false;
   EXT.panels.push(p);
+  return true;
+}
+function registerBackupSection(b){
+  if(!b || typeof b.id!=="string" || !/^[a-z][a-z0-9-]*$/.test(b.id) || typeof b.html!=="function"
+      || EXT.backups.some(x=>x.id===b.id)) return false;
+  EXT.backups.push(b);
   return true;
 }
 

@@ -127,6 +127,24 @@ async function loadMaintenance(){
     maintenanceMessage(safeMaintenanceError(error,"Could not load maintenance details. Check that the dashboard is running, then retry."),"err");
   }
 }
+/* Parts an extension adds to Backups (registerBackupSection). One that fails stays out
+   of the way: the local backups keep working. */
+function maintenanceBackupSections(){
+  return typeof EXT!=="undefined"&&Array.isArray(EXT.backups)?EXT.backups:[];
+}
+function maintenanceSectionHTML(section){
+  try{return `<div class="maintenance-ext" data-maint-ext="${maintenanceEsc(section.id)}">${section.html()}</div>`;}
+  catch(error){console.error("backup section "+section.id,error);return "";}
+}
+function loadMaintenanceSections(root){
+  const els=[...(root?.querySelectorAll?.("[data-maint-ext]")||[])];
+  for(const section of maintenanceBackupSections()){
+    const el=els.find(node=>node.dataset?.maintExt===section.id);
+    if(!el||typeof section.load!=="function") continue;
+    try{Promise.resolve(section.load(el)).catch(error=>console.error("backup section "+section.id,error));}
+    catch(error){console.error("backup section "+section.id,error);}
+  }
+}
 function renderMaintenance(root=document.getElementById("maintenanceSettings")){
   if(!root) return;
   maintenanceRoot=root;
@@ -139,18 +157,20 @@ function renderMaintenance(root=document.getElementById("maintenanceSettings")){
     <div class="stg-actions"><button class="btn primary" data-maint-action="create">Back up now</button><button class="btn" data-maint-action="refresh">Refresh</button></div>
     <div data-maint-backups><div class="stg-hint">Loading backups…</div></div>
     <div class="stg-msg" data-maint-msg aria-live="polite"></div>
+    ${maintenanceBackupSections().map(maintenanceSectionHTML).join("")}
   </section>`;
   if(!root.dataset.maintenanceBound){
     root.dataset.maintenanceBound="1";
     root.addEventListener("click",maintenanceClick);
   }
   loadMaintenance();
+  loadMaintenanceSections(root);
 }
 async function maintenanceClick(event){
   const button=event.target?.closest?.("button[data-maint-action]");
   if(!button||!maintenanceRoot?.contains(button)||maintenanceWorking) return;
   const action=button.dataset.maintAction;
-  if(action==="refresh"){loadMaintenance();return;}
+  if(action==="refresh"){loadMaintenance();loadMaintenanceSections(maintenanceRoot);return;}
   setMaintenanceBusy(true); maintenanceMessage(action==="create"?"Creating backup…":"Preparing restore preview…");
   try{
     if(action==="create"){

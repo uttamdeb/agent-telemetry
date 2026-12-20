@@ -67,5 +67,15 @@ local network. Both switches are off until the user turns them on, and each asks
   `_reach()` probes each with a 5s connect first (the pull itself allows 30s for a big
   export), so a dead address fails fast, and it names the cause: a name that didn't
   resolve, a refused port, or silence.
+- **A restored computer** (`import_restored_copy`) is a lost computer's history from a
+  backup of its export, the same document `/api/peer/export` serves (Pro's cloud backup
+  stores one, encrypted). It is a peer with `restored` (when) and no address: never
+  pulled, so it stays as backed up, and Your devices offers only Remove (the disconnect
+  action). It is refused for this computer's own id and for a connected device. A
+  migrated home folder can bring the old computer's logs along, so in `_peer_items()` a
+  restored copy's conversation yields to this machine's own (`_portable_id`: the tool and
+  the UUID in the log's file name, as Replay's fingerprints); a paired device's logs are
+  its own and are never compared. Store sessions (OpenCode, Hermes, OpenClaw) and Claude
+  subagent logs have no such id and are not compared.
 - The device name goes in `X-AgentTelemetry-Device` URL-quoted. A header is Latin-1, and
   "Uttam’s MacBook Air" is not; unquoted, every connection attempt failed.
