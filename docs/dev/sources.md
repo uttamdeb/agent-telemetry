@@ -118,6 +118,15 @@ format is identical across forks. Note newer builds nest sessions as
 - **Codex's built-in tools are `response_item`s of their own type** —
   `web_search_call`, `tool_search_call`, `image_generation_call` — not function calls and
   never an `event_msg`. Web searches were uncounted until they were read from there.
+  **From 2026-07 they are also, then only, completed items.** Builds up to July wrote each
+  web search twice (a `web_search_call` and a `WebSearch` item, 1:1 every month, ids not
+  always equal); later builds write only the item, first as `WebSearch`, then (from
+  2026-08) as an `Extension` item with `kind` `web.search` (one per search, page open or
+  find in page) or `image_gen.generation`. Reading only the response items lost every
+  search after mid-July (about 2,200 here). `_codex_builtin()` counts the larger of the two
+  logs per turn, so twinned builds still count once. Other `Extension` kinds
+  (`clock.sleep`) are also logged as function calls and are counted there.
+  `codex_tools_version` marks an entry parsed with this rule; older entries reparse once.
 - **Codex's session title lives outside the rollout.** `~/.codex/session_index.jsonl`
   maps thread id → `thread_name`, and that is the name Codex's own UI shows. It is
   append-only, so a renamed thread gets a NEW line and the LAST one wins — same

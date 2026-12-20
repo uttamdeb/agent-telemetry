@@ -721,6 +721,7 @@ def _blank_agg(source, path):
         _codex_timing_state(agg)  # empty logs need no repeated timing backfill
         agg["parent_metadata_version"] = 1
         agg["codex_tier_version"] = _CODEX_TIER_VERSION
+        agg["codex_tools_version"] = _CODEX_TOOLS_VERSION
     return agg
 
 
@@ -1760,6 +1761,35 @@ _CODEX_SKIP = ('"function_call_output"', '"custom_tool_call_output"', '"type": "
 # response_item types that are a built-in tool call -> the tool name to count it as
 _CODEX_BUILTIN_TOOLS = {"web_search_call": "web_search", "tool_search_call": "tool_search",
                         "image_generation_call": "image_generation"}
+# The same built-in tools as completed items. Up to 2026-07 Codex wrote each web search
+# twice, a web_search_call response_item AND a WebSearch item (1:1 every month, ids not
+# always equal); later builds write only the item, first as WebSearch, then (from 2026-08)
+# as an Extension item whose kind is "web.search" (one per search, page open or find in
+# page) or "image_gen.generation". Other Extension kinds (clock.sleep) are also logged as
+# function calls, which are counted already.
+_CODEX_BUILTIN_ITEMS = {"WebSearch": "web_search"}
+_CODEX_BUILTIN_EXTENSIONS = {"web.search": "web_search", "image_gen.generation": "image_generation"}
+# Bump to read every available Codex log again when built-in tool counting changes.
+_CODEX_TOOLS_VERSION = 1
+
+
+def _codex_builtin(agg, dt, name, side, turn, model, payload=None):
+    """Count one built-in tool call that Codex may have logged twice (see
+    _CODEX_BUILTIN_ITEMS): per turn, the larger of the two logs' counts is what ran."""
+    turns = agg["state"].setdefault("builtin_turns", {})
+    key = turn if isinstance(turn, str) else ""
+    seen = turns.pop(key, None) or {}
+    turns[key] = seen
+    while len(turns) > 8:
+        del turns[next(iter(turns))]
+    mine, other = f"{side}:{name}", ("item:" if side == "resp" else "resp:") + name
+    seen[mine] = seen.get(mine, 0) + 1
+    if seen[mine] <= seen.get(other, 0):
+        return
+    date = _buckets(dt)[0]
+    _tool(agg, date, name)
+    _rec(agg, date, _codex_row(agg, model, payload))["tools"] += 1
+    _turn_tool(agg, name)
 
 
 def _codex_effort_context(agg, payload, model, replayed=False):
@@ -2110,6 +2140,7 @@ def parse_codex(agg, lines):
     agg["account_metadata_version"] = A.METADATA_VERSION
     agg["parent_metadata_version"] = 1
     agg["codex_tier_version"] = _CODEX_TIER_VERSION
+    agg["codex_tools_version"] = _CODEX_TOOLS_VERSION
     _reasoning_effort_init(agg)
     cur_model = agg["state"].get("cur_model")
     project = agg["project"]
@@ -2234,6 +2265,7 @@ def parse_codex(agg, lines):
                 _codex_tier_settings(agg, pl)
             elif pt == "task_started":
                 _codex_tier_turn(agg, pl)
+                agg["state"]["builtin_turn"] = pl.get("turn_id")
             if pt == "patch_apply_end":
                 _codex_edit_event(agg, pl.get("changes"))
             if pt == "token_count":
@@ -2300,6 +2332,11 @@ def parse_codex(agg, lines):
                         _bump_time(agg, dt, 0, 1)
                 elif it == "FileChange":
                     _codex_edit_event(agg, item.get("changes"))
+                elif dt and (it in _CODEX_BUILTIN_ITEMS or (
+                        it == "Extension" and item.get("kind") in _CODEX_BUILTIN_EXTENSIONS)):
+                    name = _CODEX_BUILTIN_ITEMS.get(it) or _CODEX_BUILTIN_EXTENSIONS[item["kind"]]
+                    turn = pl.get("turn_id") or agg["state"].get("builtin_turn")
+                    _codex_builtin(agg, dt, name, "item", turn, cur_model, pl)
                 elif it == "SubAgentActivity" and item.get("kind") == "started":
                     # Counted on the PARENT's own file — a spawn marker, not a token
                     # or message event — so this session's own "delegated to a
@@ -2311,10 +2348,8 @@ def parse_codex(agg, lines):
                 # The model's own built-in tools are response items of their own
                 # type, not function calls — and never an event_msg, which is where
                 # this used to look: web search alone was 298 calls never counted.
-                date = _buckets(dt)[0]
-                _tool(agg, date, _CODEX_BUILTIN_TOOLS[pt])
-                _rec(agg, date, _codex_row(agg, cur_model))["tools"] += 1
-                _turn_tool(agg, _CODEX_BUILTIN_TOOLS[pt])
+                _codex_builtin(agg, dt, _CODEX_BUILTIN_TOOLS[pt], "resp",
+                               agg["state"].get("builtin_turn"), cur_model)
             elif pt in ("function_call", "custom_tool_call"):
                 date = _buckets(dt)[0]
                 nm = pl.get("name") or ("function" if pt == "function_call" else "custom_tool")
@@ -5625,6 +5660,7 @@ def _codex_stale(agg):
     holds the same conditions inline (alongside Claude's); keep the two in step."""
     return (agg.get("parent_metadata_version") != 1
             or agg.get("codex_tier_version") != _CODEX_TIER_VERSION
+            or agg.get("codex_tools_version") != _CODEX_TOOLS_VERSION
             or agg.get("reasoning_effort_version") != _REASONING_EFFORT_VERSION
             or agg.get("state", {}).get("compaction_timing", {}).get("version")
             != _CODEX_COMPACTION_TIMING_VERSION
@@ -5862,6 +5898,9 @@ def update_file(agg, source, path, editor_hint, proj_map):
     if source == "codex" and agg and agg.get("codex_tier_version") != _CODEX_TIER_VERSION:
         # Fast-tier turns move to their own "(fast)" rows: read the log again in full.
         # The caller keeps the old entry and signature if that fails.
+        agg = None
+    if source == "codex" and agg and agg.get("codex_tools_version") != _CODEX_TOOLS_VERSION:
+        # Web searches logged only as items (Codex builds from 2026-07) were uncounted.
         agg = None
     if (source in ("claude", "claude-desktop", "codex") and agg
             and agg.get("courtesy_version") != _COURTESY_VERSION):
