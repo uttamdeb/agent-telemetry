@@ -129,7 +129,7 @@ function multiPanel(panelId, items, set, isTools){
   const on = k => isTools ? set.has(k) : (set.size===0 || set.has(k));
   p.innerHTML = items.map(it=>`<div class="dd-item" data-k="${esc(it.key)}">
       <input type="checkbox" ${on(it.key)?"checked":""} tabindex="-1" aria-label="${esc(it.label)}">
-      ${it.source?toolIcon(it.source,true):it.color?`<span class="sw" style="background:${it.color}"></span>`:""}${it.model?modelIcon(it.model,true):it.provider?providerIcon(it.provider):""}
+      ${it.source?toolIcon(it.source,true):it.model?modelIcon(it.model,true,true):it.provider?providerIcon(it.provider,true,true):it.color?`<span class="sw" style="background:${it.color}"></span>`:""}
       <span class="t">${esc(it.label)}</span>
       <span class="v">${it.value||""}</span><span class="only" data-only="1">only</span>
     </div>`).join("") || `<div class="dd-item dim">nothing in this range</div>`;
@@ -717,7 +717,7 @@ function viewOverview(d){
   const mTot = models.reduce((a,e)=>a+e.v,0) || 1;
   document.getElementById("topModels").innerHTML = models.length
     ? `<thead><tr><th class="nosort">Model</th><th class="nosort">Tools</th><th class="r nosort">Est. $</th><th class="r nosort">Tokens</th><th class="r nosort">Share</th></tr></thead><tbody>` +
-      models.slice(0,7).map(e=>`<tr><td class="name"><span class="sw" style="background:${modelColor(e.model)};margin-right:8px"></span>${modelIcon(e.model,false,true)}${esc(e.model)}${modelPriceWarning(e.model,e.unpriced)}</td>
+      models.slice(0,7).map(e=>`<tr><td class="name">${modelIcon(e.model,false,true)}${esc(e.model)}${modelPriceWarning(e.model,e.unpriced)}</td>
         <td>${topSources(e.src,3).map(toolDot).join(" ")}</td>
         <td class="r">${modelCostCoverage(e.cost,e.unpriced)}</td><td class="r">${fmtTok(e.tok)}</td><td class="r dim">${fmtPct(e.v/mTot)}</td></tr>`).join("") + "</tbody>"
     : `<tbody><tr><td class="empty">Nothing in range.</td></tr></tbody>`;
@@ -979,7 +979,7 @@ function viewModels(d){
     const models=Object.entries(provModels[p]).sort((a,b)=>b[1]-a[1]);
     const tools=Object.entries(provTools[p]).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
     return `<div class="prov">
-      <div class="prov-h"><span class="sw" style="background:${provColor(p)}"></span>${providerIcon(p)}${esc(p)}<span class="pct">${fmtPct(prov[p]/grand)}</span></div>
+      <div class="prov-h">${providerIcon(p)}${esc(p)}<span class="pct">${fmtPct(prov[p]/grand)}</span></div>
       <div class="prov-v">${fmt(prov[p])}</div>
       <div class="bar-track"><div class="bar-fill" style="width:${(prov[p]/grand*100).toFixed(1)}%;background:${provColor(p)}"></div></div>
       <div class="prov-s">${models.length} model${models.length>1?"s":""} · top ${esc(models[0][0])}</div>
@@ -1013,7 +1013,7 @@ function viewModels(d){
     sortRows(rows, S.modelSort).map(r=>{
       const multi = r.toolList.length>1, expanded = multi && S.modelExpanded.has(r.model);
       const main = `<tr class="${multi?"clickable":""}" ${multi?`data-model="${esc(r.model)}"`:""}>
-        <td class="name">${multi?`<span class="caret">${expanded?"▾":"▸"}</span>`:'<span class="caret"></span>'}<span class="sw" style="background:${modelColor(r.model)};margin-right:8px"></span>${modelIcon(r.model,false,true)}${esc(r.model)}${modelPriceWarning(r.model,r.unpriced,r.cost)}</td>
+        <td class="name">${multi?`<span class="caret">${expanded?"▾":"▸"}</span>`:'<span class="caret"></span>'}${modelIcon(r.model,false,true)}${esc(r.model)}${modelPriceWarning(r.model,r.unpriced,r.cost)}</td>
         <td>${r.toolList.map(t=>srcBadge(t.source)).join(" ")}</td><td class="dim">${esc(r.prov)}</td>
         <td class="r">${modelUsageValue(r.tok,r.usageStatus)}</td><td class="r">${modelUsageValue(r.out,r.outputStatus)}</td>
         <td class="r">${modelUsageValue(r.cr,r.cacheReadStatus)}</td><td class="r"><b>${modelCostValue(r.cost,r.usageStatus,r.unpriced)}</b></td>
@@ -1055,7 +1055,7 @@ function viewModels(d){
   const srcs = ORDER.filter(s=>S.tools.has(s) && recs.some(r=>r.source===s));
   let h = `<thead><tr><th class="nosort">Provider</th>${srcs.map(s=>`<th class="r nosort">${toolLabel(s)}</th>`).join("")}<th class="r nosort">Total</th></tr></thead><tbody>`;
   for(const p of provs){
-    h += `<tr><td><span class="sw" style="background:${provColor(p)};margin-right:8px"></span>${providerIcon(p)}${esc(p)}</td>` +
+    h += `<tr><td>${providerIcon(p,true,true)}${esc(p)}</td>` +
       srcs.map(s=>`<td class="r">${(provTools[p]||{})[s]?fmt(provTools[p][s]):'<span class="dim">—</span>'}</td>`).join("") +
       `<td class="r"><b>${fmt(prov[p])}</b></td></tr>`;
   }
