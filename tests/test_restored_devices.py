@@ -58,7 +58,8 @@ class RestoredDeviceTests(unittest.TestCase):
         self.assertEqual((peer["name"], peer["os"], peer["restored"]), ("Old MacBook", "macOS 27.1", 1_800_000_000))
         self.assertNotIn("addr", peer)
         mirror = Path(D.PEER_DIR) / f"{OLD}.json"
-        self.assertEqual(stat.S_IMODE(mirror.stat().st_mode), 0o600)
+        if os.name != "nt":   # Windows has no POSIX permission bits
+            self.assertEqual(stat.S_IMODE(mirror.stat().st_mode), 0o600)
         self.assertNotIn("not a dict", json.loads(mirror.read_text())["files"])
         status = {p["id"]: p for p in D.devices_status()["peers"]}
         self.assertEqual(status[OLD]["restored"], 1_800_000_000)
