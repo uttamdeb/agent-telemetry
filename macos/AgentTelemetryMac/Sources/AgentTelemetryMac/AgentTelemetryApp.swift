@@ -53,10 +53,11 @@ struct AgentTelemetryApp: App {
                 from: backend.lastDashboardURL ?? backend.dashboardURL
             )
         }
-        backend.start(openDashboard: {
-            openWindow(id: "dashboard")
-            NSApp.activate(ignoringOtherApps: true)
-        })
+        // The window opens at once: while the service starts, it shows the starting page and its progress, and the
+        // dashboard follows by itself. Nobody has to wait on an empty screen or press anything.
+        openWindow(id: "dashboard")
+        NSApp.activate(ignoringOtherApps: true)
+        backend.start()
     }
 
     private func quit() {
