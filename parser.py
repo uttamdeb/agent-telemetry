@@ -1835,7 +1835,11 @@ def _codex_effort_usage(agg, dt, model, payload, row=None):
 # turn: the settings event can land while the old turn is still running, so the tier is
 # bound to each turn at task_started and a usage record looks up its own turn_id. A log
 # with no settings event stays on the standard row: nothing records the tier there.
-_CODEX_TIER_VERSION = 1
+# A thread's FIRST settings event says what its first turn already runs on, wherever it is
+# written (version 2): since Codex 0.164 that is just after task_started, with the turn's
+# context, so until a response is counted it is bound to that turn; and a fork writes its own
+# inside the copied history parse_codex skips, just before its first task_started.
+_CODEX_TIER_VERSION = 2
 
 # Raw model ids that _canonicalize learned to name later (Meta Muse, 2026-12-08: "muse-ember-1.1"
 # is "Muse Ember 1.1") stay raw in entries parsed before, so one model showed under two names.
@@ -1846,20 +1850,43 @@ _NAMED_SOURCES = ("copilot", "opencode", "cursor", "hermes", "openclaw", "antigr
 
 def _codex_tier_settings(agg, payload):
     settings = payload.get("thread_settings")
-    if not isinstance(settings, dict) or "service_tier" not in settings:
+    if not isinstance(settings, dict):
         return
     thread, own = payload.get("thread_id"), agg.get("_session_id")
     if isinstance(thread, str) and isinstance(own, str) and thread.lower() != own.lower():
         return
+    st = agg["state"]
+    first_turn = st.pop("codex_tier_open", None)
+    if "service_tier" not in settings:
+        return
     tier = settings.get("service_tier")
-    agg["state"]["codex_tier"] = tier if isinstance(tier, str) else None
+    st["codex_tier"] = tier if isinstance(tier, str) else None
+    if first_turn is not None:
+        _codex_tier_bind(st, first_turn)
+
+
+def _codex_tier_forked(agg, payload):
+    """A settings event inside a fork's copied history: only one naming the fork itself
+    is about it. Its first task_started is skipped with that history, so bind it here."""
+    thread, own = payload.get("thread_id"), agg.get("_session_id")
+    if isinstance(thread, str) and isinstance(own, str) and thread.lower() == own.lower():
+        _codex_tier_settings(agg, payload)
+        _codex_tier_bind(agg["state"], "")
 
 
 def _codex_tier_turn(agg, payload):
     st = agg["state"]
+    turn = _effort_identity(payload.get("turn_id")) or ""
+    if "codex_tier" in st:
+        st.pop("codex_tier_open", None)
+    else:                         # no settings event yet: the first one may still be this turn's
+        st["codex_tier_open"] = turn
+    _codex_tier_bind(st, turn)
+
+
+def _codex_tier_bind(st, turn):
     fast = st.get("codex_tier") in CODEX_FAST_TIERS
     st["codex_turn_fast"] = fast
-    turn = _effort_identity(payload.get("turn_id"))
     if turn:
         turns = st.setdefault("codex_fast_turns", {})
         turns.pop(turn, None)
@@ -1902,6 +1929,7 @@ def _codex_usage(agg, dt, u, model, effort_payload=None):
         return
     written = min(written, max(0, inp - cached))
     fresh = max(0, inp - cached - written)
+    agg["state"].pop("codex_tier_open", None)  # a later settings event is a change, for the next turn
     row = _codex_row(agg, model, effort_payload)
     r = _rec(agg, _buckets(dt)[0], row)
     # store non-cached input in "in", cached in "cr", cache writes in "cc"/"cc5"
@@ -2192,6 +2220,8 @@ def parse_codex(agg, lines):
                 if not skip:
                     st["replay_last"] = o["timestamp"]
                 if t != "turn_context":
+                    if pt == "thread_settings_applied":
+                        _codex_tier_forked(agg, pl)
                     continue
                 context_replayed = True
             else:
