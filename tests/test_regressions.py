@@ -166,6 +166,28 @@ class RegressionTests(unittest.TestCase):
         self.assertAlmostEqual(D._cost("claude", *reads, date="2026-10-06"), 0.20)
         self.assertAlmostEqual(D._cost("claude", *reads, date="2026-10-07"), 0.10)
 
+    def test_opus_and_sonnet_5_6_are_priced_from_every_tool(self):
+        # platform.claude.com pricing + release notes, verified 2026-12-22 (launched 2026-12-21):
+        # 5.5's rates — Opus $4/$20, Sonnet $2/$10, writes 1.25x/2x, reads 0.05x. Opus 5.6 fast $8/$40.
+        rates = {"Claude Opus 5.6": (4, 20, 5, 8, 0.20), "Claude Sonnet 5.6": (2, 10, 2.5, 4, 0.10)}
+        spellings = {
+            "Claude Opus 5.6": [P.normalize_claude("claude-opus-5-6"), P._canonicalize("anthropic/claude-opus-5-6"),
+                                P.normalize_copilot("claude-opus-5-6", "Claude Opus 5.6 • 3x"),
+                                P._canonicalize("global.anthropic.claude-opus-5-6")],
+            "Claude Sonnet 5.6": [P.normalize_claude("claude-sonnet-5-6"), P._canonicalize("claude-sonnet-5-6"),
+                                  P.normalize_copilot("anthropic/claude-sonnet-5-6", None),
+                                  P._canonicalize("Claude Sonnet 5.6")],
+        }
+        for name, rate in rates.items():
+            with self.subTest(name=name):
+                self.assertEqual(set(spellings[name]), {name})
+                self.assertEqual(P.price_of(name, "2026-12-21"), rate)
+                self.assertEqual(P.vendor_of(name), "Anthropic")
+        self.assertAlmostEqual(D._cost("claude", "Claude Opus 5.6", 1_000_000, 1_000_000, 1_000_000, 0, 0), 24.2)
+        self.assertAlmostEqual(D._cost("claude", "Claude Sonnet 5.6", 1_000_000, 1_000_000, 1_000_000, 0, 0), 12.1)
+        self.assertEqual(P.price_of("Claude Opus 5.6" + P.FAST_SUFFIX), (8, 40, 10, 16, 0.40))
+        self.assertEqual(P.price_of("Claude Opus 5.6" + P.US_SUFFIX), (4.4, 22, 5.5, 8.8, 0.22))
+
     def test_argon_names_prices_and_modality_exclusions(self):
         aliases = ["Gemini 4 Argon", "Google: Gemini 4 Argon", "gemini-4-argon",
                    "gemini-4-argon-preview", "gemini_4_argon", "google/gemini-4-argon",
