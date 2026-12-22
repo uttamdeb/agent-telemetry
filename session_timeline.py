@@ -478,6 +478,9 @@ def _add(events, event, limit, date_from=None, date_to=None):
         events.append(event)
 
 
+FAST_TURN = " · fast mode"
+
+
 def _claude_model(message):
     model = normalize_claude(message.get("model"))
     usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
@@ -617,8 +620,19 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
     recent_counts = []
     use_usage_records = False
     identity_mismatch = False
-    # Fast service tier, bound to each turn at task_started as parse_codex does.
-    tier, turn_fast, fast_turns = None, None, {}
+    # Fast service tier, bound to each turn at task_started as parse_codex does. A thread's
+    # first settings event is also its first turn's: `first_turn` holds that turn (its id and
+    # event) from task_started until a response is counted.
+    tier, tier_seen, turn_fast, fast_turns, first_turn = None, False, None, {}, None
+
+    def bind(turn):
+        nonlocal turn_fast
+        turn_fast = tier in CODEX_FAST_TIERS
+        if isinstance(turn, str):
+            fast_turns.pop(turn, None)
+            fast_turns[turn] = turn_fast
+            while len(fast_turns) > 32:
+                del fast_turns[next(iter(fast_turns))]
 
     def row(payload=None):
         if current_model in (None, "codex-auto-review"):
@@ -667,6 +681,14 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
                 if not skip:
                     replay_last = timestamp
                 if typ != "turn_context":
+                    settings = payload.get("thread_settings")
+                    if (payload_type == "thread_settings_applied" and isinstance(settings, dict)
+                            and "service_tier" in settings
+                            and str(payload.get("thread_id")).lower() == str(session_id).lower()):
+                        # the fork's own, inside the history it copied (parser._codex_tier_forked)
+                        tier = settings["service_tier"] if isinstance(settings["service_tier"], str) else None
+                        tier_seen = True
+                        bind(None)
                     continue
             else:
                 if not skip:
@@ -679,16 +701,19 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
         if typ == "event_msg" and payload_type == "thread_settings_applied":
             settings = payload.get("thread_settings")
             thread = payload.get("thread_id")
-            if (isinstance(settings, dict) and "service_tier" in settings
+            if (isinstance(settings, dict)
                     and not (isinstance(thread, str) and thread.lower() != str(session_id).lower())):
-                tier = settings.get("service_tier") if isinstance(settings.get("service_tier"), str) else None
+                opened, first_turn = first_turn, None
+                if "service_tier" in settings:
+                    tier = settings.get("service_tier") if isinstance(settings.get("service_tier"), str) else None
+                    tier_seen = True
+                    if opened:
+                        bind(opened["turn"])
+                        if turn_fast and opened["event"]:
+                            opened["event"]["label"] += FAST_TURN
         elif typ == "event_msg" and payload_type == "task_started":
-            turn_fast = tier in CODEX_FAST_TIERS
-            if isinstance(payload.get("turn_id"), str):
-                fast_turns.pop(payload["turn_id"], None)
-                fast_turns[payload["turn_id"]] = turn_fast
-                while len(fast_turns) > 32:
-                    del fast_turns[next(iter(fast_turns))]
+            bind(payload.get("turn_id"))
+            first_turn = None if tier_seen else {"turn": payload.get("turn_id"), "event": None}
         if not timestamp:
             continue
         if typ == "turn_context":
@@ -704,8 +729,11 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
         elif typ == "event_msg" and payload_type in ("task_started", "task_complete", "turn_aborted"):
             label = {"task_started": "Turn started", "task_complete": "Turn completed", "turn_aborted": "Turn interrupted"}[payload_type]
             if payload_type == "task_started" and turn_fast:
-                label += " · fast mode"
-            _add(events, _event(timestamp, "session", label=label), event_limit, date_from, date_to)
+                label += FAST_TURN
+            event = _event(timestamp, "session", label=label)
+            if payload_type == "task_started" and first_turn:
+                first_turn["event"] = event
+            _add(events, event, event_limit, date_from, date_to)
         elif typ == "event_msg" and payload_type == "user_message":
             if current_model != "codex-auto-review":
                 _add(events, _event(timestamp, "user_turn"), event_limit, date_from, date_to)
@@ -728,6 +756,7 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
             # Codex writes one usage record per model response before its
             # token_count twin. Zero-usage compaction records are not requests.
             if (_number(raw_usage.get("input_tokens")) or _number(raw_usage.get("output_tokens"))):
+                first_turn = None
                 _add(events, _event(timestamp, "request", model=row(payload), **usage),
                      event_limit, date_from, date_to)
         elif typ == "event_msg" and payload_type == "token_count" and not use_usage_records:
@@ -741,6 +770,7 @@ def _codex_events(lines, session_id, event_limit, date_from, date_to, view="all"
             if (last_input or last_output) and not (total and signature in recent_counts):
                 recent_counts.append(signature)
                 del recent_counts[:-32]
+                first_turn = None
                 _add(events, _event(timestamp, "request", model=row(), **_codex_usage(last)),
                      event_limit, date_from, date_to)
         elif typ == "response_item":

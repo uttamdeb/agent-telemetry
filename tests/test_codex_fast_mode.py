@@ -58,6 +58,16 @@ def rollout():
     ]
 
 
+def opening(tier):
+    """A thread's first lines as Codex 0.164 and later write them (`tier` None: no settings event)."""
+    return [
+        line("session_meta", {"id": SESSION, "cwd": "/work/infra"}, "2026-12-09T11:31:32.967Z"),
+        started("turn-1", "2026-12-09T11:31:32.967Z"),
+        line("turn_context", {"turn_id": "turn-1", "model": "gpt-6.1-terra", "effort": "xhigh"},
+             "2026-12-09T11:31:34.898Z"),
+    ] + ([] if tier is None else [settings(tier, "2026-12-09T11:31:34.898Z")])
+
+
 class CodexFastModeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -72,6 +82,11 @@ class CodexFastModeTests(unittest.TestCase):
 
     def rows(self, agg):
         return {k.split("\t", 1)[1]: v for k, v in agg["records"].items() if k.startswith("2026-12-09")}
+
+    def timeline(self):
+        events = timeline.timeline("codex", self.path, SESSION)["events"]
+        return ([e.get("model") for e in events if e.get("kind") == "request"],
+                [e["label"] for e in events if e.get("kind") == "session" and e["label"].startswith("Turn started")])
 
     def test_fast_turn_gets_its_own_row_and_the_interrupted_turn_does_not(self):
         rows = self.rows(self.parse(rollout()))
@@ -122,6 +137,96 @@ class CodexFastModeTests(unittest.TestCase):
         rows = self.rows(self.parse(lines))
         self.assertNotIn("GPT-6.1 Terra (fast)", rows)
         self.assertEqual(rows["GPT-6.1 Terra"]["req"], 2)
+
+    def test_a_threads_first_settings_event_names_the_speed_of_the_turn_it_opens(self):
+        # 2026-12-22: a subagent started on Fast. Its only settings event came with its first
+        # turn's context, 2 s after task_started and before any response.
+        lines = opening("priority") + [
+            usage("turn-1", "2026-12-09T11:31:39Z"),
+            settings("default", "2026-12-09T11:32:00Z"),    # Fast turned off: from the next turn
+            usage("turn-1", "2026-12-09T11:32:10Z"),
+            started("turn-2", "2026-12-09T11:33:00Z"),
+            usage("turn-2", "2026-12-09T11:33:10Z")]
+        rows = self.rows(self.parse(lines))
+        self.assertEqual((rows["GPT-6.1 Terra (fast)"]["req"], rows["GPT-6.1 Terra"]["req"]), (2, 1))
+        self.assertEqual(self.timeline(), (
+            ["GPT-6.1 Terra (fast)", "GPT-6.1 Terra (fast)", "GPT-6.1 Terra"],
+            ["Turn started · fast mode", "Turn started"]))
+
+    def test_the_first_settings_event_counts_the_same_however_the_log_is_read(self):
+        # The dashboard reads a running session as it grows: the turn may have started in one
+        # refresh and its settings event come in the next.
+        lines = opening("priority") + [usage("turn-1", "2026-12-09T11:31:39Z")]
+        for cut in range(1, len(lines)):
+            agg = self.parse(lines[:cut])
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write("".join(lines[cut:]))
+            rows = self.rows(P.update_file(json.loads(json.dumps(agg)), "codex", str(self.path), None, {}))
+            self.assertEqual(rows["GPT-6.1 Terra (fast)"]["req"], 1, cut)
+            self.assertNotIn("GPT-6.1 Terra", rows, cut)
+
+    def test_a_first_settings_event_after_a_response_is_a_change_for_the_next_turn(self):
+        # Codex before 0.164 wrote none until something changed: /fast pressed in the first turn.
+        lines = opening(None) + [
+            usage("turn-1", "2026-12-09T11:31:39Z"),
+            settings("priority", "2026-12-09T11:32:00Z"),
+            usage("turn-1", "2026-12-09T11:32:10Z"),
+            started("turn-2", "2026-12-09T11:33:00Z"),
+            usage("turn-2", "2026-12-09T11:33:10Z")]
+        rows = self.rows(self.parse(lines))
+        self.assertEqual((rows["GPT-6.1 Terra"]["req"], rows["GPT-6.1 Terra (fast)"]["req"]), (2, 1))
+        self.assertEqual(self.timeline(), (
+            ["GPT-6.1 Terra", "GPT-6.1 Terra", "GPT-6.1 Terra (fast)"],
+            ["Turn started", "Turn started · fast mode"]))
+
+    def test_a_threads_first_turn_on_standard_stays_standard(self):
+        for tier in ("default", None):
+            lines = opening(tier) + [usage("turn-1", "2026-12-09T11:31:39Z")]
+            self.assertEqual(set(self.rows(self.parse(lines))), {"GPT-6.1 Terra"})
+            self.assertEqual(self.timeline(), (["GPT-6.1 Terra"], ["Turn started"]))
+
+    def test_a_forks_own_settings_event_is_read_from_the_history_it_copies(self):
+        parent = "019f458b-0000-7ce2-a086-d5929bd53200"
+
+        def fork(own, copied):
+            at = "2026-12-09T09:00:00.%03dZ"
+            return [
+                line("session_meta", {"id": SESSION, "forked_from_id": parent}, at % 0),
+                settings(copied, at % 10, thread=parent),
+                started("old", at % 20),
+                line("turn_context", {"turn_id": "old", "model": "gpt-6.1-terra"}, at % 30),
+                usage("old", at % 40),
+                settings(own, at % 50),
+                started("new", at % 60),
+                line("turn_context", {"turn_id": "new", "model": "gpt-6.1-terra"}, "2026-12-09T09:00:03Z"),
+                usage("new", "2026-12-09T09:00:06Z"),
+                settings("default", "2026-12-09T09:00:07Z"),
+                usage("new", "2026-12-09T09:00:08Z"),
+                started("next", "2026-12-09T09:01:00Z"),
+                usage("next", "2026-12-09T09:01:05Z")]
+        rows = self.rows(self.parse(fork("priority", "default")))
+        self.assertEqual((rows["GPT-6.1 Terra (fast)"]["req"], rows["GPT-6.1 Terra"]["req"]), (2, 1))
+        self.assertEqual(self.timeline()[0], ["GPT-6.1 Terra (fast)", "GPT-6.1 Terra (fast)", "GPT-6.1 Terra"])
+        # its parent's speed is not its own
+        self.assertEqual(set(self.rows(self.parse(fork("default", "priority")))), {"GPT-6.1 Terra"})
+        self.assertEqual(self.timeline()[0], ["GPT-6.1 Terra"] * 3)
+
+    def test_an_entry_read_under_the_first_rule_moves_to_the_fast_row_once(self):
+        lines = opening("priority") + [usage("turn-1", "2026-12-09T11:31:39Z")]
+        agg = self.parse(lines)
+        want = self.rows(agg)["GPT-6.1 Terra (fast)"]
+        old = json.loads(json.dumps(agg))
+        old["codex_tier_version"] = 1
+        old["records"] = {k.replace(" (fast)", ""): v for k, v in old["records"].items()}
+        old["_parsed_under"] = 66
+        with self.path.open("a", encoding="utf-8") as f:       # and it has grown since
+            f.write(usage("turn-1", "2026-12-09T11:31:50Z"))
+        again = P.reconcile(old, P.update_file(old, "codex", str(self.path), None, {}), 66)
+        rows = self.rows(again)
+        self.assertNotIn("GPT-6.1 Terra", rows)
+        self.assertEqual((rows["GPT-6.1 Terra (fast)"]["req"], rows["GPT-6.1 Terra (fast)"]["in"]), (2, want["in"] * 2))
+        self.assertNotIn("_retained", again)
+        self.assertEqual(again["totals"]["req"], 2)
 
     def test_entries_parsed_before_the_tier_marker_reparse_in_full(self):
         agg = self.parse(rollout())

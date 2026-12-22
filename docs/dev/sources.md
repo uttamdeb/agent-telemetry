@@ -112,9 +112,24 @@ format is identical across forks. Note newer builds nest sessions as
   `parse_codex` binds the tier to each turn at `task_started` and a `token_usage_record`
   looks up its own `turn_id`. Fast turns' usage, replies and tool calls go to
   "<model> (fast)" rows, and the timeline marks "Turn started · fast mode". A log with no
-  settings event (older CLI builds) stays on the standard row. Only 15 of 408 rollouts here
-  carry the event. "ultrafast" and "flex" are not modeled yet and stay standard.
-  `codex_tier_version` marks an entry parsed with this rule; older entries reparse once.
+  settings event (older CLI builds) stays on the standard row. "ultrafast" and "flex" are not
+  modeled yet and stay standard.
+  - **A thread's first settings event describes the turn already running.** Codex 0.164 and
+    later write it with the first turn's context, just after `task_started` (Codex's
+    `session/mod.rs` appends both together; the few subagents here that wrote it earlier had it
+    before `task_started`). Older builds wrote none until something changed, always after a
+    response here. So until a response is counted, it is bound to the turn that is
+    running. Found 2026-12-22, when a subagent on Fast showed as standard: 56 requests
+    at half their cost.
+  - **A fork writes its own settings event inside the history it copies**, before its first
+    `task_started`; the replay guard skips both. An event there that names the fork's own
+    thread id is read all the same.
+  - A message sent into a running turn does not change that turn's speed (`apply_steered`:
+    "the active turn keeps its existing context"). Codex can also switch a running turn itself
+    (`turn/settings/update`), but logs nothing, so that part of a turn cannot be told apart.
+  - `codex_tier_version` marks an entry parsed with this rule (2 since the first-turn rule);
+    older entries reparse once. Usage only moves between a model's two rows, so
+    `CACHE_VERSION` stays as it is and devices on different versions keep sharing.
 - **Codex's built-in tools are `response_item`s of their own type** —
   `web_search_call`, `tool_search_call`, `image_generation_call` — not function calls and
   never an `event_msg`. Web searches were uncounted until they were read from there.
