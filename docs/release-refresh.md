@@ -111,3 +111,6 @@ The next extension, stable or pre-release, must be 2.4.2 or later.
 
 The 2.4.2 betas (`v2.4.2-beta.<n>`) use extension **2.4.2** as a pre-release.
 The next extension, stable or pre-release, must be 2.4.3 or later.
+
+The 2.4.3 betas (`v2.4.3-beta.<n>`) use extension **2.4.3** as a pre-release.
+The next extension, stable or pre-release, must be 2.4.4 or later.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.3 (pre-release)
+
+- The bundled AgentTelemetry 2.4.3 backend: Claude Opus 5.6 and Claude Sonnet 5.6 are priced at Anthropic's published rates.
+
 ## 2.4.2 (pre-release)
 
 - The bundled AgentTelemetry 2.4.2 backend: Codex web searches logged only as completed items are counted again, Gemini Helium is priced, and model names no longer have a colour square beside their maker's mark.
