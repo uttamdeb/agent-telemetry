@@ -53,6 +53,11 @@ Model price notes, dated changes still to make, and the steps for a new or chang
 - **GPT-6.2 Astra ($8 / $40) and Sol ($2 / $10)** launched 2026-11-17 and are priced from
   OpenAI's pricing page at the short-context rate, like 6.1; the >272K and Ultrafast
   rows are not modeled (Ultrafast is 3x Standard through 2027-02-28, then 6x).
+- **Claude Opus 5.6 and Sonnet 5.6 (launched 2026-12-21) keep 5.5's rates**: Opus $4 / $20,
+  Sonnet $2 / $10, cache writes 1.25x / 2x, cache reads 0.05x ($0.20 and $0.10), verified on
+  platform.claude.com's pricing page and release notes on 2026-12-22. 1M context at the flat
+  rate. Opus 5.6's fast mode ($8 / $40) is on Google Cloud only at launch, not on the Claude
+  API; its `FAST_PRICING` row is Anthropic's published rate (Google-managed Vertex sets its own).
 - **GPT-6.3 Astra ($8 / $40, cached $0.40, 30-minute write $10)** is priced from the
   `gpt-6.3-astra` model page and OpenAI's pricing page, verified 2026-12-12 at the
   short-context rate, the same as 6.2 Astra; its Fast row is 2x ($16 / $80). The >272K rows

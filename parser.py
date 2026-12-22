@@ -200,8 +200,8 @@ EDITOR_LABEL = {
 #   (input, output, cache_write_5m, cache_write_1h, cache_read)
 # Anthropic prices verified against the current model table (Opus 4.x = $5/$25,
 # NOT the old $15/$75 — Opus pricing dropped with 4.5). Cache write = 1.25x input
-# (5-min TTL) / 2x input (1-hour TTL); cache read = 0.1x input, EXCEPT Opus 5.5 and
-# Sonnet 5.5 (0.05x) and Fable/Mythos 5.1 and 5.2 (0.025x) — so the cache_read slot is
+# (5-min TTL) / 2x input (1-hour TTL); cache read = 0.1x input, EXCEPT Opus and Sonnet 5.5
+# and 5.6 (0.05x) and Fable/Mythos 5.1 and 5.2 (0.025x) — so the cache_read slot is
 # written out per row, never derived from input. Most OpenAI rows have no cache-write tier
 # (cw5/cw1 = 0, billed at the input rate); cached input goes in the cache_read slot.
 # Codex/Copilot/Cursor are subscription-billed, so their $ is an API-equivalent
@@ -218,6 +218,10 @@ PRICING = {
     "Claude Mythos 5.1": (10, 50, 12.5, 20, 0.25),
     "Claude Fable 5": (10, 50, 12.5, 20, 1.0),
     "Claude Mythos 5": (10, 50, 12.5, 20, 1.0),
+    # Opus 5.6 and Sonnet 5.6 (launched 2026-12-21) keep 5.5's rates, verified against
+    # platform.claude.com pricing on 2026-12-22: $4/$20 and $2/$10, cache read 0.05x.
+    "Claude Opus 5.6": (4, 20, 5, 8, 0.20),
+    "Claude Sonnet 5.6": (2, 10, 2.5, 4, 0.10),
     # Sonnet 5.5 lists the same $2/$10 as Sonnet 5. Its cache read was cut from 0.1x to
     # 0.05x ($0.10) on 2026-10-07 (Anthropic's release notes); the old rate is in PRICE_HISTORY.
     "Claude Sonnet 5.5": (2, 10, 2.5, 4, 0.10),
@@ -420,7 +424,8 @@ PRICE_HISTORY = {
 FAST_SUFFIX = " (fast)"
 US_SUFFIX = " (US)"
 # Fast mode's own rate card, today's rates only (not dated like PRICE_HISTORY).
-# Claude: platform.claude.com pricing, 2026-09; Fable/Mythos 5.2 added 2026-11-10. The
+# Claude: platform.claude.com pricing, 2026-09; Fable/Mythos 5.2 added 2026-11-10; Opus 5.6
+# added 2026-12-22 (fast on Google Cloud only at launch, not the Claude API). The
 # cache multipliers apply on top of the fast input rate, same as standard speed.
 # OpenAI: the Fast table on developers.openai.com/api/docs/pricing, verified 2026-12-09,
 # short context (<=272K), in the PRICING tuple convention (30-minute write in cw5). Most
@@ -429,6 +434,7 @@ US_SUFFIX = " (US)"
 FAST_PRICING = {
     "Claude Fable 5.2": (16, 80, 20, 32, 0.40),
     "Claude Mythos 5.2": (16, 80, 20, 32, 0.40),
+    "Claude Opus 5.6": (8, 40, 10, 16, 0.40),
     "Claude Opus 5.5": (8, 40, 10, 16, 0.40),
     "Claude Opus 5": (10, 50, 12.5, 20, 1.0),
     "Claude Opus 4.8": (10, 50, 12.5, 20, 1.0),
