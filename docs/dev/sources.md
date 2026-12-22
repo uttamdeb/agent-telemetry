@@ -118,8 +118,9 @@ format is identical across forks. Note newer builds nest sessions as
     later write it with the first turn's context, just after `task_started` (Codex's
     `session/mod.rs` appends both together; the few subagents here that wrote it earlier had it
     before `task_started`). Older builds wrote none until something changed, always after a
-    response here. So until a response is counted, it is bound to the turn that is running. Found 2026-12-22, when a subagent on Fast showed as standard: 56
-    requests at half their cost.
+    response here. So until a response is counted, it is bound to the turn that is
+    running. Found 2026-12-22, when a subagent on Fast showed as standard: 56 requests
+    at half their cost.
   - **A fork writes its own settings event inside the history it copies**, before its first
     `task_started`; the replay guard skips both. An event there that names the fork's own
     thread id is read all the same.
