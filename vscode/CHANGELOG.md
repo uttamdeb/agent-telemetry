@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.5 (pre-release)
+
+- The bundled AgentTelemetry 2.4.5 backend. Nothing else changes from 2.4.4.
+
 ## 2.4.4 (pre-release)
 
 - The bundled AgentTelemetry 2.4.4 backend: a Codex thread, subagent or fork that starts on Fast is priced at the Fast rate from its first turn. Codex logs still on this computer are read once more to correct past costs.
