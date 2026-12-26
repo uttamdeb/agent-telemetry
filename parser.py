@@ -86,9 +86,11 @@ def _app_support_roots(name):
     return out
 
 
+# Signed in to Claude the app keeps its data in "Claude"; set up with the user's own API key
+# or provider it keeps a separate "Claude-3p" beside it. One machine can hold both.
 CLAUDE_DESKTOP_GLOBS = [
     os.path.join(r, "local-agent-mode-sessions", "**", ".claude", "projects", "**", "*.jsonl")
-    for r in _app_support_roots("Claude")
+    for name in ("Claude", "Claude-3p") for r in _app_support_roots(name)
 ]
 # Gemini CLI persists ONLY user prompts locally (no model / no tokens / no responses),
 # so this source contributes activity (prompts/sessions/days/projects) but no token data.
@@ -6068,6 +6070,8 @@ IDE_FROM_ENTRY = {
     # the user's chair both are "I was in the Claude Desktop app," so they collapse
     # to the same IDE label rather than showing as two confusingly-similar rows.
     "claude-desktop": "Claude Desktop",
+    # The same app running on the user's own API key or provider ("third party").
+    "claude-desktop-3p": "Claude Desktop",
 }
 
 # Sources that only ever run in one place — no per-record signal needed.
@@ -6079,6 +6083,12 @@ IDE_FIXED = {
     "gemini": "CLI",
     "openclaw": "OpenClaw",
 }
+
+
+def ide_label(name):
+    """The shared label for a surface. A label already in use comes back unchanged, so this
+    also corrects one stored (or sent by another device) before its entrypoint was known."""
+    return IDE_FROM_ENTRY.get(name.strip().lower(), name) if isinstance(name, str) else name
 
 
 def _ide_of(source, agg, editor_hint=None):
@@ -6093,7 +6103,7 @@ def _ide_of(source, agg, editor_hint=None):
         # the editor whose storage this file came out of
         return agg.get("editor") or editor_hint or "VS Code"
     entry = (agg.get("entry") or "").strip()
-    ide = IDE_FROM_ENTRY.get(entry.lower(), entry) if entry else "CLI"
+    ide = ide_label(entry) if entry else "CLI"
     # Recover the VS Code variant for Codex, which only ever logs "vscode".
     if source == "codex" and ide == "VS Code":
         owner = _vscode_thread_owners().get(agg.get("_session_id") or "")

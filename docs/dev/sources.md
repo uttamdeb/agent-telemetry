@@ -19,6 +19,16 @@ logs — a different file format) both mean "the Claude Desktop app" to the user
 the first fell through `IDE_FROM_ENTRY` unmapped and showed as a separate, oddly-cased
 row. Mapped alongside `local-agent`, the older entrypoint for the same app.
 
+**Claude Desktop has two modes, with separate data folders.** Signed in to Claude it uses
+`Claude/` and stamps `claude-desktop`; set up with the user's own API key or provider it
+uses `Claude-3p/` and stamps `claude-desktop-3p` (read from the app's own code, 19.39161.4,
+2026-12-26). Both mean Claude Desktop, and `CLAUDE_DESKTOP_GLOBS` covers both folders. Code
+tab transcripts go to `~/.claude/projects` in either mode, so only agent mode needs them.
+
+**A label is also stored on each session row when its log is read**, while `records` work it
+out on every payload. `ide_label()` runs over the stored and peer-sent ones too, so a new
+entry in `IDE_FROM_ENTRY` reaches finished sessions without a reparse, and the two agree.
+
 **Codex's VS Code variant is recovered from the editor, not the log.** Codex only ever
 writes `vscode`, so Insiders work is indistinguishable from stable in the rollout itself.
 But each editor's `globalStorage/state.vscdb` carries the Codex extension's per-thread UI

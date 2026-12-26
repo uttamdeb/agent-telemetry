@@ -1673,7 +1673,7 @@ def _build_payload_locked():
         # one place), so it is resolved here rather than per record.
         # the exporting device resolved its own IDE (Codex's editor lookup reads that
         # machine's editor storage, not this one's)
-        ide = agg.get("ide") if remote and agg.get("ide") else P._ide_of(source, agg)
+        ide = P.ide_label(agg["ide"]) if remote and agg.get("ide") else P._ide_of(source, agg)
         for row_project, bucket in _record_buckets(agg):
             pr = projects.setdefault((row_project, source),
                                     {"tokens": 0, "msgs": 0, "sessions": 0, "cost": 0.0})
@@ -1815,6 +1815,9 @@ def _build_payload_locked():
         for session in agg.get("sessions", []):
             s2 = dict(session)
             s2["source"] = source
+            if s2.get("ide"):
+                # stored when the log was last read, maybe before its entrypoint had a label
+                s2["ide"] = P.ide_label(s2["ide"])
             if source == "antigravity":
                 # Workspace identity remains local for editor-scope matching only.
                 s2.pop("cwd", None)
