@@ -340,7 +340,7 @@ shared usage shape the dashboard shows. It runs on your machine, and its code li
 
 | Tool | Where it reads | Tokens |
 |---|---|---|
-| **Claude Code** | `~/.claude/projects/**/*.jsonl` | exact (in/out/cache read+write, 5m/1h tiers) |
+| **Claude Code** | `~/.claude/projects/**/*.jsonl` | exact (in/out/cache read+write, 5m/1h tiers), plus an estimate for requests it bills but doesn't log ([below](#cost-notes-read-this)) |
 | **Claude Desktop** (agent mode) | `Claude/local-agent-mode-sessions/**` and `Claude-3p/local-agent-mode-sessions/**` (the app on your own API key or provider) under App Support / `%APPDATA%` / `~/.config` | exact |
 | **Codex** | `~/.codex/sessions/**`, `~/.codex/archived_sessions/**` (plain `*.jsonl` and the zstd-compressed `*.jsonl.zst` Codex swaps in for idle threads) | exact (in/cached/out/reasoning); subagents are identified and labelled. Compressed rollouts are read with Python 3.14+ or the `zstd` command; without either they are counted as unread (never dropped) and the sidebar says how many |
 | **GitHub Copilot** | VS Code-family `chatSessions/*.{json,jsonl}`; SDK/CLI `~/.copilot/session-state/*/events.jsonl`, enriched from VS Code `agentSessionData/*/session.db` | recorded request/turn tokens where available; SDK shutdown totals where safely dated. SDK gaps show a warning tooltip and unavailable/partial usage; older non-SDK chats retain text estimates. Premium multipliers are separate from estimated dollars. |
@@ -555,6 +555,11 @@ dollars**, so cost is always derived. Rates live in `parser.py → PRICING` as
   see `parser.py → PRICE_HISTORY`.
 - **These are API-equivalent values.** If you're on a subscription (Claude Max/Pro, Codex,
   Copilot), you don't pay per token — the $ is "what this would cost at API rates."
+- **Claude Code bills some requests it doesn't write to its log**, such as compaction
+  summaries and session titles. AgentTelemetry estimates them from the running totals Claude
+  Code saves when a run ends, and only ever rounds down. They appear once that run has ended,
+  the day can be approximate, and hourly charts leave them out. A session's details show the
+  estimated part, and the **Exact tokens only** filter removes it.
 - **Cursor** exposes explicit input/output token receipts for some messages; missing and
   placeholder values are unavailable, and usage coverage can be partial. Cache and reasoning
   values remain unavailable unless recorded. Overview shows observed Cursor prompts, replies,

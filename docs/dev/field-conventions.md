@@ -27,7 +27,47 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
   only make a compaction-only day visible when no model/provider filter is selected.
   The drawer states the events' date-only scope when billed model filters are active.
   Completion can extend session start/end but never advances billed active time or
-  creates a record/hourly usage row. Keep cumulative cost-state reconciliation separate.
+  creates a record/hourly usage row. What the compaction's own request cost is a separate
+  estimate: "Requests Claude Code doesn't log" below.
+
+- **Requests Claude Code doesn't log are added as an estimate, never as recorded usage.**
+  Claude Code bills requests that never reach the transcript: the summary a compaction asks
+  for, session titles, replies interrupted before anything was written. Without them "Input"
+  came to under 1% of the real figure and cost ran 2-3% low. The only trace is the
+  `cost-state` record a main transcript gets as a run of the program ends: `startTime`, and
+  per model the session's running totals (`modelUsage`: input, output, cache read, cache
+  write with its 5m/1h split in newer builds, web searches), subagents included. It carries
+  no timestamp, and no request count.
+  - `parser._claude_cost_state()` closes a run at each one and stores, per model, what the
+    totals grew by minus what this transcript recorded meanwhile, never below zero, in
+    `agg["unlogged"]` = `{start, closed, runs: [{first, after, end, before, gap, days}]}`.
+    A model's `(fast)` and `(US)` rows count against its one total. A total that fell, or
+    didn't move, is an older copy and closes nothing.
+  - `dashboard._with_unlogged()` then takes off the usage of every subagent transcript whose
+    span overlaps the run, and anything a shortened log lost (`_retained`), and returns
+    copies with rows and session raised and the raised part alone in `row["est"]`. The
+    ledger itself keeps only recorded usage. Every consumer that sums `records` or
+    `sessions` for display goes through it: payload, summary, native list, Replay, editor.
+  - **Every rule can only lower the figure.** A run that ended without a record (a crash) or
+    one still open adds nothing until a later record covers it.
+  - **Dates are approximate.** The amount goes on the days of the run's compactions, weighted
+    by `preTokens`; without one, on the run's last day. `hourly`, turns, skills and active
+    time have no such figure and don't include it, so their sums stay a little below the totals.
+  - **Forks.** A forked chat starts with the original's totals *and* its `startTime`, and
+    after a compaction it doesn't copy the earlier replies, so its first run would claim them
+    all. Of the chats sharing a `startTime`, only the first to close keeps its first run.
+    Chats launched in the same millisecond share one too; that costs a title request each.
+  - Peer exports carry `unlogged` with the exporter's own `_retained` already taken off, and
+    `_unlogged_runs()` checks the shape: a device can send anything.
+  - The payload marks a touched row with `exact`: the recorded part, or `null` when the row
+    is only an estimate. "Exact tokens only" shows that part; sessions have `exact_days` and
+    `exact_model_days`. A model seen only in the estimate isn't listed as one the chat used.
+  - Haiku 5.5's estimate uses the short-prompt rate: the totals don't say how long a prompt was.
+  - Checked against Claude Code 2.1.358 talking to a local stand-in for the API that kept its
+    own bill: resume (totals carry on, same `startTime`), `/clear` (new session, totals at
+    zero), `/compact` (the difference is exactly that request), forks before and after a
+    compaction. On 60 real sessions with totals from the first request, the result never went
+    over Claude Code's own cost and matched it in 51; the rest missed a title request.
 
 - **Codex compactions use the same durable event view.** Record only top-level
   `type:"compacted"` checkpoints, keyed by `compaction_response_id`, then `window_id`,

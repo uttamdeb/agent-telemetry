@@ -399,7 +399,7 @@ function overviewSpendSummary(t, days, recs){
   return {
     label:"Est. spend",
     value:modelCostCoverage(t.cost,missing.length>0),
-    title:["API list-price estimate; cache reads are included at the cached-input rate.",costCoverageNote(missing)].filter(Boolean).join(" "),
+    title:["API list-price estimate; cache reads are included at the cached-input rate.",unloggedNote(t,true),costCoverageNote(missing)].filter(Boolean).join(" "),
     spark:sparkline(dailySeries(recs,days,r=>r.cost||0),cssv("--text-3"),260,64).replace("<svg ",'<svg preserveAspectRatio="none" '),
   };
 }
@@ -410,7 +410,7 @@ function overviewCacheDetail(t){
     :tokens>=1e6?Math.round(tokens/1e6)+"M":fmtTok(tokens);
   return {
     value,
-    title:`Tokens excluding cache reads: ${value}. Cache reads are included in the total and remain included in estimated spend at their discounted rate.`,
+    title:[`Tokens excluding cache reads: ${value}. Cache reads are included in the total and remain included in estimated spend at their discounted rate.`,unloggedNote(t)].filter(Boolean).join(" "),
   };
 }
 
@@ -883,7 +883,8 @@ function viewCost(d){
   const splitNote=priced < t.cost - 0.01
     ? `${fmtUSD(t.cost-priced)} can't be split — logged cost with no per-token price` : "what each kind of token cost you";
   const coverageNote=missingPriceModels.length?`${costCoverageNote(missingPriceModels)} See Models for details.`:"";
-  document.getElementById("costByKindSub").textContent=[splitNote,coverageNote].filter(Boolean).join(" ");
+  const estimateNote=unloggedNote(t,true);
+  document.getElementById("costByKindSub").textContent=[estimateNote?splitNote+".":splitNote,estimateNote,coverageNote].filter(Boolean).join(" ");
 
   // cache hit rate over time
   const cd={}; for(const r of d.recs){ const c=cd[r.date]||(cd[r.date]={cr:0,ctx:0}); c.cr+=r.cr||0; c.ctx+=ctxTokens(r); }
@@ -1755,6 +1756,7 @@ function openSessionDetails(s,related=false){
     ${row("Last activity",s.end?s.end.slice(0,19).replace("T"," "):"—")}
     ${row("Est. cost",sessionCostValue(s))}
     ${row("Tokens",sessionTokenValue(s))}
+    ${sessionUnloggedDetails(s)}
     ${row("· input",sdkField(s,"in",fmtNum(s.in)))}
     ${row("· cache read",sdkField(s,"cr",fmtNum(s.cr)))}
     ${row("· cache write",sdkField(s,"cc",fmtNum(s.cc)))}
@@ -1782,6 +1784,13 @@ function openSessionDetails(s,related=false){
     ${s.retained_usage&&!s.retained?`<div class="warnbar" role="note">Part of this session was deleted in ${esc((SRC[s.source]||{label:s.source}).label)}; that usage is kept from an earlier scan.</div>`:""}
   `);
   loadSessionTimeline(s,document.querySelector('#drawerBody .session-timeline-detail'));
+}
+
+function sessionUnloggedDetails(s){
+  const extra=sessionUnlogged(s,range());
+  if(!extra) return "";
+  return `<div class="kv"><span class="k">· of which not in the log</span><span class="v">≈ ${fmtTok(extra.tok)} · ${fmtUSD2(extra.cost)}</span></div>
+    <p class="hint">Claude Code bills some requests it doesn't write to its log, such as compaction summaries and session titles. This part is estimated from Claude Code's own running totals, and the day it's shown on can be approximate.</p>`;
 }
 
 function compactionDetails(s){

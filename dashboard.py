@@ -56,7 +56,7 @@ else:
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = HERE
 CACHE_PATH = os.path.join(DATA_DIR, ".usage_cache.json")
-CACHE_VERSION = 66
+CACHE_VERSION = 67
 
 
 def _configure_data_dir(path):
@@ -74,7 +74,7 @@ def _peer_cache_ok(version):
     # Cursor/Antigravity optional metadata does not invalidate retained history.
     # A v63 device simply has not read compressed Codex rollouts yet; its archived
     # plain entries are the same conversations and deduplicate here.
-    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, CACHE_VERSION)
+    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, CACHE_VERSION)
 
 # ---------------------------------------------------------------------------
 # In-memory store of per-file aggregates, refreshed on a background interval.
@@ -348,8 +348,8 @@ def load_cache():
     if data.get("version") == CACHE_VERSION:
         _state["files"] = files
         return
-    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65):
-        # Keep all compatible entries through v66. Cursor backfills available
+    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66):
+        # Keep all compatible entries through v67. Cursor backfills available
         # stores transactionally via its parser marker; archives cannot be re-read.
         # v64 only adds discovery of compressed Codex rollouts: new entries beside the
         # plain ones (now archived), deduplicated per conversation. Nothing is dropped.
@@ -357,6 +357,8 @@ def load_cache():
         # through their codex_tier_version marker; archived entries stay as they were.
         # v66 adds Replay's per-day "please"/"thank you" counts to available Claude and
         # Codex logs through their courtesy_version marker; archives stay unknown.
+        # v67 adds the usage Claude Code billed but didn't log, from available Claude
+        # logs through their claude_unlogged_version marker; archives stay without it.
         _state["files"] = files
         _dirty["v"] = True
         sys.stderr.write("[cache] retaining compatible entries during migration; existing ledger retained\n")
@@ -680,8 +682,11 @@ def build_native_activity(observed_at=None):
                  if NA.is_local_live_aggregate(aggregate, local_device)]
         path_by_object = {id(aggregate): path for path, aggregate in items}
         unique = _one_per_conversation(items)
-        local_items = [(path_by_object.get(id(aggregate), aggregate.get("path", "")), aggregate)
-                       for aggregate in unique]
+        # Subagents and forks may be archived or quiet, so they are looked up in the whole ledger.
+        local_items = [(path_by_object.get(id(aggregate), aggregate.get("path", "")), counted)
+                       for aggregate, counted in zip(unique, _with_unlogged(
+                           unique, [a for a in _state["files"].values()
+                                    if a.get("_device") in (None, "", local_device)]))]
         snapshot = NA.project(local_items, observed_at=observed_at,
                               identity=SN.identity, local_device=local_device,
                               display_scope=SN.display_scope)
@@ -812,6 +817,130 @@ def _one_per_conversation(items):
     return out + [a for _, a in best.values()]
 
 
+def _unlogged_runs(agg):
+    """A Claude main transcript's runs with usage its log lacks (parser._claude_cost_state),
+    checked: a paired device or a backup can send anything. What a shortened log lost and
+    the ledger kept (`_retained`) is taken off, since the totals include it too."""
+    found = agg.get("unlogged")
+    if (agg.get("source") not in ("claude", "claude-desktop") or agg.get("subagent")
+            or not isinstance(found, dict) or not isinstance(found.get("runs"), list)):
+        return []
+    size = len(P.UNLOGGED_FIELDS)
+    kept = {}
+    for key, row in (((agg.get("_retained") or {}).get("dims") or {}).get("records") or {}).items():
+        spare = kept.setdefault(P.claude_row_model(key.partition("\t")[2]), [0] * size)
+        for i, field in enumerate(P.UNLOGGED_FIELDS):
+            spare[i] += int(row.get(field) or 0)
+    runs = []
+    for run in found["runs"][:20_000]:
+        if not isinstance(run, dict) or not isinstance(run.get("gap"), dict) or not isinstance(run.get("days"), dict):
+            continue
+        days = {d: w for d, w in run["days"].items()
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) and type(w) is int and 0 < w <= 10**12}
+        gap = {}
+        for model, row in run["gap"].items():
+            if (not model or len(model) > 160 or "\t" in model or not isinstance(row, list) or len(row) != size
+                    or any(type(n) is not int or not 0 <= n <= 10**13 for n in row)):
+                continue
+            spare = kept.get(model)
+            if spare:
+                taken = [min(a, b) for a, b in zip(row, spare)]
+                row = [a - b for a, b in zip(row, taken)]
+                kept[model] = [a - b for a, b in zip(spare, taken)]
+            if any(row):
+                gap[model] = row
+        if days and gap:
+            runs.append({"first": run.get("first") is True, "days": days, "gap": gap,
+                         "after": P._from_iso(run.get("after")), "end": P._from_iso(run.get("end")),
+                         "before": P._from_iso(run.get("before"))})
+    return runs
+
+
+def _spread(amount, days):
+    """Whole numbers per day in proportion to `days`' weights, summing to `amount`."""
+    left, weight, out = amount, sum(days.values()), {}
+    for day, w in sorted(days.items()):
+        out[day] = left * w // weight
+        left, weight = left - out[day], weight - w
+    return out
+
+
+def _with_unlogged(files, everything=None):
+    """Add the usage Claude Code billed but didn't log to its main sessions, as an
+    estimate: each touched row and session also carries that part alone in `est`.
+
+    The totals it comes from cover subagents, whose own transcripts are counted by
+    themselves, so all usage of any that overlaps a run is taken off that run. Chats
+    that share a start are forks of one another (a fork inherits the original's totals,
+    even for replies it didn't copy): only the first to close keeps its first run.
+    Every rule can only lower the estimate. Returns copies; the ledger never changes.
+
+    `everything`: where to look for subagents and forks when `files` is only a part."""
+    found = {id(agg): runs for agg in files if (runs := _unlogged_runs(agg))}
+    if not found:
+        return files
+    parents, children, opened = {}, {}, {}
+    for agg in files:
+        if id(agg) in found and (key := _claude_parent_key(agg.get("path"))):
+            parents[id(agg)] = (agg.get("_device"), key)
+    wanted = set(parents.values())
+    for agg in files if everything is None else everything:
+        if agg.get("source") not in ("claude", "claude-desktop"):
+            continue
+        if agg.get("subagent"):
+            key = _claude_parent_key(agg.get("path"), child=True)
+            if key and (agg.get("_device"), key[0]) in wanted:
+                children.setdefault((agg.get("_device"), key[0]), []).append(agg)
+        elif isinstance(agg.get("unlogged"), dict):
+            start, closed = agg["unlogged"].get("start"), P._from_iso(agg["unlogged"].get("closed"))
+            if type(start) is int and closed:
+                opened.setdefault((agg.get("_device"), start), []).append((closed.timestamp(), str(agg.get("path"))))
+    out = []
+    for agg in files:
+        extra = {}
+        # Without its place in Claude Code's own layout, its subagents can't be found.
+        for run in found.get(id(agg), ()) if id(agg) in parents else ():
+            if run["first"]:
+                start = agg["unlogged"].get("start")
+                family = opened.get((agg.get("_device"), start)) if type(start) is int else None
+                if not family or min(family)[1] != str(agg.get("path")):
+                    continue
+            gap = {model: list(row) for model, row in run["gap"].items()}
+            for child in children.get(parents[id(agg)], ()):
+                began, ended = P._from_iso(child.get("first_ts")), P._from_iso(child.get("last_ts"))
+                if began and ended and ((run["after"] and ended <= run["after"])
+                                        or (run["before"] and began >= run["before"])):
+                    continue
+                for key, row in child.get("records", {}).items():
+                    left = gap.get(P.claude_row_model(key.partition("\t")[2]))
+                    for i, field in enumerate(P.UNLOGGED_FIELDS if left else ()):
+                        left[i] = max(0, left[i] - int(row.get(field) or 0))
+            for model, row in gap.items():
+                for i, amount in enumerate(row):
+                    for day, part in _spread(amount, run["days"]).items() if amount else ():
+                        slot = extra.setdefault(f"{day}\t{model}", dict.fromkeys(P.UNLOGGED_FIELDS, 0))
+                        slot[P.UNLOGGED_FIELDS[i]] += part
+        out.append(_add_unlogged(agg, extra) if extra else agg)
+    return out
+
+
+def _add_unlogged(agg, extra):
+    agg, whole = dict(agg), dict.fromkeys(P.UNLOGGED_FIELDS + ("cc",), 0)
+    agg["records"] = records = dict(agg.get("records") or {})
+    for key, est in extra.items():
+        est = {**est, "cc": est["cc5"] + est["cc1"]}
+        records[key] = row = {**_zero(), **records.get(key, {}), "est": est}
+        for field, n in est.items():
+            row[field] += n
+            whole[field] += n
+    if len(agg.get("sessions") or ()) == 1:
+        session = dict(agg["sessions"][0])
+        for field, n in whole.items():
+            session[field] = (session.get(field) or 0) + n
+        agg["sessions"] = [session]
+    return agg
+
+
 def _opencode_remainder(original, messages):
     """Project a legacy ledger without DB-backed copies; retain the raw ledger."""
     agg = P._blank_agg("opencode", original["path"])
@@ -884,7 +1013,7 @@ def _replay_files(skip_peers=()):
     preferences, _ = _project_preferences()
     items += [(k, a) for k, a in _peer_items() if k.split(":", 2)[1] not in skip_peers]
     items = N.project_items(items, local, preferences)
-    return _one_per_conversation(items), local
+    return _with_unlogged(_one_per_conversation(items)), local
 
 
 def replay_portable(open_source=True):
@@ -901,7 +1030,7 @@ def replay_portable(open_source=True):
             items = list(_state["files"].items())
         local = _local_id()
         preferences, _ = _project_preferences()
-        files = _one_per_conversation(N.project_items(items, local, preferences))
+        files = _with_unlogged(_one_per_conversation(N.project_items(items, local, preferences)))
         return RP.portable(files, local, home=os.path.expanduser("~"), through=_dt.date.today(),
                            repos=_replay_public_repos if open_source else None)
 
@@ -1236,7 +1365,7 @@ def build_today_summary():
         with _lock:
             items = list(_state["files"].items())
         items += _peer_items()
-        for agg in _one_per_conversation(items):
+        for agg in _with_unlogged(_one_per_conversation(items)):
             source = agg["source"]
             has_logged_cost = ((source == "opencode" and str(agg.get("path", "")).endswith(".db"))
                                or source == "openclaw")
@@ -1284,7 +1413,8 @@ def build_editor_snapshot(query):
                 if alias:
                     aliases[(agg.get("path", ""), native_id)] = alias
         result = ES.build_snapshot(items, local, query, refresh_sync()["revision"],
-                                   price_usage=_priced_usage, deduplicate=_one_per_conversation,
+                                   price_usage=_priced_usage,
+                                   deduplicate=lambda pairs: _with_unlogged(_one_per_conversation(pairs)),
                                    identity=SN.identity, claude_parent_key=_claude_parent_key,
                                    display_aliases=aliases)
         if alias_error:
@@ -1312,6 +1442,18 @@ def _priced_usage(source, model, date, row, logged):
     for field in P._LONG_FIELDS + ("asst",):
         key = "lc_" + field
         if key in row: out[key] = row[key]
+    return out
+
+
+def _recorded_only(bucket):
+    """A bucket without the estimates _with_unlogged() added; rows that were only that are gone."""
+    out = {}
+    for key, row in bucket.items():
+        if "est" in row:
+            row = {k: v - row["est"].get(k, 0) if k in row["est"] else v for k, v in row.items() if k != "est"}
+            if not any(row.get(k) for k in _zero()):
+                continue
+        out[key] = row
     return out
 
 
@@ -1647,7 +1789,7 @@ def _build_payload_locked():
     # below is keyed by device the same way it is by IDE
     items += _peer_items()
     items = N.project_items(items, local, preferences)
-    files = _one_per_conversation(items)
+    files = _with_unlogged(_one_per_conversation(items))
     claude_children = _claude_child_transcript_counts(files, local)
     claude_parents = _claude_parent_descriptors(files, local)
 
@@ -1706,6 +1848,9 @@ def _build_payload_locked():
                 if "exact" in r:
                     exact = slot.setdefault("exact", _zero())
                     _sum_usage(exact, _priced_usage(source, model, date, r["exact"], False))
+                if "est" in r:
+                    est = slot.setdefault("est", _zero())
+                    _sum_usage(est, _priced_usage(source, model, date, r["est"], False))
                 model_meta[model] = P.vendor_of(model)
                 tokens = sum(r.get(k, 0) for k in ("in", "out", "cr", "cc"))
                 pr["tokens"] += tokens; pr["msgs"] += r.get("asst", 0)
@@ -1903,8 +2048,9 @@ def _build_payload_locked():
             if bucket is not None:
                 days, model_days = _priced_days(bucket, source, has_logged_cost)
                 s2["model_days"] = {m: _day_vectors(ds) for m, ds in model_days.items()}
-                if source == "copilot":
-                    exact = {k: r["exact"] for k, r in bucket.items() if "exact" in r}
+                if source == "copilot" or any("est" in r for r in bucket.values()):
+                    exact = ({k: r["exact"] for k, r in bucket.items() if "exact" in r}
+                             if source == "copilot" else _recorded_only(bucket))
                     exact_days, exact_models = _priced_days(exact, source, False)
                     s2["exact_days"] = _day_vectors(exact_days)
                     s2["exact_model_days"] = {m: _day_vectors(ds) for m, ds in exact_models.items()}
@@ -2024,6 +2170,11 @@ def _build_payload_locked():
     for (date, source, model, project, ide, device), v in records.items():
         item = {"date": date, "source": source, "model": model,
                 "project": project, "ide": ide, "device": device, **v}
+        est = item.pop("est", None)
+        if est:
+            # What "Exact tokens only" shows of a row that holds an estimate; None: nothing.
+            exact = {k: round(n - est.get(k, 0), 9) for k, n in v.items() if k != "est"}
+            item["exact"] = exact if any(exact.values()) else None
         quality = record_quality.get((date, source, model, project, ide, device))
         if quality:
             status = _ag_combine_status(quality["status"])
@@ -2150,6 +2301,9 @@ def _build_payload_locked():
                          "billing may differ. Claude Code/Desktop & Codex can run on either "
                          "subscription or API billing and the logs don't record which, so $ is "
                          "shown as API-equivalent value (all such usage is included either way). "
+                         "Claude Code bills some requests it doesn't log, such as compaction "
+                         "summaries; they are estimated from its own running totals once a run "
+                         "ends, and \"Exact tokens only\" leaves them out. "
                          "GitHub Copilot uses recorded request token counts when available. "
                          "Copilot SDK/Agent Host reads saved VS Code per-turn model totals and "
                          "SDK shutdown summaries; missing usage is shown as unavailable or partial, "
@@ -2902,7 +3056,9 @@ _EXPORT_KEYS = ("source", "path", "mtime", "archived", "project", "title", "bran
                 "skills", "ctx", "hourly", "reads", "totals", "sessions", "open_ctx",
                 "opencode_ids", "opencode_messages", "compactions", "copilot_sdk", "antigravity", "cursor",
                 # per-day counts only ({date: [readable, please, thanks]}), never prompt text
-                "courtesy")
+                "courtesy",
+                # usage Claude Code billed but didn't log (_with_unlogged): totals only
+                "unlogged")
 _ANTIGRAVITY_SESSION_EXPORT_KEYS = frozenset((
     "_sid", "id", "conversation_id", "title", "project", "branch", "model", "start", "end",
     "subagent", "subagent_type", "subagent_role", "parent_id", "root_id", "nesting_depth",
@@ -3265,6 +3421,11 @@ def _export_agg(agg, repo_of=None):
         # The receiver can identify and deduplicate a conversation by UUID; the
         # local database path contains a private home directory and is unnecessary.
         a.pop("path", None)
+    if "unlogged" in a and agg.get("_retained"):
+        # `_retained` stays here, so what it takes off the estimate is taken off now
+        runs = [{**run, **{k: run[k].isoformat() for k in ("after", "end", "before") if run[k]}}
+                for run in _unlogged_runs(agg)]
+        a["unlogged"] = {**a["unlogged"], "runs": runs}
     # resolved here: Codex's editor lookup reads THIS machine's editor storage
     a["ide"] = P._ide_of(agg["source"], agg)
     # the still-open last turn folded in, so the importer needs no parser state
