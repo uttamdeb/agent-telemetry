@@ -352,8 +352,11 @@ function filtersToURL(){
 }
 
 /* Shared precision and dimension filters; omit r for fixed-window activity views. */
+/* Copilot marks what it recorded with `exact`. A Claude Code row carries it only when the
+   row also holds an estimate: usage Claude Code billed but didn't write to its log. */
+function hasEstimate(x){ return (x.source==="claude" || x.source==="claude-desktop") && "exact" in x; }
 function filteredRecords(r){
-  return RAW.records.map(x => S.exactOnly && x.source==="copilot"
+  return RAW.records.map(x => S.exactOnly && (x.source==="copilot" || hasEstimate(x))
       ? (x.exact ? Object.assign({}, x, x.exact) : null) : x).filter(Boolean).filter(x => passSrc(x.source) && passModel(x.model)
       && passProj(x.project) && passIde(x.ide) && passDev(x.device) && (!r || (x.date>=r.from && x.date<=r.to)));
 }
@@ -369,16 +372,16 @@ function slice(r){
 }
 /* A session is "in range" if it did anything inside it — not merely if it
    ENDED there. A resumed rollout can span weeks. */
+function sessionExact(s){ return S.exactOnly && (s.source==="copilot" || !!s.exact_model_days); }
 function sessionMatchesModel(s){
   if(!S.models.size && !S.provs.size) return true;
   // Older Cursor ledger rows may have a composer-level current model but no
   // per-message model evidence. Never use that setting as historical usage.
   if(s.source==="cursor"&&!(["recorded","partial"].includes(s.model_status))) return false;
-  const maps = S.exactOnly && s.source==="copilot" ? s.exact_model_days : s.model_days;
+  const maps = sessionExact(s) ? s.exact_model_days : s.model_days;
   return maps ? Object.keys(maps).some(m=>m!=="(user)" && passModel(m)) : passModel(s.model);
 }
-function sessionDays(s){
-  const exact = S.exactOnly && s.source==="copilot";
+function sessionDays(s, exact=sessionExact(s)){
   const maps = exact ? s.exact_model_days : s.model_days;
   if(maps && (S.models.size || S.provs.size)){
     const days={};
@@ -478,7 +481,7 @@ function reasoningEffortInRange(s, r){
 /* Display-only model identity follows the same date/model/provider precision as
    the session figures. Keep historical fields and complete maps untouched. */
 function sessionModelsInRange(s, r, nameLimit=6){
-  const maps=S.exactOnly && s.source==="copilot"?s.exact_model_days:s.model_days;
+  const maps=sessionExact(s)?s.exact_model_days:s.model_days;
   const cursorStatus=s.source==="cursor"?s.model_status:null;
   if(s.source==="cursor"&&!(["recorded","partial"].includes(cursorStatus)))
     return {model:cursorStatus==="unavailable"?"Unavailable":"Not recorded",models:[],nmodels:0,
@@ -507,6 +510,12 @@ function sessionModelsInRange(s, r, nameLimit=6){
       tokens+=total;calls+=requests;replies+=responses;
     }
     if(present) observed.push({model,tokens,calls,replies});
+  }
+  // A model seen only in an estimate (Haiku writing the title) did no work you asked for:
+  // its tokens count, but it isn't named among the session's models unless it is all there is.
+  if(s.exact_model_days && s.source!=="copilot"){
+    const worked=observed.filter(x=>x.calls||x.replies||s.exact_model_days[x.model]);
+    if(worked.length) observed.splice(0,observed.length,...worked);
   }
   observed.sort((a,b)=>b.tokens-a.tokens || b.calls-a.calls || b.replies-a.replies || a.model.localeCompare(b.model));
   return {model:observed[0]?.model||"No model usage",models:observed.slice(0,nameLimit).map(x=>x.model),
@@ -539,6 +548,16 @@ function clipSession(s, r){
     clipped:inRange<dates.size || !!(S.models.size || S.provs.size)}, events);
 }
 
+/* What a Claude Code session's figures hold beyond its log, for the same dates and models. */
+function sessionUnlogged(s, r){
+  if(S.exactOnly || !s.exact_model_days || s.source==="copilot") return null;
+  const sum=days=>Object.entries(days||{}).reduce((t,[d,v])=>{
+    if(d>=r.from && d<=r.to){ t.cost+=v[0]||0; t.tok+=(v[1]||0)+(v[2]||0)+(v[3]||0)+(v[4]||0); }
+    return t; },{cost:0,tok:0});
+  const all=sum(sessionDays(s,false)), log=sum(sessionDays(s,true));
+  return all.tok>log.tok ? {tok:all.tok-log.tok, cost:Math.max(0,all.cost-log.cost)} : null;
+}
+
 /* Tool-call rows carry a date + source but no project/model dimension, so the
    project / provider / model filters cannot apply to them — the UI says so. */
 function toolCounts(r, only){
@@ -554,14 +573,21 @@ function toolCounts(r, only){
 }
 function dimFiltered(){ return S.projs.size || S.provs.size || S.models.size || S.ides.size || S.exactOnly; }
 function totals(recs){
-  const t = {tok:0,cost:0,msgs:0,user:0,tools:0,in:0,out:0,cr:0,cc:0,reason:0,req:0,prem:0,days:new Set()};
+  const t = {tok:0,cost:0,msgs:0,user:0,tools:0,in:0,out:0,cr:0,cc:0,reason:0,req:0,prem:0,unlogged:0,unloggedCost:0,days:new Set()};
   for(const r of recs){
     t.tok+=recTokens(r); t.cost+=r.cost||0; t.msgs+=r.asst||0; t.user+=r.user||0;
     t.tools+=r.tools||0; t.in+=r.in||0; t.out+=r.out||0; t.cr+=r.cr||0; t.cc+=r.cc||0;
     t.reason+=r.reason||0; t.req+=r.req||0; t.prem+=r.prem||0;
+    if(hasEstimate(r)){ t.unlogged+=recTokens(r)-(r.exact?recTokens(r.exact):0); t.unloggedCost+=(r.cost||0)-(r.exact?.cost||0); }
     if(recTokens(r)||r.asst||r.user) t.days.add(r.date);
   }
   return t;
+}
+
+/* Says how much of a figure is estimated rather than read from Claude Code's log. */
+function unloggedNote(t, money){
+  if(!(t.unlogged>0)) return "";
+  return `Includes about ${money?fmtUSD(t.unloggedCost):fmtTok(t.unlogged)+" tokens"} estimated for requests Claude Code bills but doesn't log.`;
 }
 
 /* ---------- shared UI helpers ---------- */

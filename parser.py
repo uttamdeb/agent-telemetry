@@ -725,6 +725,8 @@ def _blank_agg(source, path):
         agg["compactions"] = {}
         agg["courtesy_version"] = _COURTESY_VERSION
         _reasoning_effort_init(agg)
+    if source in ("claude", "claude-desktop"):
+        agg["claude_unlogged_version"] = _CLAUDE_UNLOGGED_VERSION
     if source == "codex":
         _codex_timing_state(agg)  # empty logs need no repeated timing backfill
         agg["parent_metadata_version"] = 1
@@ -1411,6 +1413,102 @@ def _claude_compaction(agg, obj, dt):
                        "duration_ms": count("durationMs")}
 
 
+# Claude Code bills requests it never writes to the transcript: the summary a compaction
+# asks for, session titles, requests interrupted before a reply was written, and others.
+# Its `cost-state` record, written as a run of the program ends, holds the session's
+# running totals per model with those included. What the totals grew by since the last
+# one, beyond the usage this log recorded meanwhile, is that unlogged usage. A main
+# transcript keeps it per run (agg["unlogged"]); dashboard._with_unlogged() takes off
+# what subagent transcripts recorded and adds the rest as an estimate. Rules and the
+# experiments behind them: "Requests Claude Code doesn't log" in
+# docs/dev/field-conventions.md.
+_CLAUDE_UNLOGGED_VERSION = 1
+UNLOGGED_FIELDS = ("in", "out", "cr", "cc5", "cc1", "ws")
+_COST_STATE_FIELDS = ("inputTokens", "outputTokens", "cacheReadInputTokens",
+                      "cacheCreationInputTokens", "cacheCreationEphemeral5mInputTokens",
+                      "cacheCreationEphemeral1hInputTokens", "webSearchRequests")
+
+
+def claude_row_model(model):
+    """A model row without its request-option suffixes ("(fast)", "(US)"): what a
+    cost-state total for that model covers."""
+    for suffix in (US_SUFFIX, FAST_SUFFIX):
+        if model.endswith(suffix):
+            model = model[:-len(suffix)]
+    return model
+
+
+def _unlogged_state(agg):
+    return agg["state"].setdefault("unlogged", {
+        "prev": None, "cur": {}, "after": None, "end": None, "date": None, "days": {}})
+
+
+def _unlogged_seen(agg, dt):
+    """A dated conversation record of a main transcript belongs to the current run.
+    Bookkeeping records are left out: a queue record has been seen carrying a date
+    months before the session began."""
+    st, stamp = _unlogged_state(agg), dt.isoformat()
+    st["end"], st["date"] = stamp, _buckets(dt)[0]
+    runs = (agg.get("unlogged") or {}).get("runs")
+    if runs and "before" not in runs[-1]:
+        runs[-1]["before"] = stamp          # when the next run began
+
+
+def _unlogged_logged(agg, model, values):
+    """Usage this transcript recorded in the current run, as _COST_STATE_FIELDS."""
+    cur = _unlogged_state(agg)["cur"].setdefault(claude_row_model(model), [0] * 7)
+    for i, v in enumerate(values):
+        cur[i] += v
+
+
+def _unlogged_compaction(agg, dt, before):
+    """Weigh a run's days by how much each compaction there summarized."""
+    days, date = _unlogged_state(agg)["days"], _buckets(dt)[0]
+    days[date] = days.get(date, 0) + (before if type(before) is int and before > 0 else 1)
+
+
+def _claude_cost_state(agg, obj):
+    """Close the current run at a cost-state record (see the comment above)."""
+    usage, start = obj.get("modelUsage"), obj.get("startTime")
+    st = _unlogged_state(agg)
+    if not isinstance(usage, dict) or type(start) is not int or not st["end"]:
+        return
+    totals = {}
+    for raw, row in usage.items():
+        if not isinstance(raw, str) or not isinstance(row, dict):
+            continue
+        # "claude-opus-5-5[1m]" is the same model with a longer context window
+        vec = totals.setdefault(normalize_claude(re.sub(r"\[[^\]]*\]$", "", raw)), [0] * 7)
+        for i, field in enumerate(_COST_STATE_FIELDS):
+            v = row.get(field)
+            if type(v) is int and v > 0:
+                vec[i] += v
+    prev = st["prev"] or {}
+    if st["prev"] is not None and (totals == prev or any(
+            totals.get(m, [0] * 7)[i] < v for m, row in prev.items() for i, v in enumerate(row))):
+        return      # a repeat, or an older copy: keep counting toward the next one
+    gap = {}
+    for model, vec in totals.items():
+        grew = [a - b for a, b in zip(vec, prev.get(model, [0] * 7))]
+        # Never below zero: a run that ended without writing its totals leaves its
+        # recorded usage here and none in the totals, which only lowers the estimate.
+        more = [max(0, a - b) for a, b in zip(grew, st["cur"].get(model, [0] * 7))]
+        # Builds before the write tiers were totalled: the cheaper five-minute rate.
+        hour = min(more[3], more[5])
+        row = [more[0], more[1], more[2], more[3] - hour, hour, more[6]]
+        if any(row):
+            gap[model] = row
+    # `start` stays with the session for life, and a forked chat inherits it together
+    # with the original's totals: chats that share one count the first run once.
+    found = agg.setdefault("unlogged", {"start": start, "closed": st["end"], "runs": []})
+    if gap:
+        found["runs"].append({
+            "first": st["prev"] is None, "after": st["after"], "end": st["end"], "gap": gap,
+            # Its compactions' days, or the run's last day. A weight, never an amount.
+            "days": dict(st["days"]) or {st["date"]: 1}})
+    st.update(prev=totals, cur={}, after=st["end"], days={})
+
+
 def _long_values(row, prefix=""):
     return tuple(row.get(prefix + "lc_" + f, 0) for f in _LONG_FIELDS)
 
@@ -1531,6 +1629,14 @@ def parse_claude(agg, lines):
             # Inline sidechains aren't the parent's own compactions. A child's
             # standalone transcript records its events under its own session.
             _claude_compaction(agg, o, dt)
+            if not agg.get("subagent"):
+                meta = o.get("compactMetadata")
+                _unlogged_compaction(agg, dt, meta.get("preTokens") if isinstance(meta, dict) else None)
+        if not agg.get("subagent"):
+            if dt and t in ("user", "assistant", "system", "attachment"):
+                _unlogged_seen(agg, dt)
+            if t == "cost-state":
+                _claude_cost_state(agg, o)
 
         # model "<synthetic>" is Claude Code talking, not the model: "Prompt is too
         # long", usage-limit notices, API errors. Zero usage, so it was only ever
@@ -1598,6 +1704,8 @@ def parse_claude(agg, lines):
                 r["in"] += inp; r["out"] += out; r["cr"] += cr; r["cc"] += cc
                 r["cc5"] += cc5; r["cc1"] += cc1
                 r["reason"] += reason
+                if not agg.get("subagent"):
+                    _unlogged_logged(agg, model, (inp, out, cr, cc, cc5, cc1, ws))
                 if ws:
                     r["ws"] = r.get("ws", 0) + ws
                     agg["totals"]["ws"] = agg["totals"].get("ws", 0) + ws
@@ -5939,6 +6047,12 @@ def update_file(agg, source, path, editor_hint, proj_map):
         agg = None
     if source == "codex" and agg and agg.get("codex_tools_version") != _CODEX_TOOLS_VERSION:
         # Web searches logged only as items (Codex builds from 2026-07) were uncounted.
+        agg = None
+    if (source in ("claude", "claude-desktop") and agg
+            and agg.get("claude_unlogged_version") != _CLAUDE_UNLOGGED_VERSION):
+        # Claude Code's unlogged requests come from its cost-state records, which an
+        # older entry skipped: read the log again in full. The caller keeps the old
+        # entry and signature if that fails.
         agg = None
     if (source in ("claude", "claude-desktop", "codex") and agg
             and agg.get("courtesy_version") != _COURTESY_VERSION):

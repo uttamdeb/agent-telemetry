@@ -365,6 +365,35 @@ assert.equal(run(`slice({from:'2026-10-02',to:'2026-10-02'}).sessions[0].req`),1
 run(`S.models.clear(); RAW.sessions=[{source:'copilot',model:'M',exact_days:{'2026-10-02':[.2,100,10,0,0,1,1,0,0,0,1]},
  exact_model_days:{'M':{'2026-10-02':[.2,100,10,0,0,1,1,0,0,0,1]}},days:{'2026-10-02':[1,500,50,0,0,5,5,0,0,0,5]}}]; S.exactOnly=true;`);
 assert.equal(run(`slice({from:'2026-10-02',to:'2026-10-02'}).sessions[0].in`),100);
+// Claude Code bills some requests it never logs. Their estimate is in the totals, and "Exact tokens only" leaves it out.
+run(`S.exactOnly=false; S.ides.clear(); S.models.clear(); S.projs.clear(); S.metric='tokens'; RAW.records=[
+ {date:'2026-10-02',source:'claude',device:'Mac',model:'Opus',project:'P',ide:'CLI',in:900,out:50,cr:20,cc:10,asst:2,user:1,req:2,cost:3,
+  exact:{in:100,out:40,cr:20,cc:10,asst:2,user:1,req:2,cost:1}},
+ {date:'2026-10-02',source:'claude',device:'Mac',model:'Haiku',project:'P',ide:'CLI',in:70,out:5,cr:0,cc:0,asst:0,user:0,req:0,cost:.5,exact:null},
+ {date:'2026-10-02',source:'claude',device:'Mac',model:'Sonnet',project:'P',ide:'CLI',in:8,out:2,cr:0,cc:0,asst:1,user:0,req:1,cost:.1},
+ {date:'2026-10-02',source:'codex',device:'Mac',model:'GPT',project:'P',ide:'CLI',in:6,out:4,cr:0,cc:0,asst:1,user:0,req:1,cost:.2,exact:null}];
+ RAW.sessions=[]; var oct2={from:'2026-10-02',to:'2026-10-02'};`);
+assert.deepEqual(JSON.parse(run(`JSON.stringify(slice(oct2).recs.map(r=>[r.model,r.in,r.cost]))`)),[['Opus',900,3],['Haiku',70,.5],['Sonnet',8,.1],['GPT',6,.2]]);
+assert.equal(run(`totals(slice(oct2).recs).unlogged`),885,'the estimated part is 810 of Opus and all 75 of Haiku');
+assert.equal(run(`totals(slice(oct2).recs).unloggedCost`),2.5);
+assert.match(run(`unloggedNote(totals(slice(oct2).recs))`),/^Includes about 885 tokens estimated for requests Claude Code bills but doesn't log\.$/);
+assert.match(run(`unloggedNote(totals(slice(oct2).recs),true)`),/about \$2\.50 estimated/);
+run(`S.exactOnly=true;`);
+assert.deepEqual(JSON.parse(run(`JSON.stringify(slice(oct2).recs.map(r=>[r.model,r.in,r.cost]))`)),[['Opus',100,1],['Sonnet',8,.1],['GPT',6,.2]],
+  'a row that is only an estimate goes; a logged row and another tool stay');
+assert.equal(run(`unloggedNote(totals(slice(oct2).recs))`),'');
+run(`S.exactOnly=false; var chat={source:'claude',model:'Opus',models:['Opus'],
+ days:{'2026-10-02':[3.5,970,55,20,10,2,1]},model_days:{Opus:{'2026-10-02':[3,900,50,20,10,2,1]},Haiku:{'2026-10-02':[.5,70,5,0,0,0,0]}},
+ exact_days:{'2026-10-02':[1,100,40,20,10,2,1]},exact_model_days:{Opus:{'2026-10-02':[1,100,40,20,10,2,1]}}};
+ RAW.sessions=[chat];`);
+assert.equal(run(`slice(oct2).sessions[0].in`),970);
+assert.deepEqual(JSON.parse(run(`JSON.stringify(sessionModelsInRange(chat,oct2).models)`)),['Opus'],'a model seen only in the estimate is not named as one the chat used');
+assert.deepEqual(JSON.parse(run(`JSON.stringify(sessionUnlogged(chat,oct2))`)),{tok:885,cost:2.5});
+assert.equal(run(`sessionUnlogged(chat,{from:'2026-10-03',to:'2026-10-03'})`),null);
+assert.equal(run(`sessionUnlogged({...chat,exact_model_days:undefined},oct2)`),null);
+run(`S.exactOnly=true;`);
+assert.equal(run(`slice(oct2).sessions[0].in`),100);
+assert.equal(run(`sessionUnlogged(chat,oct2)`),null,'nothing to point out when the estimate is left out');
 run(`S.exactOnly=false; RAW.sessions=[{source:'claude',model:'(user)',model_days:{'(user)':{'2026-10-02':[0,0,0,0,0,0,1]}},days:{'2026-10-02':[0,0,0,0,0,0,1]}}];`);
 assert.equal(run(`slice({from:'2026-10-02',to:'2026-10-02'}).sessions[0].user`),1);
 run(`S.exactOnly=false; RAW.tools=[];`);

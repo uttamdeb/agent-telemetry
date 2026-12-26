@@ -69,6 +69,14 @@ so that file stops being a cache and becomes the sole record. Two consequences:
   `courtesy_version` reparse once in full; the caller keeps the old entry if that fails.
   Archives keep no counts: their text is gone. Counts only, never text; peers receive the
   per-day numbers so a Replay covers every paired device. See [docs/replay.md](../replay.md).
+- Cache **67** adds `unlogged` to Claude Code's main transcripts: per run, what its own
+  running totals hold beyond the log. Every v53–66 entry is kept, live and archived, and
+  peers on versions 52–66 remain readable. Available Claude logs without
+  `claude_unlogged_version` reparse once in full; the caller keeps the old entry if that
+  fails. Archived entries get no estimate: their log is gone. `records` and `sessions` still
+  hold recorded usage only; the estimate is added to copies as they are read. A v66 device
+  refuses a v67 export with "update both". Never rebuild. See "Requests Claude Code doesn't
+  log" in [field-conventions.md](field-conventions.md).
 - **`--rebuild` destroys archived sessions too**, not just the Settings buttons — it
   skips the cache entirely and re-parses from disk, and an archived session has no
   disk to parse. Back up `.usage_cache.json` before running it on a machine whose

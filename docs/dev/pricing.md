@@ -6,9 +6,10 @@ Model price notes, dated changes still to make, and the steps for a new or chang
 
 - **Claude Code bills calls it never writes down.** A `/compact` (manual or auto) runs a
   summarization request whose usage appears nowhere in the transcript, and Claude Code's
-  background Haiku calls never do either. Its own `cost-state` records (rare) include
-  them — where they exist, the transcript matches them exactly *except* for those calls,
-  typically a few percent of cost. Don't estimate them from `compactMetadata` token sizes.
+  background Haiku calls never do either. The running totals in its `cost-state` records
+  include them, and the difference is added as an estimate: "Requests Claude Code doesn't
+  log" in [field-conventions.md](field-conventions.md). A session without that record stays
+  a few percent low. Don't estimate one from `compactMetadata` token sizes.
 - **`codex-auto-review` has no public price**, so its tokens are counted but cost $0.
 - **OpenAI long-context rates are not billed.** The pricing page now states the threshold
   (a prompt over 272K input tokens; the GPT-6.1 Sol model page gives 2x input and cache
