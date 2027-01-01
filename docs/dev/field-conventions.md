@@ -27,12 +27,29 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
   only make a compaction-only day visible when no model/provider filter is selected.
   The drawer states the events' date-only scope when billed model filters are active.
   Completion can extend session start/end but never advances billed active time or
-  creates a record/hourly usage row. What the compaction's own request cost is a separate
-  estimate: "Requests Claude Code doesn't log" below.
+  creates a record/hourly usage row. What the compaction's own request cost is counted
+  separately: "Compactions' own requests" below.
+
+- **Compactions' own requests are recorded usage, from a file of their own.** The request
+  that writes a compaction's summary never reaches the transcript. Since 2.1.340
+  (2026-12-10) Claude Code logs each one with its exact usage in
+  `<session>/subagents/model-calls/calls.jsonl.record`, one file for the session and its
+  subagents. Per call: a `sent` attachment (`sent.model`; `sent.from.runs[].agentId` says
+  whose messages were summarized, none for the main chat), a user record, and a `came`
+  attachment (`requestId`, `usage`), linked by `parentUuid`. An aborted call has no usage.
+  - `parser._claude_model_calls()` gives each transcript its own calls and
+    `_add_model_calls()` counts each request id once, kept in `agg["model_calls"]`
+    so a later reparse works without the file. It adds tokens, cost, the hour and the
+    context bucket, but no reply, turn, skill or active time: nobody saw an answer.
+  - `update_file()` looks at the file even when the transcript hasn't changed.
+  - Only `source: "compact"` is read. Before adding another source, check that its request
+    ids are in no transcript; until then the estimate below covers it.
+  - Checked on 189 calls: none was in a transcript, and each fell beside one compaction.
 
 - **Requests Claude Code doesn't log are added as an estimate, never as recorded usage.**
-  Claude Code bills requests that never reach the transcript: the summary a compaction asks
-  for, session titles, replies interrupted before anything was written. Without them "Input"
+  Claude Code bills requests that never reach the transcript: session titles, replies
+  interrupted before anything was written, and compaction summaries in builds before
+  2.1.340 (newer ones record those, see above). Without them "Input"
   came to under 1% of the real figure and cost ran 2-3% low. The only trace is the
   `cost-state` record a main transcript gets as a run of the program ends: `startTime`, and
   per model the session's running totals (`modelUsage`: input, output, cache read, cache
@@ -44,7 +61,8 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
     A model's `(fast)` and `(US)` rows count against its one total. A total that fell, or
     didn't move, is an older copy and closes nothing.
   - `dashboard._with_unlogged()` then takes off the usage of every subagent transcript whose
-    span overlaps the run, and anything a shortened log lost (`_retained`), and returns
+    span overlaps the run, anything a shortened log lost (`_retained`) and the recorded
+    compaction requests (`model_calls`) that fell inside the run, and returns
     copies with rows and session raised and the raised part alone in `row["est"]`. The
     ledger itself keeps only recorded usage. Every consumer that sums `records` or
     `sessions` for display goes through it: payload, summary, native list, Replay, editor.
@@ -57,7 +75,8 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
     after a compaction it doesn't copy the earlier replies, so its first run would claim them
     all. Of the chats sharing a `startTime`, only the first to close keeps its first run.
     Chats launched in the same millisecond share one too; that costs a title request each.
-  - Peer exports carry `unlogged` with the exporter's own `_retained` already taken off, and
+  - Peer exports carry `unlogged` with the exporter's own `_retained` and `model_calls`
+    already taken off (neither is exported), and
     `_unlogged_runs()` checks the shape: a device can send anything.
   - The payload marks a touched row with `exact`: the recorded part, or `null` when the row
     is only an estimate. "Exact tokens only" shows that part; sessions have `exact_days` and
@@ -111,8 +130,21 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
   of it, and listed first in `models`. `dom_model` comes from the file's own `records`,
   as Codex's already does. A session nobody has appended to since keeps its
   old label until it is.
+- **"Your prompts" are what the person wrote, in Claude and in Codex.** A message another
+  agent sent is not one, and neither is the task a parent gives its subagent.
+  - AgentTelemetry puts one bracketed line above each message it delivers.
+    `parser._delivered()` reads it: `_DELIVERED_OWN` lists the lines above what the person
+    sent from the app, which count; any other is another session, an agent or a notice.
+  - Claude Code logs all of these as `origin.kind: "peer"`, idle or queued, and wraps the
+    idle ones in its own words, which must not decide what a turn was about.
+  - Codex logs them like typed messages, so there the line has to open the text: a person
+    can quote one. A subagent's user messages are its parent's, unless its log has
+    `inter_agent_communication_metadata`, which keeps the parent's apart.
+  - On 2026-12-17 to 31 one machine went from 774 to 422 prompts in Claude
+    and from 1,970 to 1,592 in Codex.
 - **A Claude "prompt" is only what the user typed.** Newer builds stamp `origin.kind` on
-  a user turn (`human`, `task-notification`); anything not `human` is dropped. So is every
+  a user turn (`human`, `peer`, `task-notification`); anything not `human` is dropped,
+  except a `peer` message the person sent. So are `textNotTyped`, `hostSaysNotTyped`, every
   `isMeta` record — screenshot captions (older builds omit `turnCompanion`), skill bodies,
   slash-command expansions, "Continue from where you left off." after a limit stop — plus
   `isCompactSummary`, and records opening with a slash-command wrapper,
@@ -126,8 +158,8 @@ Counting rules that look like bugs and are not. Read before "fixing" a total.
   telling itself a background task finished), with non-empty text that isn't an
   `<ide_opened_file>` / `<system-reminder>` injection riding the same channel. Do NOT
   dedupe against `user` records by text: the same words seconds apart are usually the
-  user pressing enter twice, and `source_uuid` does not link the two. Codex needs none
-  of this — it logs a steer as an ordinary `UserMessage`.
+  user pressing enter twice, and `source_uuid` does not link the two. Codex logs a steer
+  as an ordinary `UserMessage`.
 - **Replay's courtesy counts are a subset of prompts.** `courtesy[day] = [readable,
   please, thank_you]` counts Claude Code/Codex prompts whose text could be read, minus
   slash commands and messages relayed from other agents or sessions, so `readable` can be

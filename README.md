@@ -555,8 +555,9 @@ dollars**, so cost is always derived. Rates live in `parser.py → PRICING` as
   see `parser.py → PRICE_HISTORY`.
 - **These are API-equivalent values.** If you're on a subscription (Claude Max/Pro, Codex,
   Copilot), you don't pay per token — the $ is "what this would cost at API rates."
-- **Claude Code bills some requests it doesn't write to its log**, such as compaction
-  summaries and session titles. AgentTelemetry estimates them from the running totals Claude
+- **Claude Code bills some requests it doesn't write to its log**, such as session titles and,
+  in versions before 2.1.340, compaction summaries (newer versions record those exactly).
+  AgentTelemetry estimates them from the running totals Claude
   Code saves when a run ends, and only ever rounds down. They appear once that run has ended,
   the day can be approximate, and hourly charts leave them out. A session's details show the
   estimated part, and the **Exact tokens only** filter removes it.

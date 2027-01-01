@@ -82,9 +82,9 @@ format is identical across forks. Note newer builds nest sessions as
   (stderr, diagnostics "could not be parsed"), is not decoded again until its size or
   mtime changes (`_ZSTD_BAD`), and never commits a partial read. A zero-byte `.zst`
   (still being written) is skipped and never replaces an entry. Lines split on `\n`
-  ONLY: the plain path's `str.splitlines()` also splits on U+2028/U+2029/U+0085, which
-  Codex writes unescaped, and drops those records (one rollout here lost a prompt that
-  way), so do not "fix" the compressed reader to match it. The session timeline reads
+  ONLY, here and in the plain reader (`_log_lines`): `str.splitlines()` also splits on
+  U+2028/U+2029/U+0085, which Codex and Claude Code write unescaped, and both halves are
+  then unreadable (60 records in 13 logs here). The session timeline reads
   the same stream, bounded at 64 MiB of decoded text; without a decoder it reports the
   log unavailable. Cleanup commands and "reclaimable" include `*.jsonl.zst` only where a
   decoder exists: never offer an unread log for deletion. Session ids, titles, IDE and
