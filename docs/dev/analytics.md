@@ -80,7 +80,8 @@ costed per row by `_cost()`.
   before its first counted prompt (it opened with a slash command, `isMeta` text or a task
   notification) gets an *implicit* turn (`imp`): its tokens are classified and costed, but
   it adds nothing to turn, edit, one-shot or retry counts, since nobody typed a prompt.
-  Without it that work reached no Activity row at all.
+  Without it that work reached no Activity row at all. Another agent's message opens one
+  too, unless it arrives while a turn is running: then it only redirects that turn.
 - **The prompt's text never reaches the cache.** `_prompt_intents()` scores it on arrival
   and keeps only small per-intent numbers; the running turn persists in `state.turn` (incremental parsing).
   `activity_of()` adds the still-open last turn read-only, since nothing will close it.
@@ -97,9 +98,14 @@ costed per row by `_cost()`.
   first event follows the `apply_patch` call that was already counted, under the name the
   patch text used (usually relative, the event's is absolute), so `_codex_edit_event`
   re-keys that file instead of counting it again. Otherwise 10 of 37 rollouts here held the
-  same file under two names. `exec`
-  programs are scanned for their `cmd:` strings so their commands can be judged; one whose
-  commands can't be read is neither a check nor a lookup.
+  same file under two names.
+- **Codex commands come from `item_completed:CommandExecution`**, which has the command as
+  it ran (`["/bin/zsh", "-lc", "<script>"]`). Since 2026-12-12 most `exec` programs only
+  say `await eval(load("cmd"))(...)`, so their text no longer names a command: 18 of about
+  330 test runs were seen. Once a rollout shows one of these records, the text isn't read.
+  Older rollouts are still scanned for `cmd:` strings; a program whose commands can't be
+  read is neither a check nor a lookup. `user_shell` (your own "!" command) and
+  `unified_exec_interaction` (input to a running one) are skipped.
 - Turns are attributed to the model that answered most; tokens split by the model that
   actually produced them.
 

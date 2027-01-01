@@ -77,6 +77,20 @@ so that file stops being a cache and becomes the sole record. Two consequences:
   hold recorded usage only; the estimate is added to copies as they are read. A v66 device
   refuses a v67 export with "update both". Never rebuild. See "Requests Claude Code doesn't
   log" in [field-conventions.md](field-conventions.md).
+- Cache **68** adds `model_calls` to Claude Code entries: the requests behind compactions,
+  as recorded usage (`{request id: [timestamp, row model, usage]}`; its usage is in
+  `records` too, and it is never exported). It also counts only the person's own messages as
+  prompts, reads Codex's commands from what ran, and puts each Codex request on the model its
+  record names. Every v53–67 entry is kept, live and archived, and peers on versions 52–67
+  remain readable. Available Claude and Codex logs reparse once in full, because
+  `claude_unlogged_version` and `codex_tools_version` are now 2; the caller keeps the old
+  entry if that fails. Archived entries keep their old counts: their log is gone. It is
+  bumped because prompt counts go down, which retention would otherwise undo. A v67 device
+  refuses a v68 export with "update both". Never rebuild.
+- **A reread must not need the file's size in memory.** Logs reach gigabytes, and a version
+  marker makes every one of them be read from the start. `_read_new_bytes()` hands out lines
+  one at a time. It used to hold the whole file several times over: 2,075 MB for a 348 MB log,
+  so about 14 GB for a 2.4 GB one. That log now peaks at 770 MB.
 - **`--rebuild` destroys archived sessions too**, not just the Settings buttons — it
   skips the cache entirely and re-parses from disk, and an archived session has no
   disk to parse. Back up `.usage_cache.json` before running it on a machine whose

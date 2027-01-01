@@ -4,11 +4,11 @@ Model price notes, dated changes still to make, and the steps for a new or chang
 
 ## What the logs cannot show
 
-- **Claude Code bills calls it never writes down.** A `/compact` (manual or auto) runs a
-  summarization request whose usage appears nowhere in the transcript, and Claude Code's
-  background Haiku calls never do either. The running totals in its `cost-state` records
-  include them, and the difference is added as an estimate: "Requests Claude Code doesn't
-  log" in [field-conventions.md](field-conventions.md). A session without that record stays
+- **Claude Code bills calls it never writes down**, such as its background Haiku calls, and
+  compaction summaries before 2.1.340 (newer builds record those exactly, in a file beside
+  the transcript). The running totals in its `cost-state` records include them, and the
+  difference is added as an estimate: "Requests Claude Code doesn't log" in
+  [field-conventions.md](field-conventions.md). A session without that record stays
   a few percent low. Don't estimate one from `compactMetadata` token sizes.
 - **`codex-auto-review` has no public price**, so its tokens are counted but cost $0.
 - **OpenAI long-context rates are not billed.** The pricing page now states the threshold
@@ -21,8 +21,12 @@ Model price notes, dated changes still to make, and the steps for a new or chang
   200K input tokens (2x input), audio input, and the Live / TTS / image / embedding / Veo
   models are not priced: they bill audio, image or video tokens at other rates and are
   per-request rules like OpenAI's 272K one. Gemini bills no cache write (only storage per
-  hour), so cw is 0. 3.6 to 3.8 Flash are a promo through 2026-12-31 that doubles on
-  2027-01-01 — move it into `PRICE_HISTORY` then. `_canonicalize` gives every source one
+  hour), so cw is 0. 3.6 to 3.8 Flash doubled on 2027-01-01 to $1.50/$7.50 and $0.15 cached
+  (the promo rate is in `PRICE_HISTORY`), confirmed that day for 3.8 and 3.6 on Google's
+  [pricing page](https://aistudio.google.com/docs/pricing); 3.7 is no longer listed there.
+  **Scheduled:** the same page says cache writes on all Gemini 4 models cost 1.25x the base
+  input rate from 2027-01-12. On that day read it again, and check that a log records
+  Gemini cache writes at all before pricing them. `_canonicalize` gives every source one
   spelling ("Gemini 3.1 Pro"); `price_of` also tries it, so a row cached under an older
   spelling still prices.
 - **Gemini 4 Argon and Carbon are $4/$20 per 1M input/output tokens and $0.20 cached from

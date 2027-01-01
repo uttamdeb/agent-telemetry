@@ -353,12 +353,12 @@ PRICING = {
     # aistudio.google.com/docs/pricing (2026-11-19): $3 / $15 / $0.15 cached, one rate (no
     # prompt-size tier, no dated change, not on the free tier). Implicit caching only.
     "Gemini 4 Neon": (3.00, 15.00, 0, 0, 0.15),
-    # 3.6 to 3.8 Flash are a promo "through December 31, 2026" and double on 2027-01-01:
-    # then move these tuples into PRICE_HISTORY dated 2026-12-31 and put the doubled
-    # ones here ($1.50 / $7.50, cache read $0.15).
-    "Gemini 3.8 Flash": (0.75, 3.75, 0, 0, 0.075),
-    "Gemini 3.7 Flash": (0.75, 3.75, 0, 0, 0.075),
-    "Gemini 3.6 Flash": (0.75, 3.75, 0, 0, 0.075),
+    # 3.6 to 3.8 Flash were a promo "through December 31, 2026" (now in PRICE_HISTORY):
+    # "$1.50 / $7.50 / $0.15 starting January 1, 2027", read again on that day for 3.8 and
+    # 3.6; 3.7 has left the page since and keeps the increase announced with them.
+    "Gemini 3.8 Flash": (1.50, 7.50, 0, 0, 0.15),
+    "Gemini 3.7 Flash": (1.50, 7.50, 0, 0, 0.15),
+    "Gemini 3.6 Flash": (1.50, 7.50, 0, 0, 0.15),
     "Gemini 3.5 Flash": (1.50, 9.00, 0, 0, 0.15),
     "Gemini 3.5 Flash-Lite": (0.30, 2.50, 0, 0, 0.03),
     "Gemini 3.1 Pro": (2.00, 12.00, 0, 0, 0.20),
@@ -417,6 +417,11 @@ PRICE_HISTORY = {
     # the new rate confirmed in effect 2026-12-08).
     "Gemini 4 Argon": [("2026-11-30", (2.00, 10.00, 0, 0, 0.10))],
     "Gemini 4 Carbon": [("2026-11-30", (2.00, 10.00, 0, 0, 0.10))],
+    # $0.75 / $3.75 / $0.075 cached "through December 31, 2026" (aistudio.google.com,
+    # checked 2027-01-01).
+    "Gemini 3.8 Flash": [("2026-12-31", (0.75, 3.75, 0, 0, 0.075))],
+    "Gemini 3.7 Flash": [("2026-12-31", (0.75, 3.75, 0, 0, 0.075))],
+    "Gemini 3.6 Flash": [("2026-12-31", (0.75, 3.75, 0, 0, 0.075))],
 }
 
 
@@ -1182,6 +1187,32 @@ _SLASH_COMMAND = re.compile(r"/[a-z][\w:.-]*(?:\s|$)", re.I)
 _AGENT_REPLY = re.compile(r'^\[\s*"?[^"\n\]]+"?[^\]\n]*(?:answered your message|sent you a message)', re.I)
 
 
+# The line AgentTelemetry puts above each message it delivers to a chat, and how that line
+# begins when the person wrote the message themselves, in the AgentTelemetry app.
+_DELIVERED = re.compile(r"^\[(?:AgentTelemetry · |Not from another session: AgentTelemetry )[^\n]*\n?", re.M)
+_DELIVERED_OWN = ("[AgentTelemetry · sent from the AgentTelemetry app", "[AgentTelemetry · message from the session owner",
+                  "[AgentTelemetry · message from the owner", "[Not from another session: AgentTelemetry ")
+_FROM_AGENT = ("<cross-session-message", "<agent-message", "[subagent notification", "[Message from the session ",
+               "[reply from agent ", "[message from agent ")
+_PEER_NOTE = "\n\nThis came from another Claude session"      # Claude Code's own advice below one
+
+
+def _delivered(text, peer=False):
+    """(written by the person, text without the delivery line) for a message that another
+    program put into this chat; None for an ordinary prompt. `peer`: the log itself says the
+    message was delivered, so the line may follow the tool's own wrapper. Otherwise it has to
+    open the text: a prompt can quote one."""
+    text = (text or "").lstrip()
+    if peer:
+        text = text.partition(_PEER_NOTE)[0]
+    line = _DELIVERED.search(text) if peer else _DELIVERED.match(text)
+    if line:
+        return line.group(0).startswith(_DELIVERED_OWN), text[line.end():]
+    if peer or text.startswith(_FROM_AGENT) or _AGENT_REPLY.match(text):
+        return False, text
+    return None
+
+
 def _courtesy(agg, dt, text):
     if not isinstance(text, str):
         return
@@ -1197,10 +1228,11 @@ def _courtesy(agg, dt, text):
 
 
 def _turn_open(agg, dt, text, implicit=False):
-    """A typed prompt: close the running turn and start a new one. `implicit` is the
-    work a session does before its first counted prompt (it opened with a slash
-    command or a task notification): its tokens are classified like any turn's, but
-    it isn't a prompt, so it adds nothing to turn, edit or one-shot counts."""
+    """A typed prompt: close the running turn and start a new one. `implicit` is work
+    nobody typed a prompt for: what a session does before its first counted prompt (it
+    opened with a slash command or a task notification), or what another agent's message
+    asked for. Its tokens are classified like any turn's, but it adds nothing to turn,
+    edit or one-shot counts."""
     if agg.get("subagent"):      # a subagent's whole file is one delegated task
         return
     if not implicit:
@@ -1221,12 +1253,7 @@ def _turn_tool(agg, name, file=None, cmd=None):
     kind = _tool_kind(name)
     tr["n"][kind] = tr["n"].get(kind, 0) + 1
     if kind == "shell" and cmd:
-        ks = _cmd_kinds(cmd)
-        for k in ks - {"check"}:
-            tr["cmd"][k] = tr["cmd"].get(k, 0) + 1
-        if "check" in ks:
-            for f in tr["ed"]:
-                tr["ed"][f] = 1          # every file edited so far has now been checked
+        _turn_command(tr, cmd)
     elif kind == "edit":
         f = file or "?"
         fk = _file_kind(file)
@@ -1235,6 +1262,17 @@ def _turn_tool(agg, name, file=None, cmd=None):
             tr["rw"] += 1
         if f in tr["ed"] or len(tr["ed"]) < 64:
             tr["ed"][f] = 0
+
+
+def _turn_command(tr, cmd):
+    """What a shell command line was for, inside the running turn `tr`."""
+    ks = _cmd_kinds(cmd)
+    for k in ks - {"check"}:
+        tr["cmd"][k] = tr["cmd"].get(k, 0) + 1
+    if "check" in ks:
+        for f in tr["ed"]:
+            tr["ed"][f] = 1              # every file edited so far has now been checked
+
 
 def _turn_usage(agg, model, inp, out, cr, cc5, cc1, ws=0):
     tr = agg["state"].get("turn")
@@ -1422,7 +1460,9 @@ def _claude_compaction(agg, obj, dt):
 # what subagent transcripts recorded and adds the rest as an estimate. Rules and the
 # experiments behind them: "Requests Claude Code doesn't log" in
 # docs/dev/field-conventions.md.
-_CLAUDE_UNLOGGED_VERSION = 1
+# Version 2 reads every available log again: compactions' own requests are now recorded
+# usage (see _claude_model_calls), and only what the person wrote is a prompt.
+_CLAUDE_UNLOGGED_VERSION = 2
 UNLOGGED_FIELDS = ("in", "out", "cr", "cc5", "cc1", "ws")
 _COST_STATE_FIELDS = ("inputTokens", "outputTokens", "cacheReadInputTokens",
                       "cacheCreationInputTokens", "cacheCreationEphemeral5mInputTokens",
@@ -1569,6 +1609,141 @@ def _haiku_price_usage(agg, rk, model, date, full, delta, first, skill):
     agg["haiku_pricing"] = 1
 
 
+def _claude_model(raw, usage):
+    """The row a response is counted on. Two request options change the price of every
+    token, so they become their own priced model rows (see price_of): fast mode has its own
+    rate card, and US-only inference bills 1.1x on 4.6+ models."""
+    model = normalize_claude(raw)
+    if usage.get("speed") == "fast":
+        model += FAST_SUFFIX
+    if str(usage.get("inference_geo") or "").lower() == "us":
+        model += US_SUFFIX
+    return model
+
+
+def _claude_usage(u):
+    """One response's usage: [in, out, cache read, cache write, 5m part, 1h part, thinking,
+    web searches]."""
+    cc = int(u.get("cache_creation_input_tokens", 0) or 0)
+    ccd = u.get("cache_creation") or {}
+    cc5 = int(ccd.get("ephemeral_5m_input_tokens", 0) or 0)
+    cc1 = int(ccd.get("ephemeral_1h_input_tokens", 0) or 0)
+    if cc and not (cc5 or cc1):   # older logs without the tier split
+        cc5 = cc                  # assume 5-min when untiered
+    return [int(u.get("input_tokens", 0) or 0), int(u.get("output_tokens", 0) or 0),
+            int(u.get("cache_read_input_tokens", 0) or 0), cc, cc5, cc1,
+            # Thinking tokens are a SUBSET of output_tokens (never additive) — the
+            # same convention Codex's reasoning_output_tokens uses, and what the UI
+            # assumes when it shows "of which reasoning" without stacking it.
+            # Without this Claude's extended thinking is invisible: the token
+            # composition card and the Optimize "thinking" finding only ever saw Codex.
+            int((u.get("output_tokens_details") or {}).get("thinking_tokens", 0) or 0),
+            # server-side web searches bill per search on top of tokens
+            int((u.get("server_tool_use") or {}).get("web_search_requests", 0) or 0)]
+
+
+def _ctx_bucket(ctx):
+    return ("0-50k" if ctx < 50_000 else "50-150k" if ctx < 150_000
+            else "150-400k" if ctx < 400_000 else "400k+")
+
+
+# The request a compaction makes is billed but never reaches the transcript. Since 2.1.340
+# (2026-12-10) Claude Code keeps each one, with its exact usage, in one file per session:
+#   <session>/subagents/model-calls/calls.jsonl.record
+# holding, per call, a `sent` attachment (the model, and `from.runs`: whose messages it
+# read), a user record and a `came` attachment (the usage). It covers the session and its
+# subagents, so each transcript takes the calls made for it and counts them once by request
+# id. agg["model_calls"] = {request id: [timestamp, row model, usage as _claude_usage]}.
+_MODEL_CALL_FILE = ("model-calls", "calls.jsonl.record")
+_MODEL_CALLS_READ = {}        # path -> (signature, {agent id or "": {request id: call}})
+
+
+def _read_model_calls(path):
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    sig = (st.st_size, st.st_mtime_ns)
+    known = _MODEL_CALLS_READ.get(path)
+    if known and known[0] == sig:
+        return known[1]
+    calls, sent, odd = {}, {}, 0      # sent: record uuid -> what its call sent
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue          # the last line may still be being written
+                try:
+                    a = o.get("attachment") or {}
+                    origin = a.get("sent") or sent.get(o.get("parentUuid"))
+                    if origin:
+                        sent[o.get("uuid")] = origin       # what answers it points back to it
+                    came = a.get("came") or {}
+                    # Only compactions were checked to be missing from the transcripts. Another
+                    # kind stays in the cost-state estimate until it has been, too.
+                    if a.get("source") != "compact" or not origin or not came.get("usage"):
+                        continue
+                    runs = (origin.get("from") or {}).get("runs") or []
+                    owners = [r.get("agentId") or "" for r in runs if r.get("agentId") != o.get("agentId")]
+                    call = [o["timestamp"], _claude_model(origin["model"], came["usage"]), _claude_usage(came["usage"])]
+                    if not _from_iso(call[0]) or min(call[2]) < 0:
+                        raise ValueError("timestamp or token count")
+                    calls.setdefault(owners[-1] if owners else "", {})[str(came.get("requestId") or o["uuid"])] = call
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    odd += 1          # a shape not seen before must not stop the transcript
+    except OSError as e:
+        sys.stderr.write(f"[claude] {path}: {type(e).__name__}: {e}\n")
+        return known[1] if known else {}
+    if odd:
+        sys.stderr.write(f"[claude] {path}: {odd} model call record(s) not understood\n")
+    _MODEL_CALLS_READ[path] = (sig, calls)
+    return calls
+
+
+def _claude_model_calls(path):
+    """{request id: call} made for this transcript, from its session's call file."""
+    if _is_subagent_path(path):          # workflows/wf_<id>/ may sit between the two
+        agent = _leaf(path)[len("agent-"):-len(".jsonl")]
+        folder = path[:path.replace("\\", "/").rindex("/subagents/") + len("/subagents")]
+    else:
+        agent, folder = "", os.path.join(path[:-len(".jsonl")], "subagents")
+    return _read_model_calls(os.path.join(folder, *_MODEL_CALL_FILE)).get(agent, {})
+
+
+def _add_model_calls(agg, calls):
+    """Count calls this transcript hasn't yet. Billed usage like any reply's, but not a
+    reply anyone saw: no message, turn, skill or active time."""
+    counted = agg.setdefault("model_calls", {})
+    for rid, (stamp, model, usage) in calls.items():
+        dt = _from_iso(stamp)
+        if rid in counted or not dt:
+            continue
+        counted[rid] = [stamp, model, usage]
+        inp, out, cr, cc, cc5, cc1, reason, ws = usage
+        date, T = _buckets(dt)[0], agg["totals"]
+        r = _rec(agg, date, model)
+        for field, n in (("in", inp), ("out", out), ("cr", cr), ("cc", cc), ("cc5", cc5), ("cc1", cc1), ("reason", reason)):
+            r[field] += n
+            T[field] += n
+        if ws:
+            r["ws"] = r.get("ws", 0) + ws
+            T["ws"] = T.get("ws", 0) + ws
+        if agg.get("subagent"):
+            T["side"] += inp + out + cr + cc
+        ctx = inp + cr + cc
+        if claude_row_model(model) == "Claude Haiku 5.5":    # priced by how long the prompt was
+            _bump_long(r, [0] * 6)
+            if ctx > 100_000:
+                _bump_long(r, [inp, out, cc5, cc1, cr, 0])
+            agg["haiku_pricing"] = 1
+        _bump_time(agg, dt, inp + out + cr + cc, 0)
+        ce = agg["ctx"].setdefault(f"{date}\t{_ctx_bucket(ctx)}", {"tok": 0, "n": 0})
+        ce["tok"] += inp + out + cr + cc
+        ce["n"] += 1
+
+
 def parse_claude(agg, lines):
     agg["account_metadata_version"] = A.METADATA_VERSION
     _reasoning_effort_init(agg)
@@ -1642,33 +1817,9 @@ def parse_claude(agg, lines):
         # long", usage-limit notices, API errors. Zero usage, so it was only ever
         # inflating "assistant msgs" (119 of them) and adding a "(synthetic)" row.
         if t == "assistant" and msg and msg.get("model") != "<synthetic>":
-            model = normalize_claude(msg.get("model"))
-            haiku = model == "Claude Haiku 5.5"
             u = msg.get("usage") or {}
-            # Two request options change the price of every token, so they become
-            # their own priced model rows (see price_of): fast mode has its own
-            # rate card, and US-only inference bills 1.1x on 4.6+ models.
-            if u.get("speed") == "fast":
-                model += FAST_SUFFIX
-            if str(u.get("inference_geo") or "").lower() == "us":
-                model += US_SUFFIX
-            inp = int(u.get("input_tokens", 0) or 0)
-            out = int(u.get("output_tokens", 0) or 0)
-            cr = int(u.get("cache_read_input_tokens", 0) or 0)
-            cc = int(u.get("cache_creation_input_tokens", 0) or 0)
-            # Thinking tokens are a SUBSET of output_tokens (never additive) — the
-            # same convention Codex's reasoning_output_tokens uses, and what the UI
-            # assumes when it shows "of which reasoning" without stacking it.
-            # Without this Claude's extended thinking is invisible: the token
-            # composition card and the Optimize "thinking" finding only ever saw Codex.
-            reason = int((u.get("output_tokens_details") or {}).get("thinking_tokens", 0) or 0)
-            ccd = u.get("cache_creation") or {}
-            cc5 = int(ccd.get("ephemeral_5m_input_tokens", 0) or 0)
-            cc1 = int(ccd.get("ephemeral_1h_input_tokens", 0) or 0)
-            if cc and not (cc5 or cc1):   # older logs without the tier split
-                cc5 = cc                  # assume 5-min when untiered
-            # server-side web searches bill per search on top of tokens
-            ws = int((u.get("server_tool_use") or {}).get("web_search_requests", 0) or 0)
+            model = _claude_model(msg.get("model"), u)
+            haiku = claude_row_model(model) == "Claude Haiku 5.5"
             # Claude Code writes ONE record per content block of a response —
             # thinking, text, each tool_use — and every one repeats the whole
             # response's usage, so summing records counted each API call ~2.3x
@@ -1677,7 +1828,7 @@ def parse_claude(agg, lines):
             # grew, since output_tokens streams upward (1 on the first block, 388
             # by the last). With replays gone a response's blocks are contiguous,
             # so remembering the last few responses is enough.
-            full = [inp, out, cr, cc, cc5, cc1, reason, ws]
+            full = inp, out, cr, cc, cc5, cc1, reason, ws = _claude_usage(u)
             rk = f"{msg['id']}\t{o.get('requestId')}" if msg.get("id") else None
             prev = resp.pop(rk, None) if rk else None
             first = prev is None
@@ -1760,9 +1911,7 @@ def parse_claude(agg, lines):
                 # prompt, tool definitions, CLAUDE.md, memory — the fixed cost of opening one
                 if first and not side and agg.get("open_ctx") is None:
                     agg["open_ctx"] = ctx
-                b = ("0-50k" if ctx < 50_000 else "50-150k" if ctx < 150_000
-                     else "150-400k" if ctx < 400_000 else "400k+")
-                ck = f"{date0}\t{b}"
+                ck = f"{date0}\t{_ctx_bucket(ctx)}"
                 ce = agg["ctx"].setdefault(ck, {"tok": 0, "n": 0})
                 ce["tok"] += tok; ce["n"] += int(first)
                 T = agg["totals"]
@@ -1786,6 +1935,10 @@ def parse_claude(agg, lines):
             #   isCompactSummary — the summary a finished /compact replays back.
             #   origin.kind other than "human" — newer builds stamp who wrote a
             #     turn, and a finished background task arrives as "task-notification".
+            #     Another session's message arrives as "peer", and so does one the person
+            #     sent from the AgentTelemetry app, which is a prompt (_delivered).
+            #   textNotTyped / hostSaysNotTyped — the program running Claude Code says so.
+            #   isSidechain — the task a subagent was given, written by the agent.
             #   _NOT_TYPED openings — the three records a slash command (/compact,
             #     /model, ...) writes, a task notification from before `origin`
             #     existed, and the marker pressing Esc leaves behind.
@@ -1799,21 +1952,31 @@ def parse_claude(agg, lines):
                     if isinstance(b, dict) and b.get("type") == "tool_result":
                         _read_result(agg, b)
             org = o.get("origin")
-            not_typed = (bool(o.get("isMeta")) or bool(o.get("isCompactSummary"))
-                         or (isinstance(org, dict) and org.get("kind", "human") != "human")
-                         or _first_text(content).lstrip().startswith(_NOT_TYPED))
+            kind = org.get("kind", "human") if isinstance(org, dict) else None
+            text = _first_text(content)
+            own = False
+            if kind == "peer" and not is_tool_result:
+                own, text = _delivered(text, peer=True)
+            not_typed = not own and (
+                bool(o.get("isMeta")) or bool(o.get("isCompactSummary"))
+                or kind not in (None, "human")
+                or bool(o.get("textNotTyped")) or bool(o.get("hostSaysNotTyped"))
+                or text.lstrip().startswith(_NOT_TYPED))
+            if kind == "peer" and not own and not is_tool_result and dt and not side:
+                _turn_open(agg, dt, text, implicit=True)
             if not is_tool_result and not not_typed and dt:
-                r = _rec(agg, _buckets(dt)[0], "(user)")
-                r["user"] += 1
-                agg["totals"]["user"] += 1
+                if not side or kind == "human":
+                    r = _rec(agg, _buckets(dt)[0], "(user)")
+                    r["user"] += 1
+                    agg["totals"]["user"] += 1
                 # Normally a sidechain turn is a subagent talking inside a parent
                 # session and must not retitle it. But a subagents/agent-*.jsonl file
                 # is nothing BUT sidechain, so its first prompt is the task it was
                 # given — without this the row has no title at all.
                 if not side or agg.get("subagent"):
-                    _set_title(agg, _first_text(content), "prompt")
+                    _set_title(agg, text, "prompt")
                 if not side:
-                    _turn_open(agg, dt, _first_text(content))
+                    _turn_open(agg, dt, text)
 
         elif t == "attachment":
             # A message typed WHILE Claude is working ("steering") is never written
@@ -1828,6 +1991,9 @@ def parse_claude(agg, lines):
             #     through the same channel; they are not prompts either.
             #   a queued "/compact" or "/mcp" is a slash command, not a prompt — the
             #     same reason the user branch drops <command-name> records.
+            #   origin.kind other than "human": another session's message, or the
+            #     coordinator's to a subagent. One sent from the AgentTelemetry app is
+            #     the person's own.
             # Deliberately NOT deduped against type:"user" records: the same text
             # can legitimately appear in both, seconds apart, because the user
             # really did press enter twice (verified: "yes od it" at :09 as a user
@@ -1836,6 +2002,10 @@ def parse_claude(agg, lines):
             a = o.get("attachment") or {}
             if a.get("type") == "queued_command" and a.get("commandMode") == "prompt" and dt:
                 txt = _first_text(a.get("prompt")).strip()
+                org = a.get("origin")
+                if isinstance(org, dict) and org.get("kind", "human") != "human":
+                    own, body = _delivered(txt, peer=True)
+                    txt = body.strip() if own else ""
                 if (txt and not txt.startswith(("<ide_", "<system-reminder"))
                         and not _SLASH_CMD.match(txt)):
                     r = _rec(agg, _buckets(dt)[0], "(user)")
@@ -1885,8 +2055,13 @@ _CODEX_BUILTIN_TOOLS = {"web_search_call": "web_search", "tool_search_call": "to
 # function calls, which are counted already.
 _CODEX_BUILTIN_ITEMS = {"WebSearch": "web_search"}
 _CODEX_BUILTIN_EXTENSIONS = {"web.search": "web_search", "image_gen.generation": "image_generation"}
-# Bump to read every available Codex log again when built-in tool counting changes.
-_CODEX_TOOLS_VERSION = 1
+# Bump to read every available Codex log again when tool, command or prompt counting changes.
+# Version 2: commands from CommandExecution, other agents' messages are not prompts, and the
+# model each usage record names.
+_CODEX_TOOLS_VERSION = 2
+# CommandExecution sources that are not the agent running something: the person's own "!"
+# command, and input typed into a command that is already counted.
+_CODEX_NOT_RUN = ("user_shell", "unified_exec_interaction")
 
 
 def _codex_builtin(agg, dt, name, side, turn, model, payload=None):
@@ -2058,9 +2233,7 @@ def _codex_usage(agg, dt, u, model, effort_payload=None):
     # which is exactly the per-request context size — bucket it the same way as
     # Claude Code so the finding is cross-tool.
     date0 = _buckets(dt)[0]
-    b = ("0-50k" if inp < 50_000 else "50-150k" if inp < 150_000
-         else "150-400k" if inp < 400_000 else "400k+")
-    ce = agg["ctx"].setdefault(f"{date0}\t{b}", {"tok": 0, "n": 0})
+    ce = agg["ctx"].setdefault(f"{date0}\t{_ctx_bucket(inp)}", {"tok": 0, "n": 0})
     ce["tok"] += inp + out; ce["n"] += 1
     T = agg["totals"]
     _turn_usage(agg, row, fresh, out, cached, written, 0)
@@ -2110,7 +2283,9 @@ def _codex_turn_tool(agg, nm, pl):
             _turn_tool(agg, nm, file=f.strip() if f else None)
         return
     cmd = None
-    if kind == "shell" and isinstance(pl.get("input"), str):
+    if kind == "shell" and agg["state"].get("command_events"):
+        pass                     # this rollout logs each command it ran; counted there
+    elif kind == "shell" and isinstance(pl.get("input"), str):
         # Codex Desktop's `exec` tool takes a JS program that calls
         # tools.exec_command({cmd: "..."}); pull the commands out of it.
         cmd = " ; ".join("".join(g).replace('\\"', '"').replace("\\'", "'")
@@ -2126,6 +2301,25 @@ def _codex_turn_tool(agg, nm, pl):
                 c = c[-1] if c else None
             cmd = c if isinstance(c, str) else None
     _turn_tool(agg, nm, cmd=cmd)
+
+
+def _codex_command_event(agg, item):
+    """A command Codex ran, as it ran. The `exec` call that started it is a JS program that
+    may only name the command (since 2026-12 mostly `await eval(load("cmd"))(...)`, with the
+    helper stored earlier), so once a rollout shows these, commands come from them alone."""
+    command = item.get("command")
+    if isinstance(command, list):            # ["/bin/zsh", "-lc", "<script>"]
+        command = command[-1] if command else None
+    if not isinstance(command, str) or item.get("source") in _CODEX_NOT_RUN:
+        return
+    tr = agg["state"].get("turn")
+    if not agg["state"].get("command_events"):
+        agg["state"]["command_events"] = True
+        if tr:
+            tr["cmd"] = {}                   # read from the call's text until now
+    if tr:
+        _turn_command(tr, command)
+
 
 _CODEX_COMPACTION_TIMING_VERSION = 2
 
@@ -2280,6 +2474,26 @@ def _codex_compaction(agg, payload, dt):
     _codex_timing_checkpoint(agg, payload, key, new)
 
 
+def _codex_prompt(agg, dt, text, payload):
+    """A user message. Codex logs one from another agent exactly like a typed one: only the
+    line AgentTelemetry (or the sender) put above it tells them apart. A subagent's are its
+    parent's instructions, unless its log keeps those apart as agent messages."""
+    st = agg["state"]
+    _set_title(agg, text, "prompt")
+    if agg.get("subagent") and not st.get("agent_messages"):
+        return
+    turn, running = payload.get("turn_id") or st.get("builtin_turn"), st.get("prompt_turn")
+    st["prompt_turn"] = turn
+    found = _delivered(text)
+    if found and not found[0]:
+        if not turn or turn != running:          # mid-turn, it only redirects the work
+            _turn_open(agg, dt, text, implicit=True)
+        return
+    _rec(agg, _buckets(dt)[0], "(user)")["user"] += 1
+    agg["totals"]["user"] += 1
+    _turn_open(agg, dt, found[1] if found else text)
+
+
 def parse_codex(agg, lines):
     agg["account_metadata_version"] = A.METADATA_VERSION
     agg["parent_metadata_version"] = 1
@@ -2395,6 +2609,8 @@ def parse_codex(agg, lines):
             # context_compacted notices can describe the same event; ignore twins.
             # This sits AFTER the fork replay guard so inherited events stay out.
             _codex_compaction(agg, pl, dt)
+        elif t == "inter_agent_communication_metadata":
+            agg["state"]["agent_messages"] = True
         elif t == "token_usage_record":
             _codex_timing_request(agg, pl)
             # Newer Codex builds (seen from 2026-09) log one of these per model
@@ -2404,7 +2620,11 @@ def parse_codex(agg, lines):
             # usage comes from these alone — each is written BEFORE its token_count
             # twin, so the handover can't count a response twice.
             agg["state"]["usage_records"] = True
-            _codex_usage(agg, dt, pl.get("usage") or {}, cur_model, pl)
+            # The record names its own model. After a model switch the old model still makes
+            # one request, the compaction, before the new turn's context says who answers.
+            named = pl.get("model")
+            _codex_usage(agg, dt, pl.get("usage") or {},
+                         normalize_codex(named) if isinstance(named, str) and named else cur_model, pl)
         elif t == "event_msg":
             _codex_timing_completion(agg, pl)
             if pt == "thread_settings_applied":
@@ -2448,10 +2668,7 @@ def parse_codex(agg, lines):
                     _bump_time(agg, dt, 0, 1)   # heatmap msgs — else Codex never shows there
             elif pt == "user_message":
                 if dt and cur_model != "codex-auto-review":
-                    _rec(agg, _buckets(dt)[0], "(user)")["user"] += 1
-                    agg["totals"]["user"] += 1
-                    _set_title(agg, pl.get("message") or _first_text(pl.get("content")), "prompt")
-                    _turn_open(agg, dt, pl.get("message") or _first_text(pl.get("content")))
+                    _codex_prompt(agg, dt, pl.get("message") or _first_text(pl.get("content")), pl)
             elif pt == "item_completed":
                 # Recent Codex CLI builds (0.151.x alpha) stopped emitting the flat
                 # agent_message/user_message payloads above. Every turn's user text,
@@ -2466,10 +2683,7 @@ def parse_codex(agg, lines):
                 item = pl.get("item") or {}
                 it = item.get("type")
                 if it == "UserMessage" and dt and cur_model != "codex-auto-review":
-                    _rec(agg, _buckets(dt)[0], "(user)")["user"] += 1
-                    agg["totals"]["user"] += 1
-                    _set_title(agg, _first_text(item.get("content")), "prompt")
-                    _turn_open(agg, dt, _first_text(item.get("content")))
+                    _codex_prompt(agg, dt, _first_text(item.get("content")), pl)
                 elif it == "AgentMessage" and dt:
                     model = cur_model or "Unknown"
                     if model != "codex-auto-review":
@@ -2478,6 +2692,8 @@ def parse_codex(agg, lines):
                         _bump_time(agg, dt, 0, 1)
                 elif it == "FileChange":
                     _codex_edit_event(agg, item.get("changes"))
+                elif it == "CommandExecution":
+                    _codex_command_event(agg, item)
                 elif dt and (it in _CODEX_BUILTIN_ITEMS or (
                         it == "Extension" and item.get("kind") in _CODEX_BUILTIN_EXTENSIONS)):
                     name = _CODEX_BUILTIN_ITEMS.get(it) or _CODEX_BUILTIN_EXTENSIONS[item["kind"]]
@@ -5146,21 +5362,37 @@ def parse_openclaw(agg, agent_dir):
 # ===========================================================================
 # Incremental file scanning
 # ===========================================================================
+_READ_CHUNK = 1 << 20
+
+
 def _read_new_bytes(path, offset):
-    """Return (list_of_complete_lines, new_offset). Reads only bytes past offset
-    and stops at the last newline so a partial trailing line isn't parsed."""
+    """(the complete lines past `offset`, the offset after them). Stops at the last newline
+    so a partial trailing line isn't parsed. The lines are read one at a time as they are
+    used: a log can be gigabytes, and memory has to follow its longest record, not the file."""
     with open(path, "rb") as f:
+        end = f.seek(0, os.SEEK_END)
+        while end > offset:
+            start = max(offset, end - _READ_CHUNK)
+            f.seek(start)
+            newline = f.read(end - start).rfind(b"\n")
+            if newline >= 0:
+                end = start + newline + 1
+                return _log_lines(path, offset, end), end
+            end = start
+    return [], offset            # no complete line yet
+
+
+def _log_lines(path, offset, end):
+    """Split on newlines only, as JSONL is: a raw U+2028 inside a JSON string is not a line
+    break (str.splitlines says it is, and both halves were then unreadable)."""
+    with open(path, "rb", buffering=_READ_CHUNK) as f:
         f.seek(offset)
-        data = f.read()
-    if not data:
-        return [], offset
-    last_nl = data.rfind(b"\n")
-    if last_nl == -1:
-        return [], offset  # no complete line yet
-    chunk = data[:last_nl + 1]
-    new_offset = offset + len(chunk)
-    text = chunk.decode("utf-8", errors="replace")
-    return text.splitlines(), new_offset
+        while offset < end:
+            line = f.readline()
+            if not line:         # cut short since; the next refresh sees a smaller file
+                return
+            offset += len(line)
+            yield line.rstrip(b"\r\n").decode("utf-8", "replace")
 
 
 def _uri_to_path(uri):
@@ -5863,6 +6095,10 @@ def update_file(agg, source, path, editor_hint, proj_map):
         return agg
     size, mtime = st.st_size, st.st_mtime
     kept_seen = (agg.get("_retained") or {}).get("seen") if isinstance(agg, dict) else None
+    calls = {}
+    if source in ("claude", "claude-desktop"):
+        # Counted from the entry too, in case its session's call file is gone by now.
+        calls = {**(agg.get("model_calls") or {} if isinstance(agg, dict) else {}), **_claude_model_calls(path)}
     if (isinstance(agg, dict) and source in _NAMED_SOURCES
             and agg.get("model_names_version") != _MODEL_NAMES_VERSION):
         if source == "copilot" and path.endswith(".jsonl") and _leaf(path) != "events.jsonl":
@@ -6079,7 +6315,7 @@ def update_file(agg, source, path, editor_hint, proj_map):
         agg = _blank_agg(source, path)  # new/truncated log or missing metadata → reparse
         _seed_kept_seen(agg, kept_seen)
     offset = agg["offset"]
-    if size == offset and agg.get("mtime") == mtime:
+    if size == offset and agg.get("mtime") == mtime and not calls.keys() - agg.get("model_calls", {}).keys():
         return agg  # unchanged
     lines, new_offset = _read_new_bytes(path, offset)
     # Stage counters and stream state together, retaining a retryable snapshot.
@@ -6093,6 +6329,8 @@ def update_file(agg, source, path, editor_hint, proj_map):
             parse_copilot_jsonl(agg, lines)
         else:
             parse_codex(agg, lines)
+    if calls:
+        _add_model_calls(agg, calls)
     if source == "copilot":
         ws_dir = os.path.dirname(os.path.dirname(path))   # .../<workspace hash>
         agg["project"] = proj_map.get(ws_dir, "(no folder)")

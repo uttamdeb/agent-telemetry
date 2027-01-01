@@ -56,7 +56,7 @@ else:
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = HERE
 CACHE_PATH = os.path.join(DATA_DIR, ".usage_cache.json")
-CACHE_VERSION = 67
+CACHE_VERSION = 68
 
 
 def _configure_data_dir(path):
@@ -74,7 +74,7 @@ def _peer_cache_ok(version):
     # Cursor/Antigravity optional metadata does not invalidate retained history.
     # A v63 device simply has not read compressed Codex rollouts yet; its archived
     # plain entries are the same conversations and deduplicate here.
-    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, CACHE_VERSION)
+    return type(version) is int and version in (52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, CACHE_VERSION)
 
 # ---------------------------------------------------------------------------
 # In-memory store of per-file aggregates, refreshed on a background interval.
@@ -322,8 +322,9 @@ _gen = {"v": 0}               # bumped whenever the local data changes (the expo
 
 
 def _parse_mark(agg):
-    """Where update_file got to in a log: it moves whenever the log was read further."""
-    return agg and (agg.get("size"), agg.get("mtime"), agg.get("offset"))
+    """Where update_file got to in a log: it moves whenever the log was read further, or
+    Claude Code recorded another of its compactions beside it (parser._add_model_calls)."""
+    return agg and (agg.get("size"), agg.get("mtime"), agg.get("offset"), len(agg.get("model_calls") or ()))
 # Only one refresh at a time: the background timer and the Rebuild button can now
 # collide, and `gone = [p for p in files ...]` iterating while another thread
 # inserts raises "dictionary changed size during iteration".
@@ -348,8 +349,8 @@ def load_cache():
     if data.get("version") == CACHE_VERSION:
         _state["files"] = files
         return
-    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66):
-        # Keep all compatible entries through v67. Cursor backfills available
+    if data.get("version") in (53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67):
+        # Keep all compatible entries through v68. Cursor backfills available
         # stores transactionally via its parser marker; archives cannot be re-read.
         # v64 only adds discovery of compressed Codex rollouts: new entries beside the
         # plain ones (now archived), deduplicated per conversation. Nothing is dropped.
@@ -359,6 +360,8 @@ def load_cache():
         # Codex logs through their courtesy_version marker; archives stay unknown.
         # v67 adds the usage Claude Code billed but didn't log, from available Claude
         # logs through their claude_unlogged_version marker; archives stay without it.
+        # v68 raises that marker and codex_tools_version: compactions' exact usage, prompts
+        # only when the person wrote them, Codex's real commands. Archives stay as they were.
         _state["files"] = files
         _dirty["v"] = True
         sys.stderr.write("[cache] retaining compatible entries during migration; existing ledger retained\n")
@@ -819,8 +822,9 @@ def _one_per_conversation(items):
 
 def _unlogged_runs(agg):
     """A Claude main transcript's runs with usage its log lacks (parser._claude_cost_state),
-    checked: a paired device or a backup can send anything. What a shortened log lost and
-    the ledger kept (`_retained`) is taken off, since the totals include it too."""
+    checked: a paired device or a backup can send anything. Taken off, since the totals
+    include them too: what a shortened log lost and the ledger kept (`_retained`), and the
+    compactions recorded outside the log (`model_calls`), each from the run it fell in."""
     found = agg.get("unlogged")
     if (agg.get("source") not in ("claude", "claude-desktop") or agg.get("subagent")
             or not isinstance(found, dict) or not isinstance(found.get("runs"), list)):
@@ -853,7 +857,15 @@ def _unlogged_runs(agg):
             runs.append({"first": run.get("first") is True, "days": days, "gap": gap,
                          "after": P._from_iso(run.get("after")), "end": P._from_iso(run.get("end")),
                          "before": P._from_iso(run.get("before"))})
-    return runs
+    for stamp, model, usage in (agg.get("model_calls") or {}).values():
+        at, (inp, out, cr, _, cc5, cc1, _, ws) = P._from_iso(stamp), usage
+        for run in runs:
+            if (not run["after"] or at > run["after"]) and (not run["before"] or at < run["before"]):
+                gap, row = run["gap"], P.claude_row_model(model)
+                if row in gap:
+                    gap[row] = [max(0, a - b) for a, b in zip(gap[row], (inp, out, cr, cc5, cc1, ws))]
+                break
+    return [run for run in runs if any(map(any, run["gap"].values()))]
 
 
 def _spread(amount, days):
@@ -2997,6 +3009,7 @@ def _set_mirror(pid, m):
         files = m.get("files") or {}
         for a in files.values():
             a["_device"] = pid
+            a.pop("model_calls", None)         # never exported: an honest copy has taken them off
         _peer["mirrors"][pid] = files
 
 
@@ -3421,8 +3434,8 @@ def _export_agg(agg, repo_of=None):
         # The receiver can identify and deduplicate a conversation by UUID; the
         # local database path contains a private home directory and is unnecessary.
         a.pop("path", None)
-    if "unlogged" in a and agg.get("_retained"):
-        # `_retained` stays here, so what it takes off the estimate is taken off now
+    if "unlogged" in a and (agg.get("_retained") or agg.get("model_calls")):
+        # These stay here, so what they take off the estimate is taken off now
         runs = [{**run, **{k: run[k].isoformat() for k in ("after", "end", "before") if run[k]}}
                 for run in _unlogged_runs(agg)]
         a["unlogged"] = {**a["unlogged"], "runs": runs}
